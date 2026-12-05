@@ -5794,7 +5794,7 @@ body.v4-body, body {
 .vx-ring {
   position: absolute;
   left: 50%;
-  top: -395px;
+  top: -425px;
   width: 1172px;
   height: 657px;
   margin-left: -586px;
@@ -5812,8 +5812,8 @@ body.v4-body, body {
   left: 586px;
   top: 560px;
   width: 130px;
-  height: 280px;
-  margin: -140px 0 0 -65px;
+  height: 210px;
+  margin: -105px 0 0 -65px;
   border-radius: 12px;
   overflow: hidden;
   background: #0d1117;
@@ -5923,7 +5923,7 @@ body.v4-body, body {
   width: 100%;
   max-width: 820px;
   height: auto;
-  margin: 290px auto 0;
+  margin: 265px auto 0;
   padding-bottom: 6px;
   border-radius: 22px;
   overflow: hidden;
@@ -6250,11 +6250,11 @@ body.v4-body, body {
   }
 
   .vx-ring {
-    top: -420px;
+    top: -435px;
   }
 
   .vx-browser {
-    margin-top: 210px;
+    margin-top: 220px;
     height: auto;
     border-radius: 18px;
   }
@@ -6283,11 +6283,11 @@ body.v4-body, body {
   }
 
   .vx-ring {
-    top: -440px;
+    top: -455px;
   }
 
   .vx-browser {
-    margin-top: 170px;
+    margin-top: 175px;
     height: auto;
     border-radius: 16px;
   }
