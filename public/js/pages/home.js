@@ -554,7 +554,7 @@ function initPerspectiveRing(container, products) {
 function renderShuffleCards(viewport) {
   if (!viewport || currentProducts.length === 0) return;
 
-  const visibleCount = window.innerWidth < 768 ? 1 : 2;
+  const visibleCount = 1;
   const cardsToDisplay = [];
 
   for (let i = 0; i < visibleCount; i++) {
