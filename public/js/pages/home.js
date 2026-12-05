@@ -69,7 +69,7 @@ export async function renderHomePage(container) {
         <div class="vx-hero-inner">
           <div class="vx-badge">
             <span class="vx-badge-icon" aria-hidden="true">
-              <svg viewBox="5 1 14 22" fill="rgba(16,112,152,.72)" stroke="rgba(190,236,255,.85)" stroke-width="1.6" stroke-linejoin="round">
+              <svg width="13" height="15" viewBox="5 1 14 22" fill="rgba(16,112,152,.72)" stroke="rgba(190,236,255,.85)" stroke-width="1.6" stroke-linejoin="round">
                 <path d="M13.9 1.6 5.5 13.6a.7.7 0 0 0 .6 1.1h4.2l-1 7.7a.7.7 0 0 0 1.25.55l8.3-12.1a.7.7 0 0 0-.6-1.1h-4.2l1-7.7a.7.7 0 0 0-1.25-.55Z"/>
               </svg>
             </span>
@@ -133,14 +133,14 @@ export async function renderHomePage(container) {
             <div class="vx-bar">
               <div class="vx-dots" aria-hidden="true"><i></i><i></i><i></i></div>
               <div class="vx-omni">
-                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2.4"/>
                   <path d="M20 20l-3.8-3.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
                 </svg>
                 <span>haggle.in \u2014 Live Price Comparison</span>
               </div>
               <div class="vx-tools" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
                   <path d="M12 5v14M5 12h14"/>
                 </svg>
               </div>
