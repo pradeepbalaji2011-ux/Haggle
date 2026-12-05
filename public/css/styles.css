@@ -5096,6 +5096,293 @@ body.v4-body, body {
   font-size: 0.92rem;
   color: var(--v4-text);
   padding: 4px 14px 0;
+
+/* ==========================================================================
+   HAGGLE 3D SHOWCASE HERO (Vertex-inspired Space Ring & Browser Mock)
+   ========================================================================== */
+
+.vx-hero-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: 24px;
+  background: #020204;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 36px 24px 0;
+  margin-bottom: 28px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+.vx-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background:
+    radial-gradient(60% 45% at 50% 15%, rgba(0, 123, 167, 0.20) 0%, rgba(255, 45, 149, 0.08) 45%, transparent 75%),
+    linear-gradient(180deg, rgba(25, 127, 255, 0) 38%, rgba(25, 127, 255, 0.05) 56%, rgba(25, 127, 255, 0.06) 72%, rgba(25, 127, 255, 0.02) 100%),
+    #020204;
+}
+
+.vx-stars {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  border-radius: 50%;
+  background: #ffffff;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.vx-hero-inner {
+  position: relative;
+  z-index: 30;
+  max-width: 820px;
+  margin: 0 auto;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* Frosted Glass Pill Badge */
+.vx-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  padding: 4px 16px 4px 5px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(to top,
+    rgba(190, 225, 255, 0.16) 0px, rgba(190, 225, 255, 0.08) 4px,
+    rgba(255, 255, 255, 0.02) 10px, rgba(255, 255, 255, 0.015) 100%);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  margin-bottom: 18px;
+}
+
+.vx-badge-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(to top,
+    #46afc8 0px, #0b859d 6px, #004e66 12px, #031a2a 20px, #060d16 28px);
+  box-shadow:
+    inset 1px 0 0 rgba(150, 220, 250, 0.40),
+    inset -1px 0 0 rgba(150, 220, 250, 0.50),
+    0 0 8px rgba(60, 190, 230, 0.25);
+}
+
+.vx-badge-icon svg {
+  width: 13px;
+  height: 15px;
+}
+
+.vx-badge-text {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.94);
+  white-space: nowrap;
+}
+
+/* Display Headline */
+.vx-title {
+  font-family: 'Unbounded', 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-weight: 800;
+  font-size: clamp(28px, 4.8vw, 52px);
+  line-height: 1.06;
+  letter-spacing: -0.01em;
+  text-transform: uppercase;
+  color: #ffffff;
+  text-shadow: 0 0 34px rgba(43, 184, 234, 0.25);
+  margin: 0 0 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.vx-title-line1 {
+  color: var(--text-snow, #F5F5F7);
+}
+
+.vx-sub {
+  font-size: clamp(13px, 1.5vw, 15px);
+  line-height: 1.55;
+  color: #a9aeb5;
+  max-width: 560px;
+  margin: 0 0 22px;
+}
+
+.vx-sub strong {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.vx-sub .nb {
+  color: var(--neon-rose, #FF2D95);
+  white-space: nowrap;
+}
+
+.vx-search-bar {
+  width: 100%;
+  max-width: 660px;
+  margin: 0 auto 14px;
+}
+
+.vx-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 18px;
+  width: 100%;
+}
+
+.vx-actions-row .home-trending-strip {
+  margin: 0;
+}
+
+/* Signature Glow Button */
+.vx-glow-btn {
+  display: inline-grid;
+  place-items: center;
+  height: 44px;
+  padding: 0 22px;
+  border-radius: 13px;
+  border: none;
+  cursor: pointer;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(to top,
+    #9ad9ec 1px, #61daef 4px, #14a8c6 6px, #038aa8 8px, #006180 10px,
+    #025066 13px, #073746 17px, #0d212e 22px, #0a111d 34px, #0a111d 100%);
+  box-shadow:
+    inset 0 3px 3px -2px rgba(180, 228, 255, 0.14),
+    inset 1px 0 0 rgba(255, 255, 255, 0.12),
+    inset -1px 0 0 rgba(255, 255, 255, 0.12),
+    0 0 12px rgba(60, 190, 235, 0.22),
+    0 4px 12px -3px rgba(90, 220, 255, 0.45);
+  transition: transform 0.2s ease, filter 0.2s ease, box-shadow 0.2s ease;
+}
+
+.vx-glow-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.12);
+  box-shadow:
+    inset 0 1px 0 rgba(200, 245, 255, 0.6),
+    0 6px 22px rgba(20, 180, 225, 0.55);
+}
+
+/* 3D Perspective Ring + Browser Mockup Showcase */
+.vx-showcase {
+  position: relative;
+  width: 100%;
+  height: 360px;
+  margin-top: 8px;
+  overflow: hidden;
+  z-index: 10;
+}
+
+.vx-ring {
+  position: absolute;
+  left: 50%;
+  top: -310px;
+  width: 1172px;
+  height: 657px;
+  margin-left: -586px;
+  transform: scale(var(--vx-k, 1));
+  transform-origin: 50% 62%;
+  perspective: 891px;
+  perspective-origin: 586px 918px;
+  transform-style: preserve-3d;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.vx-card {
+  position: absolute;
+  left: 586px;
+  top: 560px;
+  width: 130px;
+  height: 260px;
+  margin: -130px 0 0 -65px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0d1117;
+  box-shadow: 0 24px 46px rgba(0, 0, 0, 0.65), 0 3px 8px rgba(0, 0, 0, 0.5);
+  backface-visibility: hidden;
+  will-change: transform;
+}
+
+.vx-card-fill {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.vx-card-ph {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.vx-card-ph img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.vx-card-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(6, 8, 14, 0.15) 20%, rgba(6, 8, 14, 0.88) 78%, rgba(6, 8, 14, 0.96) 100%);
+}
+
+.vx-card-meta,
+.vx-card-feature {
+  position: relative;
+  z-index: 2;
+  padding: 12px 10px;
+  color: #ffffff;
+}
+
+.vx-card-feature {
+  margin-top: auto;
+}
+
+.vx-card-tag {
+  display: inline-block;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(43, 184, 234, 0.25);
+  border: 1px solid rgba(43, 184, 234, 0.5);
+  color: #8ef4ff;
+  margin-bottom: 6px;
+}
+
+.vx-card-title {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -5584,3 +5871,417 @@ body.v4-body, body {
   .logo-text.v4-logo-text { font-size: 1.15rem; }
 }
 /* END V4.1 */
+  margin-bottom: 4px;
+}
+
+.vx-card-price {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--cerulean-light, #2BB8EA);
+}
+
+.vx-card-big {
+  font-family: 'Unbounded', sans-serif;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.1;
+  margin-bottom: 4px;
+}
+
+.vx-card-sub {
+  font-size: 9px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.vx-card-edge {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+    inset 0 16px 30px rgba(255, 255, 255, 0.06);
+  pointer-events: none;
+}
+
+/* Floating Browser Mockup */
+.vx-browser {
+  position: relative;
+  width: 100%;
+  max-width: 820px;
+  height: 290px;
+  margin: 70px auto 0;
+  border-radius: 22px 22px 0 0;
+  overflow: hidden;
+  z-index: 20;
+  background: rgba(20, 20, 26, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-bottom: none;
+  box-shadow: 0 -14px 44px rgba(0, 0, 0, 0.6);
+}
+
+.vx-bar {
+  position: relative;
+  height: 38px;
+  background: linear-gradient(180deg, rgba(20, 24, 48, 0.7), rgba(15, 19, 38, 0.85));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+}
+
+.vx-dots {
+  display: flex;
+  gap: 5px;
+}
+
+.vx-dots i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: block;
+}
+
+.vx-dots i:nth-child(1) { background: #ee5c62; }
+.vx-dots i:nth-child(2) { background: #f6b719; }
+.vx-dots i:nth-child(3) { background: #12c02f; }
+
+.vx-omni {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: min(320px, 58%);
+  height: 24px;
+  border-radius: 6px;
+  background: rgba(9, 13, 26, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 11px;
+}
+
+.vx-omni svg {
+  width: 11px;
+  height: 11px;
+  opacity: 0.75;
+}
+
+.vx-tools {
+  color: rgba(255, 255, 255, 0.8);
+  display: flex;
+  align-items: center;
+}
+
+.vx-tools svg {
+  width: 13px;
+  height: 13px;
+}
+
+.vx-page {
+  position: relative;
+  margin: 0 6px;
+  height: calc(100% - 38px);
+  background: var(--surface-charcoal, #141418);
+  border-radius: 10px 10px 0 0;
+  overflow: hidden;
+  border: 1px solid var(--border-graphite, #26262E);
+  border-bottom: none;
+}
+
+.vx-ann {
+  height: 20px;
+  background: #0a0a0d;
+  display: grid;
+  place-items: center;
+  border-bottom: 1px solid var(--border-graphite, #26262E);
+}
+
+.vx-ann span {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--text-ash, #9A9AA8);
+}
+
+.vx-shoplogo {
+  text-align: center;
+  padding: 10px 0 4px;
+}
+
+.vx-shoplogo em {
+  display: block;
+  font-family: 'Unbounded', sans-serif;
+  font-style: normal;
+  font-weight: 800;
+  font-size: 14px;
+  letter-spacing: 0.16em;
+  color: var(--text-snow, #F5F5F7);
+}
+
+.vx-shoplogo i {
+  display: block;
+  font-style: normal;
+  font-size: 8px;
+  letter-spacing: 0.25em;
+  color: var(--cerulean-light, #2BB8EA);
+  margin-top: 2px;
+}
+
+.vx-pagebody {
+  padding: 6px 20px 14px;
+}
+
+.vx-pgsec {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.vx-pgsec b {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-snow, #F5F5F7);
+}
+
+.vx-pgsec-link {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cerulean-light, #2BB8EA);
+  text-decoration: none;
+}
+
+.vx-pggrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.vx-pgcard {
+  display: block;
+  text-decoration: none;
+  background: var(--surface-raised, #1A1A20);
+  border: 1px solid var(--border-graphite, #26262E);
+  border-radius: 10px;
+  padding: 8px;
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+
+.vx-pgcard:hover {
+  border-color: var(--cerulean-blue, #007BA7);
+  transform: translateY(-2px);
+}
+
+.vx-pgcard-skeleton {
+  height: 132px;
+  background: linear-gradient(90deg, var(--surface-raised, #1A1A20) 25%, #24242c 50%, var(--surface-raised, #1A1A20) 75%);
+  background-size: 200% 100%;
+  animation: skeletonShimmer 1.4s infinite;
+}
+
+.vx-pgph {
+  position: relative;
+  height: 76px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #ffffff;
+  margin-bottom: 6px;
+}
+
+.vx-pgph img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 4px;
+}
+
+.vx-pgtag {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(10, 10, 10, 0.84);
+  color: #ffffff;
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.vx-pgcard b {
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-snow, #F5F5F7);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vx-pgcard i {
+  display: block;
+  font-style: normal;
+  font-size: 9px;
+  color: var(--text-ash, #9A9AA8);
+  margin-top: 1px;
+}
+
+.vx-pgcard s {
+  display: block;
+  text-decoration: none;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--cerulean-light, #2BB8EA);
+  margin-top: 3px;
+}
+
+.vx-pgempty {
+  grid-column: 1 / -1;
+  text-align: center;
+  padding: 36px 12px;
+  font-size: 12px;
+  color: var(--text-ash, #9A9AA8);
+}
+
+.vx-pgstrip {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-graphite, #26262E);
+}
+
+.vx-pgstrip span {
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-ash, #9A9AA8);
+}
+
+/* Light theme overrides for 3D Showcase Hero */
+[data-theme="light"] .vx-hero-stage {
+  background: #F8FAFC;
+  border-color: #E2E8F0;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.08);
+}
+
+[data-theme="light"] .vx-bg {
+  background:
+    radial-gradient(60% 45% at 50% 15%, rgba(0, 123, 167, 0.12) 0%, rgba(255, 45, 149, 0.06) 45%, transparent 75%),
+    #F8FAFC;
+}
+
+[data-theme="light"] .vx-stars {
+  opacity: 0;
+}
+
+[data-theme="light"] .vx-badge {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: #CBD5E1;
+}
+
+[data-theme="light"] .vx-badge-text {
+  color: #0F172A;
+}
+
+[data-theme="light"] .vx-title-line1 {
+  color: #0F172A;
+}
+
+[data-theme="light"] .vx-sub {
+  color: #475569;
+}
+
+[data-theme="light"] .vx-sub strong {
+  color: #0F172A;
+}
+
+[data-theme="light"] .vx-page {
+  background: #FFFFFF;
+  border-color: #E2E8F0;
+}
+
+[data-theme="light"] .vx-ann {
+  background: #F1F5F9;
+  border-bottom-color: #E2E8F0;
+}
+
+[data-theme="light"] .vx-shoplogo em,
+[data-theme="light"] .vx-pgsec b,
+[data-theme="light"] .vx-pgcard b {
+  color: #0F172A;
+}
+
+[data-theme="light"] .vx-pgcard {
+  background: #F8FAFC;
+  border-color: #E2E8F0;
+}
+
+[data-theme="light"] .vx-pgcard s,
+[data-theme="light"] .vx-pgsec-link,
+[data-theme="light"] .vx-shoplogo i {
+  color: var(--cerulean-blue, #007BA7);
+}
+
+[data-theme="light"] .vx-pgstrip {
+  border-top-color: #E2E8F0;
+}
+
+/* Responsive Breakpoints (Tablet 768px & Mobile 360px) */
+@media (max-width: 768px) {
+  .vx-hero-stage {
+    padding: 24px 16px 0;
+    border-radius: 18px;
+  }
+
+  .vx-showcase {
+    height: 310px;
+  }
+
+  .vx-browser {
+    margin-top: 52px;
+    height: 258px;
+  }
+
+  .vx-pggrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .vx-pgstrip {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .vx-hero-stage {
+    padding: 18px 12px 0;
+  }
+
+  .vx-badge-text {
+    font-size: 10.5px;
+  }
+
+  .vx-showcase {
+    height: 260px;
+  }
+
+  .vx-browser {
+    margin-top: 38px;
+    height: 222px;
+    border-radius: 16px 16px 0 0;
+  }
+
+  .vx-pagebody {
+    padding: 4px 10px 10px;
+  }
+
+  .vx-pgph {
+    height: 58px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-pgcard-skeleton {
+    animation: none;
+  }
+}
