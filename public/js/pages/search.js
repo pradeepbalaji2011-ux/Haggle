@@ -1,16 +1,14 @@
 /**
- * public/js/pages/search.js — Search Results Page (v4 demo design) (#/search/<query>)
+ * public/js/pages/search.js — Search Results Page (#/search/<query>)
  *
- * Layout:
- * - Left sidebar: Filters (Category/Brand counts, Platform checkboxes with
- *   colored dots + real counts, MAX PRICE slider, In-stock, Clear all)
- * - Main: "Results for X" + "N real listings found" + Best match sort
- * - Demo-style product cards with wishlist hearts
+ * Dedicated search results page displaying:
+ * - Query header and result count
+ * - Product cards with photo, name, lowest price, store count, and rating
+ * - Loading skeletons, empty states, and error handling
  */
 
-import { searchProducts, addToWishlist, removeFromWishlist } from '../api.js';
-import { renderProductCard, escapeHtml, storeColor } from '../product-card.js';
-import { AuthState } from '../auth.js';
+import { searchProducts } from '../api.js';
+import { renderProductCard, initGlassDashboardGrid, escapeHtml } from '../product-card.js';
 
 export async function renderSearchPage(container, query) {
   if (!container) return;
@@ -18,50 +16,60 @@ export async function renderSearchPage(container, query) {
   const decodedQuery = decodeURIComponent(query || '').trim();
 
   container.innerHTML = `
-    <div class="search-page-container v4-search">
-      <!-- Loading layout: filters + cards -->
-      <div class="v4-search-layout">
-        <aside id="searchFilterPanel" class="v4-filter-panel" aria-label="Search filters">
-          <div class="filter-skeleton-block"></div>
-          <div class="filter-skeleton-block short"></div>
-        </aside>
-
-        <div class="v4-results-area">
-          <div class="v4-results-head">
-            <div>
-              <h1 class="v4-results-title">Results for <span class="v4-gradient-text">“${escapeHtml(decodedQuery)}”</span></h1>
-              <p id="searchStatusText" class="v4-results-count">Searching live listings across 12 platforms...</p>
-            </div>
-            <div class="v4-sort-wrap">
-              <label for="sortSelect" class="sr-only">Sort results</label>
-              <select id="sortSelect" class="v4-sort-select">
-                <option value="relevance">Best match</option>
-                <option value="price_asc">Price: Low to High</option>
-                <option value="price_desc">Price: High to Low</option>
-                <option value="rating_desc">Highest Rated</option>
-                <option value="stores_desc">Most Store Offers</option>
-              </select>
-            </div>
-          </div>
-
-          <div id="searchGridContainer" class="v4-results-grid">
-            <div class="skeleton-card"></div>
-            <div class="skeleton-card"></div>
-            <div class="skeleton-card"></div>
-            <div class="skeleton-card"></div>
-            <div class="skeleton-card"></div>
-            <div class="skeleton-card"></div>
-            <div class="skeleton-card"></div>
-            <div class="skeleton-card"></div>
-          </div>
+    <div class="search-page-container">
+      <!-- Search Page Header -->
+      <div class="search-page-top">
+        <div class="search-breadcrumbs">
+          <a href="#/" class="breadcrumb-link">← Home</a>
+          <span class="breadcrumb-sep">/</span>
+          <span class="breadcrumb-current">Search Results</span>
         </div>
+
+        <!-- Inline search bar to quickly refine query -->
+        <form id="searchPageForm" class="search-page-bar">
+          <input
+            type="search"
+            id="searchPageInput"
+            value="${escapeHtml(decodedQuery)}"
+            placeholder="Search products..."
+            required
+            autocomplete="off"
+          />
+          <button type="submit" class="search-page-submit">Search</button>
+        </form>
+
+        <div class="search-heading-row">
+          <h1 class="search-title">Results for <span class="query-highlight">“${escapeHtml(decodedQuery)}”</span></h1>
+          <p id="searchStatusText" class="search-status-text">Fetching verified offers across 12 platforms...</p>
+        </div>
+      </div>
+
+      <!-- Results Grid Container -->
+      <div id="searchGridContainer" class="search-results-grid">
+        <!-- Loading skeletons -->
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
       </div>
     </div>
   `;
 
+  // Search input handler
+  const form = container.querySelector('#searchPageForm');
+  const input = container.querySelector('#searchPageInput');
+  form?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const newQuery = input?.value.trim();
+    if (newQuery) {
+      window.location.hash = `#/search/${encodeURIComponent(newQuery)}`;
+    }
+  });
+
   const gridContainer = container.querySelector('#searchGridContainer');
   const statusText = container.querySelector('#searchStatusText');
-  const filterPanel = container.querySelector('#searchFilterPanel');
 
   if (!decodedQuery) {
     if (gridContainer) {
@@ -69,12 +77,11 @@ export async function renderSearchPage(container, query) {
         <div class="search-empty-box">
           <span class="empty-icon">⌕</span>
           <h3>Enter a product name</h3>
-          <p>Search for any smartphone, gadget, grocery or appliance to compare live prices.</p>
+          <p>Search for any smartphone, laptop, gadget, or appliance to compare prices.</p>
         </div>
       `;
     }
     if (statusText) statusText.textContent = '';
-    if (filterPanel) filterPanel.style.display = 'none';
     return;
   }
 
@@ -85,136 +92,96 @@ export async function renderSearchPage(container, query) {
     if (!gridContainer) return;
 
     if (products.length === 0) {
-      if (statusText) statusText.textContent = '0 real listings found';
-      if (filterPanel) filterPanel.style.display = 'none';
+      if (statusText) statusText.textContent = '0 products found';
       gridContainer.innerHTML = `
-        <div class="search-empty-box" style="grid-column: 1 / -1;">
+        <div class="search-empty-box">
           <span class="empty-icon">🛍️</span>
           <h3>No matching products found</h3>
-          <p>We could not find live listings matching “${escapeHtml(decodedQuery)}”.</p>
-          <p class="empty-tip">Tip: Try a brand and model name (e.g. “iPhone 16” or “Maggi noodles”).</p>
+          <p>We could not find verified offers matching “${escapeHtml(decodedQuery)}”.</p>
+          <p class="empty-tip">Tip: Try searching for a brand and model name (e.g. “iPhone 16” or “Sony WH-1000XM5”).</p>
           <a href="#/" class="back-home-btn">← Back to Home</a>
         </div>
       `;
       return;
     }
 
-    if (statusText) statusText.textContent = `${products.length} real listing${products.length === 1 ? '' : 's'} found`;
-
-    // ---- Build platform counts from real results ----
-    const storesOf = (p) => {
-      const set = new Set();
-      if (p.store) set.add(p.store);
-      if (Array.isArray(p.stores)) p.stores.forEach(s => { if (s.store) set.add(s.store); });
-      if (set.size === 0) set.add(p.brand || 'Other');
-      return set;
-    };
-
-    const storeCounts = new Map();
-    products.forEach(p => storesOf(p).forEach(s => storeCounts.set(s, (storeCounts.get(s) || 0) + 1)));
-    const storeOptions = Array.from(storeCounts.entries()).sort((a, b) => b[1] - a[1]);
-
-    // ---- Brand/category counts ----
-    const brandOf = (p) => {
-      const raw = (p.brand || '').trim();
-      if (raw && !/^other\s*\/\s*unknown$/i.test(raw)) return raw;
-      return (p.name || '').trim().split(/\s+/)[0] || 'Other';
-    };
-    const brandCounts = new Map();
-    products.forEach(p => {
-      const b = brandOf(p);
-      brandCounts.set(b, (brandCounts.get(b) || 0) + 1);
-    });
-    const brandOptions = Array.from(brandCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 8);
-
-    // ---- Price bounds ----
-    const prices = products.map(p => Number(p.lowestPrice ?? p.price)).filter(v => Number.isFinite(v) && v > 0);
-    const minBound = prices.length ? Math.floor(Math.min(...prices)) : 0;
-    const maxBound = prices.length ? Math.ceil(Math.max(...prices)) : 0;
-
-    // ---- Render demo filter sidebar ----
-    if (filterPanel) {
-      filterPanel.innerHTML = `
-        <div class="v4-filter-head">
-          <h3><span aria-hidden="true">⚙</span> Filters</h3>
-          <button type="button" id="clearFiltersBtn" class="v4-filter-clear">Clear all</button>
-        </div>
-
-        <div class="v4-filter-section">
-          <h4 class="v4-filter-title">Category</h4>
-          <button type="button" class="v4-cat-link" id="allCatBtn">All categories</button>
-          ${brandOptions.map(([b, c]) => `
-            <button type="button" class="v4-cat-link" data-brand="${escapeHtml(b)}">
-              ${escapeHtml(b)} <span class="v4-cat-count">${c}</span>
-            </button>
-          `).join('')}
-        </div>
-
-        <div class="v4-filter-section">
-          <h4 class="v4-filter-title">Platforms (${storeOptions.length})</h4>
-          <div class="v4-platform-checks">
-            ${storeOptions.map(([store, count]) => `
-              <label class="v4-check-row">
-                <input type="checkbox" class="store-filter-cb" value="${escapeHtml(store)}" />
-                <i class="v4-store-dot" style="background:${storeColor(store)}"></i>
-                <span class="v4-check-name">${escapeHtml(store)}</span>
-                <span class="v4-cat-count">${count}</span>
-              </label>
-            `).join('')}
-          </div>
-        </div>
-
-        <div class="v4-filter-section">
-          <h4 class="v4-filter-title" id="priceLabel">Max price: any</h4>
-          <input type="range" id="priceRangeSlider" class="v4-price-slider"
-            min="${minBound}" max="${maxBound}" value="${maxBound}" step="1"
-            aria-label="Maximum price" />
-          <div class="v4-slider-bounds">
-            <span>₹${minBound.toLocaleString('en-IN')}</span>
-            <span>₹${maxBound.toLocaleString('en-IN')}</span>
-          </div>
-        </div>
-
-        <div class="v4-filter-section">
-          <label class="v4-check-row">
-            <input type="checkbox" id="inStockCheckbox" />
-            <span class="v4-check-name">In stock only</span>
-          </label>
-        </div>
-      `;
+    if (statusText) {
+      statusText.textContent = `Found ${products.length} product${products.length === 1 ? '' : 's'} across top Indian platforms`;
     }
 
-    // ---- Filter state ----
+    // Extract unique stores from current products
+    const storeSet = new Set();
+    products.forEach(p => {
+      if (p.store) storeSet.add(p.store);
+      if (Array.isArray(p.stores)) {
+        p.stores.forEach(s => { if (s.store) storeSet.add(s.store); });
+      }
+    });
+    const storeOptions = Array.from(storeSet).sort();
+
+    // Insert Sort and Filter Bar
+    const filterBarHtml = `
+      <div class="search-filter-bar">
+        <div class="filter-controls-left">
+          <div class="filter-group">
+            <label for="sortSelect" class="filter-label">Sort by:</label>
+            <select id="sortSelect" class="filter-select">
+              <option value="relevance">Relevance</option>
+              <option value="price_asc">Price: Low to High</option>
+              <option value="price_desc">Price: High to Low</option>
+              <option value="rating_desc">Highest Rated</option>
+              <option value="stores_desc">Most Store Offers</option>
+            </select>
+          </div>
+
+          <div class="filter-group">
+            <label for="storeSelect" class="filter-label">Filter Store:</label>
+            <select id="storeSelect" class="filter-select">
+              <option value="all">All Stores (${storeOptions.length})</option>
+              ${storeOptions.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')}
+            </select>
+          </div>
+
+          <label class="filter-checkbox-label">
+            <input type="checkbox" id="inStockCheckbox">
+            <span>In stock only</span>
+          </label>
+        </div>
+
+        <div class="filter-results-count" id="filterCount">
+          Showing ${products.length} of ${products.length}
+        </div>
+      </div>
+    `;
+
+    // Append filter bar before gridContainer
+    const topSection = container.querySelector('.search-page-top');
+    if (topSection && !container.querySelector('.search-filter-bar')) {
+      topSection.insertAdjacentHTML('afterend', filterBarHtml);
+    }
+
     let activeSort = 'relevance';
-    const activeStores = new Set();
-    let activeBrand = null;
-    let priceMax = maxBound;
-    let priceTouched = false;
+    let activeStore = 'all';
     let onlyInStock = false;
 
     function applyFiltersAndRender() {
       let filtered = [...products];
 
-      if (activeStores.size > 0) {
+      // Store filter
+      if (activeStore !== 'all') {
         filtered = filtered.filter(p => {
-          const stores = storesOf(p);
-          for (const s of stores) { if (activeStores.has(s)) return true; }
+          if (p.store === activeStore) return true;
+          if (Array.isArray(p.stores) && p.stores.some(s => s.store === activeStore)) return true;
           return false;
         });
       }
 
-      if (activeBrand) {
-        filtered = filtered.filter(p => brandOf(p) === activeBrand);
-      }
-
-      if (priceTouched && priceMax != null) {
-        filtered = filtered.filter(p => (Number(p.lowestPrice ?? p.price) || 0) <= priceMax);
-      }
-
+      // In stock filter
       if (onlyInStock) {
         filtered = filtered.filter(p => p.inStock !== false && p.outOfStock !== true);
       }
 
+      // Sort
       if (activeSort === 'price_asc') {
         filtered.sort((a, b) => (Number(a.lowestPrice ?? a.price) || 0) - (Number(b.lowestPrice ?? b.price) || 0));
       } else if (activeSort === 'price_desc') {
@@ -225,79 +192,42 @@ export async function renderSearchPage(container, query) {
         filtered.sort((a, b) => ((b.storeCount || b.stores?.length || 1) - (a.storeCount || a.stores?.length || 1)));
       }
 
+      const countEl = container.querySelector('#filterCount');
+      if (countEl) countEl.textContent = `Showing ${filtered.length} of ${products.length}`;
+
       if (filtered.length === 0) {
         gridContainer.innerHTML = `
           <div class="search-empty-box" style="grid-column: 1 / -1;">
             <span class="empty-icon">🔍</span>
             <h3>No products match these filters</h3>
-            <p>Try removing some filters or raising the max price.</p>
+            <p>Try resetting the store filter or showing all items.</p>
           </div>
         `;
       } else {
         gridContainer.innerHTML = filtered.map(renderProductCard).join('');
+        initGlassDashboardGrid(gridContainer, { products: filtered });
       }
     }
 
-    // ---- Filter events ----
-    filterPanel?.querySelectorAll('.store-filter-cb').forEach(cb => {
-      cb.addEventListener('change', () => {
-        if (cb.checked) activeStores.add(cb.value);
-        else activeStores.delete(cb.value);
-        applyFiltersAndRender();
-      });
-    });
-
-    filterPanel?.querySelectorAll('[data-brand]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        activeBrand = (activeBrand === btn.getAttribute('data-brand')) ? null : btn.getAttribute('data-brand');
-        filterPanel.querySelectorAll('[data-brand]').forEach(b => b.classList.toggle('active', b.getAttribute('data-brand') === activeBrand));
-        applyFiltersAndRender();
-      });
-    });
-
-    filterPanel?.querySelector('#allCatBtn')?.addEventListener('click', () => {
-      activeBrand = null;
-      filterPanel.querySelectorAll('[data-brand]').forEach(b => b.classList.remove('active'));
-      applyFiltersAndRender();
-    });
-
-    const slider = container.querySelector('#priceRangeSlider');
-    const priceLabel = container.querySelector('#priceLabel');
-    slider?.addEventListener('input', () => {
-      priceMax = Number(slider.value);
-      priceTouched = priceMax < maxBound;
-      if (priceLabel) priceLabel.textContent = priceTouched ? `Max price: ₹${priceMax.toLocaleString('en-IN')}` : 'Max price: any';
-      applyFiltersAndRender();
-    });
-
-    const inStockCb = container.querySelector('#inStockCheckbox');
-    inStockCb?.addEventListener('change', (e) => {
-      onlyInStock = e.target.checked;
-      applyFiltersAndRender();
-    });
-
-    container.querySelector('#clearFiltersBtn')?.addEventListener('click', () => {
-      activeStores.clear();
-      activeBrand = null;
-      priceTouched = false;
-      priceMax = maxBound;
-      onlyInStock = false;
-      if (slider) { slider.value = String(maxBound); }
-      if (priceLabel) priceLabel.textContent = 'Max price: any';
-      if (inStockCb) inStockCb.checked = false;
-      filterPanel?.querySelectorAll('.store-filter-cb').forEach(cb => { cb.checked = false; });
-      filterPanel?.querySelectorAll('[data-brand]').forEach(b => b.classList.remove('active'));
-      applyFiltersAndRender();
-    });
-
+    // Attach filter event listeners
     const sortSelect = container.querySelector('#sortSelect');
+    const storeSelect = container.querySelector('#storeSelect');
+    const inStockCb = container.querySelector('#inStockCheckbox');
+
     sortSelect?.addEventListener('change', (e) => {
       activeSort = e.target.value;
       applyFiltersAndRender();
     });
 
-    // ---- Wishlist hearts (delegated) ----
-    setupWishlistHearts(gridContainer, products);
+    storeSelect?.addEventListener('change', (e) => {
+      activeStore = e.target.value;
+      applyFiltersAndRender();
+    });
+
+    inStockCb?.addEventListener('change', (e) => {
+      onlyInStock = e.target.checked;
+      applyFiltersAndRender();
+    });
 
     applyFiltersAndRender();
 
@@ -318,55 +248,4 @@ export async function renderSearchPage(container, query) {
     }
     if (statusText) statusText.textContent = 'Search failed';
   }
-}
-
-/**
- * Delegated wishlist heart handling for the results grid.
- */
-function setupWishlistHearts(gridContainer, products) {
-  if (!gridContainer) return;
-
-  gridContainer.addEventListener('click', async (e) => {
-    const heartBtn = e.target.closest('.card-wish-btn');
-    if (!heartBtn) return;
-
-    e.preventDefault();
-    e.stopPropagation();
-
-    const card = heartBtn.closest('.product-card');
-    const prodId = card?.getAttribute('data-product-id');
-    if (!prodId) return;
-
-    if (!AuthState.isLoggedIn()) {
-      window.location.hash = '#/profile';
-      return;
-    }
-
-    const product = products.find(p => (p.productId || p.id || encodeURIComponent(p.name)) === prodId);
-    if (!product) return;
-
-    const isActive = heartBtn.classList.contains('wish-active');
-
-    try {
-      if (isActive) {
-        await removeFromWishlist(AuthState.getToken(), prodId);
-        heartBtn.classList.remove('wish-active');
-        heartBtn.setAttribute('aria-label', 'Add to wishlist');
-      } else {
-        await addToWishlist(AuthState.getToken(), {
-          productId: prodId,
-          name: product.name || '',
-          image: product.image || '',
-          price: product.lowestPrice ?? product.price ?? '',
-          store: product.store || '',
-          brand: product.brand || '',
-          rating: product.rating || ''
-        });
-        heartBtn.classList.add('wish-active');
-        heartBtn.setAttribute('aria-label', 'Remove from wishlist');
-      }
-    } catch (err) {
-      console.error('Wishlist error:', err);
-    }
-  });
 }
