@@ -127,7 +127,9 @@ export async function renderHomePage(container) {
 
         <!-- 3D Perspective Ring + Floating Browser Mockup -->
         <div class="vx-showcase" id="vxShowcase">
-          <div class="vx-ring" id="vxRing" aria-hidden="true"></div>
+          <div class="vx-ring-wrap">
+            <div class="vx-ring" id="vxRing" aria-hidden="true"></div>
+          </div>
 
           <div class="vx-browser">
             <div class="vx-bar">
