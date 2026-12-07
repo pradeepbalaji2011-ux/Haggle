@@ -31,6 +31,38 @@ export function formatPrice(value) {
   return formatInr(Number(value));
 }
 
+const STORE_COLORS = [
+  [/amazon/i,   '#FF9900'],
+  [/flipkart/i, '#2874F0'],
+  [/myntra/i,   '#FF3F6C'],
+  [/ajio/i,     '#2C4152'],
+  [/meesho/i,   '#9F2089'],
+  [/jiomart/i,  '#0078AD'],
+  [/shopsy/i,   '#7C3AED'],
+  [/snapdeal/i, '#E40046'],
+  [/nykaa/i,    '#FC2779'],
+  [/firstcry/i, '#FF6F61'],
+  [/tata/i,     '#0F172A'],
+  [/indiamart/i,'#00A699']
+];
+
+export function storeColor(storeName = '') {
+  for (const [re, color] of STORE_COLORS) {
+    if (re.test(storeName)) return color;
+  }
+  return '#22D3EE';
+}
+
+export function decodeEntities(str = '') {
+  return String(str || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#x27;/g, "'");
+}
+
 function buildDetailUrl(product, prodId) {
   return `#/product/${encodeURIComponent(prodId)}?title=${encodeURIComponent(product.name || '')}&image=${encodeURIComponent(product.image || '')}&price=${encodeURIComponent(product.price || '')}&store=${encodeURIComponent(product.store || '')}&brand=${encodeURIComponent(product.brand || '')}&rating=${encodeURIComponent(product.rating || '')}&pageToken=${encodeURIComponent(product.pageToken || '')}&buyUrl=${encodeURIComponent(product.buyUrl || '')}`;
 }
