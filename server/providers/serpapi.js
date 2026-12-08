@@ -205,15 +205,36 @@ export async function searchShopping(query) {
   }
 
   // Check relevant count (not raw count) so unrelated items don't skip enrichment
-  const relevantCount = filterRelevantProducts(products, cleanQuery).length;
+  let relevantCount = filterRelevantProducts(products, cleanQuery).length;
+  if (relevantCount < 3) {
+    // Try google_shopping_light (often yields much cleaner Indian marketplace hits for shoes/laptops/audio)
+    try {
+      const lightData = await requestSerpApi({
+        engine: 'google_shopping_light',
+        q: cleanQuery
+      });
+      for (const item of (lightData.shopping_results || []).slice(0, MAX_RESULTS)) {
+        const norm = normalizeShoppingItem(item);
+        if (norm) {
+          const key = norm.name.toLowerCase();
+          if (!seenIds.has(key) && (!norm.productId || !seenIds.has(norm.productId))) {
+            products.push(norm);
+            if (norm.productId) seenIds.add(norm.productId);
+            seenIds.add(key);
+          }
+        }
+      }
+      relevantCount = filterRelevantProducts(products, cleanQuery).length;
+    } catch {}
+  }
+
   if (relevantCount < 3) {
     const enrichmentQueries = [`${cleanQuery} amazon.in`, `${cleanQuery} flipkart`];
     for (const eq of enrichmentQueries) {
       try {
         const enrichedData = await requestSerpApi({
-          engine: 'google_shopping',
-          q: eq,
-          location: 'India'
+          engine: 'google_shopping_light',
+          q: eq
         });
         const enrichedResults = enrichedData.shopping_results || [];
         for (const item of enrichedResults) {
@@ -227,7 +248,7 @@ export async function searchShopping(query) {
             }
           }
         }
-        if (products.length >= 6) break;
+        if (filterRelevantProducts(products, cleanQuery).length >= 4) break;
       } catch {}
     }
   }
@@ -416,15 +437,15 @@ export async function getProductDetail(productId, options = {}) {
     }
   }
 
-  // ─── Strategy 4: Fallback search by title ───
-  if (stores.length === 0 && searchTitle) {
+  // ─── Strategy 4: Fallback / supplement search by title ───
+  if (stores.length < 3 && searchTitle) {
     try {
       const res = await searchShopping(searchTitle);
       const fallbackProducts = res.products || [];
 
       // If any fallback product has a pageToken, try resolving real store links from it
       const productWithToken = fallbackProducts.find(p => p.pageToken);
-      if (productWithToken && productWithToken.pageToken) {
+      if (stores.length === 0 && productWithToken && productWithToken.pageToken) {
         try {
           const immData = await requestSerpApi({
             engine: 'google_immersive_product',
@@ -458,10 +479,16 @@ export async function getProductDetail(productId, options = {}) {
         } catch {}
       }
 
-      // If still empty, add products from search Shopping
-      if (stores.length === 0) {
-        for (let i = 0; i < fallbackProducts.length; i++) {
-          const p = fallbackProducts[i];
+      // Supplement missing platforms from relevant searchShopping results
+      if (stores.length < 3) {
+        const seenStores = new Set(stores.map(s => String(s.store || '').toLowerCase()));
+        const relevantFb = filterRelevantProducts(fallbackProducts, searchTitle);
+        for (let i = 0; i < relevantFb.length; i++) {
+          const p = relevantFb[i];
+          const storeKey = String(p.store || '').toLowerCase();
+          if (!storeKey || seenStores.has(storeKey)) continue;
+          if (!p.buyUrl && !p.price) continue;
+          seenStores.add(storeKey);
           const platform = p.platformId ? matchPlatform(null, p.store) : null;
           stores.push({
             id: `${cleanId}-fb-${i}`,

@@ -147,6 +147,13 @@ export const SPEC_DESCRIPTORS = new Set([
   '5g', '4g', '3g', 'lte', 'wifi', 'bluetooth', 'wireless', 'gb', 'tb', 'ram', 'rom', 'storage'
 ]);
 
+// Descriptive adjectives/qualifiers that shouldn't drop valid matches when other specific tokens match
+export const OPTIONAL_DESCRIPTOR_TOKENS = new Set([
+  'running', 'walking', 'casual', 'formal', 'sports', 'sport', 'smart', 'inch', 'inches',
+  'wireless', 'bluetooth', 'gaming', '4k', 'uhd', 'fhd', 'hd', 'led', 'oled', 'qled',
+  'men', 'mens', 'women', 'womens', 'unisex', 'kids'
+]);
+
 /**
  * Checks if a query is a general category search or contains broad category keywords
  */
@@ -202,9 +209,11 @@ export function isRelevant(product, query = '') {
   const queryMods = extractModifiers(cleanQuery);
   const titleMods = extractModifiers(cleanTitle);
   const isGeneric = isGenericCategoryQuery(cleanQuery);
+  const isSpecificModelQuery = /\d/.test(cleanQuery) || queryMods.length > 0;
 
-  // For specific model queries (e.g. "iphone 16"), reject unrequested modifiers (e.g. "pro", "plus")
-  if (!isGeneric) {
+  // Only reject unrequested modifiers (e.g. "pro", "plus") for specific model queries (e.g. "iphone 16"),
+  // NOT for broad brand/line searches without a model number (e.g. "iphone", "macbook", "oneplus").
+  if (!isGeneric && isSpecificModelQuery) {
     const unrequestedMods = titleMods.filter(m => !queryMods.includes(m));
     if (unrequestedMods.length > 0) {
       return false;
@@ -217,11 +226,16 @@ export function isRelevant(product, query = '') {
     return false;
   }
 
-  // 3. Primary token matching: Every non-category term should appear in title
+  // 3. Primary token matching: Every non-category, non-optional-descriptor term should appear in title
   const queryTokens = cleanQuery.split(' ').filter(t => t.length > 1);
-  const specificTokens = queryTokens.filter(t => !CATEGORY_GENERIC_TERMS.has(t));
+  const requiredTokens = queryTokens.filter(
+    t => !CATEGORY_GENERIC_TERMS.has(t) && !OPTIONAL_DESCRIPTOR_TOKENS.has(t)
+  );
+  const tokensToCheck = requiredTokens.length > 0
+    ? requiredTokens
+    : queryTokens.filter(t => !CATEGORY_GENERIC_TERMS.has(t));
 
-  for (const token of specificTokens) {
+  for (const token of tokensToCheck) {
     if (!cleanTitle.includes(token)) {
       return false;
     }
