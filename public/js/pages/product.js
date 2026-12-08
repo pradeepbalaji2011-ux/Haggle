@@ -252,7 +252,7 @@ async function renderProductContent(container, data, productId) {
           <!-- About this listing (demo style) -->
           <div class="v4-pd-about">
             <h3>About this listing</h3>
-            <p>This product was matched from live listings across ${stores.length || totalPlatforms} platforms. Full details, variants and the current price are on the store pages — use the buttons below to open them directly.</p>
+            <p>This product was matched from live listings across ${stores.length || 1} verified store${stores.length === 1 ? '' : 's'} (checked against ${totalPlatforms} supported Indian platforms). Full details, variants and the current price are on the store pages — use the buttons below to open them directly.</p>
           </div>
 
           <!-- Set Price Alert Card (Compact on Left) -->

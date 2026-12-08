@@ -9,6 +9,7 @@
 import { validateAndCleanBuyUrl, unwrapTrackingUrl } from '../links.js';
 import { TOP_PLATFORMS, TOTAL_PLATFORMS, matchPlatform } from '../platforms.js';
 import { getPriceHistory, recordPrices, getFormattedPriceHistory } from '../db.js';
+import { filterRelevantProducts } from '../relevance.js';
 
 const API_URL = 'https://serpapi.com/search.json';
 const MAX_RESULTS = 40;
@@ -186,7 +187,8 @@ export async function searchShopping(query) {
 
   const searchData = await requestSerpApi({
     engine: 'google_shopping',
-    q: cleanQuery
+    q: cleanQuery,
+    location: 'India'
   });
 
   const results = (searchData.shopping_results || []).slice(0, MAX_RESULTS);
@@ -202,15 +204,16 @@ export async function searchShopping(query) {
     }
   }
 
-  // If initial search didn't yield enough verified Top 20 marketplace offers,
-  // query with major platform qualifiers (e.g. amazon.in, flipkart) so verified consumer products are found
-  if (products.length < 3) {
+  // Check relevant count (not raw count) so unrelated items don't skip enrichment
+  const relevantCount = filterRelevantProducts(products, cleanQuery).length;
+  if (relevantCount < 3) {
     const enrichmentQueries = [`${cleanQuery} amazon.in`, `${cleanQuery} flipkart`];
     for (const eq of enrichmentQueries) {
       try {
         const enrichedData = await requestSerpApi({
           engine: 'google_shopping',
-          q: eq
+          q: eq,
+          location: 'India'
         });
         const enrichedResults = enrichedData.shopping_results || [];
         for (const item of enrichedResults) {

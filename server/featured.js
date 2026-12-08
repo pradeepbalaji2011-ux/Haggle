@@ -14,10 +14,13 @@ import { validateAndCleanBuyUrl } from './links.js';
 
 const POPULAR_SEARCHES = [
   'iPhone 16',
+  'Samsung Galaxy S25',
   'MacBook Air M3',
   'Sony WH 1000XM5',
-  'Samsung Galaxy S25',
-  'Apple AirPods Pro'
+  'OnePlus 13',
+  'Nike Running Shoes',
+  'boAt Airdopes 141',
+  'Philips Air Fryer'
 ];
 
 // Cache for 6 hours (21,600,000 ms)
@@ -72,7 +75,12 @@ export async function getFeaturedProducts() {
 
         const deduped = deduplicateProducts(validated);
         if (deduped.length > 0) {
-          allFound.push(...deduped.slice(0, 4));
+          for (const candidate of deduped.slice(0, 2)) {
+            const normKey = String(candidate.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 32);
+            if (!allFound.some(existing => String(existing.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 32) === normKey)) {
+              allFound.push(candidate);
+            }
+          }
         }
       } catch (queryErr) {
         console.warn(`[featured] Search error for query "${query}":`, queryErr.message);

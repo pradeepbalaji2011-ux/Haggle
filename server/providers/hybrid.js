@@ -12,6 +12,7 @@
 
 import * as serpapi from './serpapi.js';
 import * as htmlScraper from './html-scraper.js';
+import { filterRelevantProducts } from '../relevance.js';
 
 const COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes cooldown after quota/auth failure
 let serpCooldownUntil = 0;
@@ -50,10 +51,30 @@ export async function searchShopping(query, deps = {}) {
   if (hasSerpApiKey() && Date.now() >= serpCooldownUntil) {
     try {
       const res = await serpFn(query);
-      if (res && Array.isArray(res.products) && res.products.length > 0) {
+      const rawProducts = res && Array.isArray(res.products) ? res.products : [];
+      const relevantSerp = query ? filterRelevantProducts(rawProducts, query) : rawProducts;
+
+      if (relevantSerp.length >= 1) {
         return { ...res, activeProvider: 'serpapi' };
       }
-      console.warn(`[hybrid] SerpApi returned 0 items for "${query}", falling back to html-scraper.`);
+
+      console.warn(`[hybrid] SerpApi yielded ${relevantSerp.length} relevant items for "${query}" (${rawProducts.length} raw), falling back to html-scraper.`);
+      const fallback = await htmlFn(query);
+      const fallbackProducts = Array.isArray(fallback?.products) ? fallback.products : [];
+      if (relevantSerp.length > 0 && fallbackProducts.length > 0) {
+        return {
+          ...fallback,
+          products: [...relevantSerp, ...fallbackProducts],
+          count: relevantSerp.length + fallbackProducts.length,
+          activeProvider: 'hybrid-merged'
+        };
+      }
+      if (fallbackProducts.length > 0) {
+        return { ...fallback, activeProvider: 'html-scraper' };
+      }
+      if (rawProducts.length > 0) {
+        return { ...res, activeProvider: 'serpapi' };
+      }
     } catch (err) {
       if (isQuotaOrAuthError(err)) {
         serpCooldownUntil = Date.now() + COOLDOWN_MS;
@@ -78,8 +99,28 @@ export async function getProductDetail(productId, options = {}, deps = {}) {
   if (hasSerpApiKey() && Date.now() >= serpCooldownUntil) {
     try {
       const res = await serpFn(productId, options);
-      if (res && Array.isArray(res.stores) && res.stores.length > 0) {
+      const serpStores = res && Array.isArray(res.stores) ? res.stores : [];
+      if (serpStores.length >= 2) {
         return { ...res, activeProvider: 'serpapi' };
+      }
+      if (serpStores.length > 0) {
+        // Supplement single-store SerpApi detail with distinct stores from html-scraper
+        try {
+          const extra = await htmlFn(productId, options);
+          const extraStores = Array.isArray(extra?.stores) ? extra.stores : [];
+          const seenStores = new Set(serpStores.map(s => String(s.store || '').toLowerCase()));
+          const merged = [...serpStores];
+          for (const s of extraStores) {
+            const key = String(s.store || '').toLowerCase();
+            if (key && !seenStores.has(key)) {
+              seenStores.add(key);
+              merged.push(s);
+            }
+          }
+          return { ...res, stores: merged, activeProvider: merged.length > serpStores.length ? 'hybrid-merged' : 'serpapi' };
+        } catch {
+          return { ...res, activeProvider: 'serpapi' };
+        }
       }
       console.warn(`[hybrid] SerpApi detail returned 0 stores for "${productId}", falling back to html-scraper.`);
     } catch (err) {
