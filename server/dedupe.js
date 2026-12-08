@@ -100,8 +100,8 @@ export function normalizeCoreModel(title = '', brand = '') {
     clean = clean.replace(new RegExp(`\\b${col}\\b`, 'g'), '');
   }
 
-  // Remove generic filler words
-  clean = clean.replace(/\b(5g|4g|lte|sim|dual sim|smartphone|phone|unlocked|apple|samsung|official)\b/g, '');
+  // Remove generic filler words & retailer marketing suffixes
+  clean = clean.replace(/\b(5g|4g|lte|sim|dual sim|smartphone|mobile phone|phone|unlocked|apple|samsung|official|with camera control|camera control|built for apple intelligence|works with airpods|india|new|latest)\b/g, '');
   clean = clean.replace(/\s+/g, ' ').trim();
 
   return clean;
@@ -111,13 +111,22 @@ export function normalizeCoreModel(title = '', brand = '') {
  * Builds a deterministic canonical deduplication key for a product
  */
 export function getProductCanonicalKey(product) {
+  const rawPid = String(product.productId || '').trim();
+  if (/^\d{8,}$/.test(rawPid)) {
+    return `pid|${rawPid}`;
+  }
+
   const title = product.name || product.title || '';
-  const brand = (product.brand || '').toLowerCase().trim();
+  let brand = (product.brand || '').toLowerCase().trim();
+  if (!brand || brand === 'other / unknown') {
+    const lowerTitle = title.toLowerCase();
+    if (/\b(iphone|macbook|airpods|ipad|apple watch)\b/.test(lowerTitle)) brand = 'apple';
+    else if (/\bgalaxy\b/.test(lowerTitle)) brand = 'samsung';
+  }
   const storage = extractStorage(title) || 'std';
-  const color = extractColor(title) || 'std';
   const coreModel = normalizeCoreModel(title, brand);
 
-  return `${brand}|${coreModel}|${storage}|${color}`;
+  return `${brand}|${coreModel}|${storage}`;
 }
 
 /**

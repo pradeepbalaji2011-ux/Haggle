@@ -128,85 +128,100 @@ async function renderProductContent(container, data, productId) {
     compareSentence = avgPrice ? `Current price matches the average of recorded prices (${formatPrice(avgPrice)}).` : '';
   }
 
-  // Build Price Table rows
-  let priceTableHtml = '';
-  if (stores.length === 0) {
-    priceTableHtml = `
-      <div class="no-offers-alert">
-        <span class="alert-icon">${ICONS.info}</span>
-        <div class="alert-text">
-          <strong>Currently not available on any platform</strong>
-          <p>No verified in-stock direct links match the approved Indian platforms right now.</p>
-        </div>
-      </div>
+  // Ensure all 12 supported Indian platforms are represented in the comparison table
+  const ALL_12_PLATFORMS = [
+    { name: 'Amazon India', badgeColor: '#FF9900' },
+    { name: 'Flipkart', badgeColor: '#2874F0' },
+    { name: 'Meesho', badgeColor: '#E91E63' },
+    { name: 'Shopsy', badgeColor: '#7C3AED' },
+    { name: 'IndiaMART', badgeColor: '#00A699' },
+    { name: 'Myntra', badgeColor: '#FF3F6C' },
+    { name: 'AJIO', badgeColor: '#2C4152' },
+    { name: 'Nykaa', badgeColor: '#FC2779' },
+    { name: 'Tata CLiQ', badgeColor: '#0F172A' },
+    { name: 'JioMart', badgeColor: '#0078AD' },
+    { name: 'FirstCry', badgeColor: '#FF6F61' },
+    { name: 'Snapdeal', badgeColor: '#E40046' }
+  ];
+
+  const presentStoreNames = new Set(stores.map(s => String(s.store || '').toLowerCase()));
+  const all12RowsData = [
+    ...stores,
+    ...ALL_12_PLATFORMS
+      .filter(p => !presentStoreNames.has(p.name.toLowerCase()))
+      .map(p => ({
+        store: p.name,
+        badgeColor: p.badgeColor,
+        price: null,
+        delivery: 'Not listed on this platform',
+        rating: null,
+        buyUrl: null,
+        inStock: false
+      }))
+  ];
+
+  // Build Price Table rows across all 12 platforms
+  const rows = all12RowsData.map(store => {
+    const isLowest = store.price != null && store.price === lowestPrice;
+    const isTopRated = store.store === topRatedStore && maxRating >= 4.0;
+    const hasBuyUrl = Boolean(store.buyUrl && typeof store.buyUrl === 'string' && store.buyUrl.startsWith('http'));
+    const isOutOfStock = store.inStock === false || (!hasBuyUrl && store.price == null);
+
+    let badgeHtml = '';
+    if (isLowest) {
+      badgeHtml += `<span class="store-badge-pill lowest">BEST PRICE</span>`;
+    }
+    if (isTopRated && !isLowest) {
+      badgeHtml += `<span class="store-badge-pill toprated">${ICONS.topRated}Top Rated</span>`;
+    }
+
+    const isSafeUrl = typeof store.buyUrl === 'string' && /^https?:\/\//i.test(store.buyUrl.trim());
+    const buyButton = !isSafeUrl
+      ? `<button type="button" class="buy-btn disabled" disabled title="No direct product purchase link available for this store">${store.price != null ? 'Check Store' : 'Not available'}</button>`
+      : `<a href="${escapeHtml(store.buyUrl.trim())}" target="_blank" rel="noopener sponsored" class="buy-btn" title="Buy at ${escapeHtml(store.store)}">
+           <span>Buy at ${escapeHtml(store.store)}</span>
+           ${ICONS.arrowBuy}
+         </a>`;
+
+    return `
+      <tr class="store-price-row ${isLowest ? 'highlight-row' : ''} ${isOutOfStock ? 'out-of-stock-row' : ''}">
+        <td class="store-col">
+          <div class="store-identity">
+            <span class="platform-dot" style="background-color: ${escapeHtml(store.badgeColor || '#22D3EE')};"></span>
+            <span class="store-name">${escapeHtml(store.store)}</span>
+            ${badgeHtml}
+          </div>
+        </td>
+        <td class="price-col">
+          <div class="store-price-val ${isLowest ? 'is-best' : ''}">${store.price != null ? formatPrice(store.price) : '—'}</div>
+        </td>
+        <td class="delivery-col"><span class="v4-delivery">${escapeHtml(store.delivery || 'As per platform')}</span></td>
+        <td class="stock-col">${isOutOfStock ? '<span class="v4-stock oos">○ Unavailable</span>' : '<span class="v4-stock in">✓ In stock</span>'}</td>
+        <td class="action-col">
+          ${buyButton}
+        </td>
+      </tr>
     `;
-  } else {
-    const rows = stores.map(store => {
-      const isLowest = store.price != null && store.price === lowestPrice;
-      const isTopRated = store.store === topRatedStore && maxRating >= 4.0;
-      const hasBuyUrl = Boolean(store.buyUrl && typeof store.buyUrl === 'string' && store.buyUrl.startsWith('http'));
-      const isOutOfStock = store.inStock === false || !hasBuyUrl;
+  }).join('');
 
-      let badgeHtml = '';
-      if (isLowest) {
-        badgeHtml += `<span class="store-badge-pill lowest">BEST PRICE</span>`;
-      }
-      if (isTopRated && !isLowest) {
-        badgeHtml += `<span class="store-badge-pill toprated">${ICONS.topRated}Top Rated</span>`;
-      }
-
-      const ratingText = store.rating
-        ? `${ICONS.star}${Number(store.rating).toFixed(1)}`
-        : '\u2014';
-
-      const isSafeUrl = typeof store.buyUrl === 'string' && /^https?:\/\//i.test(store.buyUrl.trim());
-      const buyButton = (isOutOfStock || !isSafeUrl)
-        ? `<button type="button" class="buy-btn disabled" disabled title="No direct product purchase link available for this store">Not available</button>`
-        : `<a href="${escapeHtml(store.buyUrl.trim())}" target="_blank" rel="noopener sponsored" class="buy-btn" title="Buy at ${escapeHtml(store.store)}">
-             <span>Buy at ${escapeHtml(store.store)}</span>
-             ${ICONS.arrowBuy}
-           </a>`;
-
-      return `
-        <tr class="store-price-row ${isLowest ? 'highlight-row' : ''} ${isOutOfStock ? 'out-of-stock-row' : ''}">
-          <td class="store-col">
-            <div class="store-identity">
-              <span class="platform-dot" style="background-color: ${escapeHtml(store.badgeColor || '#22D3EE')};"></span>
-              <span class="store-name">${escapeHtml(store.store)}</span>
-              ${badgeHtml}
-            </div>
-          </td>
-          <td class="price-col">
-            <div class="store-price-val ${isLowest ? 'is-best' : ''}">${formatPrice(store.price)}</div>
-          </td>
-          <td class="delivery-col"><span class="v4-delivery">${escapeHtml(store.delivery || 'As per platform')}</span></td>
-          <td class="stock-col">${isOutOfStock ? '<span class="v4-stock oos">○ Out</span>' : '<span class="v4-stock in">✓ In stock</span>'}</td>
-          <td class="action-col">
-            ${buyButton}
-          </td>
-        </tr>
-      `;
-    }).join('');
-
-    priceTableHtml = `
-      <div class="price-table-wrapper">
-        <table class="price-table" aria-label="Prices across stores">
-          <thead>
-            <tr>
-              <th scope="col">Platform</th>
-              <th scope="col">Price</th>
-              <th scope="col">Delivery</th>
-              <th scope="col">Stock</th>
-              <th scope="col">Buy</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rows}
-          </tbody>
-        </table>
-      </div>
-    `;
-  }
+  const priceTableHtml = `
+    <div class="price-table-wrapper">
+      <table class="price-table" aria-label="Availability and prices across 12 platforms">
+        <thead>
+          <tr>
+            <th scope="col">Platform</th>
+            <th scope="col">Price</th>
+            <th scope="col">Delivery</th>
+            <th scope="col">Availability</th>
+            <th scope="col">Buy</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows}
+        </tbody>
+      </table>
+    </div>
+  `;
 
   // Thumbnails HTML
   const thumbsHtml = thumbnails.length > 1

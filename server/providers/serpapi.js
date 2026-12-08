@@ -132,18 +132,16 @@ function normalizeShoppingItem(item) {
       badgeColor = linkCheck.badgeColor || badgeColor;
     } else {
       // Direct URL exists but failed validation (wrong domain, homepage, etc.)
-      // Still try matching by source name for display purposes
+      // Keep the product in catalog search with buyUrl: null; /api/product-offers checks the 12 platforms
       platform = matchPlatform(null, item.source);
-      if (!platform) return null; // Not a Top 20 platform, drop it
-      storeName = platform.name;
-      badgeColor = platform.badgeColor || badgeColor;
+      storeName = platform ? platform.name : (item.source || 'Retailer');
+      badgeColor = platform?.badgeColor || '#64748B';
     }
   } else {
-    // No direct store URL – match the source name against Top 20 platforms
+    // No direct store URL – match the source name against Top 12 platforms if available
     platform = matchPlatform(null, item.source);
-    if (!platform) return null; // Not a Top 20 platform, drop it
-    storeName = platform.name;
-    badgeColor = platform.badgeColor || badgeColor;
+    storeName = platform ? platform.name : (item.source || 'Retailer');
+    badgeColor = platform?.badgeColor || '#64748B';
   }
 
   const price = getPrice(item);
