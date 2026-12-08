@@ -54,20 +54,25 @@ export async function getFeaturedProducts() {
 
         const validated = [];
         for (const item of relevant) {
-          const check = validateAndCleanBuyUrl(item.buyUrl, item.store);
-          if (check.valid) {
-            validated.push({
-              ...item,
-              buyUrl: check.cleanUrl,
-              store: check.storeName,
-              badgeColor: check.badgeColor
-            });
+          if (item.buyUrl) {
+            const check = validateAndCleanBuyUrl(item.buyUrl, item.store);
+            if (check.valid) {
+              validated.push({
+                ...item,
+                buyUrl: check.cleanUrl,
+                store: check.storeName,
+                badgeColor: check.badgeColor
+              });
+            }
+          } else if (item.name && Number(item.price) > 0 && item.store && (item.platformId || item.productId || item.pageToken)) {
+            // SerpApi Google Shopping cards resolve direct store buyUrl on demand via /api/product-offers
+            validated.push(item);
           }
         }
 
         const deduped = deduplicateProducts(validated);
         if (deduped.length > 0) {
-          allFound.push(...deduped.slice(0, 2));
+          allFound.push(...deduped.slice(0, 4));
         }
       } catch (queryErr) {
         console.warn(`[featured] Search error for query "${query}":`, queryErr.message);

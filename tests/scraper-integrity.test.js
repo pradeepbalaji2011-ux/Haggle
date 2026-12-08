@@ -132,10 +132,11 @@ describe('Scraper Integrity Tests', () => {
     }
   });
 
-  it('featured.js removes hardcoded CLEAN_PLACEHOLDER_PRODUCTS', async () => {
+  it('featured.js removes hardcoded CLEAN_PLACEHOLDER_PRODUCTS and accepts SerpApi items without buyUrl', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
     const featSrc = fs.readFileSync(path.resolve('server/featured.js'), 'utf8');
     assert.ok(!featSrc.includes('CLEAN_PLACEHOLDER_PRODUCTS'), 'featured.js must not contain hardcoded placeholder products');
+    assert.ok(featSrc.includes('item.platformId || item.productId || item.pageToken'), 'featured.js should retain verified SerpApi shopping cards without direct buyUrl');
   });
 });

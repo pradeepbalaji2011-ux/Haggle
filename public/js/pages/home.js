@@ -432,7 +432,7 @@ function buildRingCardInner(item, idx) {
     return `
       <div class="vx-card-fill" style="background:${palette}">
         <div class="vx-card-ph">
-          ${safeImg ? `<img src="${escapeHtml(safeImg)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none';">` : ''}
+          ${safeImg ? `<img src="${escapeHtml(safeImg)}" alt="" loading="eager" referrerpolicy="no-referrer" onerror="this.style.display='none';">` : ''}
           <div class="vx-card-scrim"></div>
         </div>
         <div class="vx-card-meta">
