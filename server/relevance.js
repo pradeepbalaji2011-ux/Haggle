@@ -133,13 +133,15 @@ export function extractModifiers(text = '') {
 export const CATEGORY_GENERIC_TERMS = new Set([
   'smartphone', 'smartphones', 'phone', 'phones', 'mobile', 'mobiles', 'cellphone', 'cellphones',
   'laptop', 'laptops', 'notebook', 'notebooks', 'computer', 'computers', 'pc',
-  'headphone', 'headphones', 'earphone', 'earphones', 'earbuds', 'airpods',
+  'audio', 'headphone', 'headphones', 'earphone', 'earphones', 'earbuds', 'airpods',
   'smartwatch', 'smartwatches', 'watch', 'watches',
   'tablet', 'tablets', 'ipad',
   'tv', 'tvs', 'television', 'televisions',
-  'appliance', 'appliances', 'conditioner', 'refrigerator', 'fridge',
-  'shoe', 'shoes', 'sneaker', 'sneakers', 'footwear',
-  'oil', 'groceries', 'grocery'
+  'appliance', 'appliances', 'conditioner', 'refrigerator', 'fridge', 'kitchen', 'home',
+  'fashion', 'clothing', 'apparel', 'shoe', 'shoes', 'sneaker', 'sneakers', 'footwear',
+  'beauty', 'skincare', 'cosmetics', 'makeup',
+  'gaming', 'console', 'camera', 'cameras',
+  'oil', 'groceries', 'grocery', 'food'
 ]);
 
 // Technical spec descriptors that modify categories rather than defining a specific model
@@ -195,6 +197,8 @@ export function isRelevant(product, query = '') {
 
   const cleanQuery = normalize(query);
   const cleanTitle = normalize(title);
+  const cleanStore = typeof product === 'object' && product?.store ? normalize(product.store) : '';
+  const searchableText = cleanStore ? `${cleanTitle} ${cleanStore}` : cleanTitle;
   if (!cleanQuery || !cleanTitle) return false;
 
   // 1. Accessory rule
@@ -236,7 +240,7 @@ export function isRelevant(product, query = '') {
     : queryTokens.filter(t => !CATEGORY_GENERIC_TERMS.has(t));
 
   for (const token of tokensToCheck) {
-    if (!cleanTitle.includes(token)) {
+    if (!searchableText.includes(token)) {
       return false;
     }
   }
