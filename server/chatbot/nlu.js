@@ -43,10 +43,10 @@ const BRAND_PATTERNS = [
   'mamaearth', 'himalaya', 'nivea', 'dove', 'garnier', 'loreal', 'lakme', 'maybelline'
 ];
 
-// Target stores
+// Target stores (12 supported Indian platforms)
 const STORE_PATTERNS = [
   'amazon', 'flipkart', 'meesho', 'myntra', 'nykaa', 'ajio', 'jiomart', 'shopsy',
-  'croma', 'reliance digital', 'tata cliq', 'tatacliq', 'firstcry', 'snapdeal', 'lenskart'
+  'tata cliq', 'tatacliq', 'firstcry', 'snapdeal', 'indiamart'
 ];
 
 /**

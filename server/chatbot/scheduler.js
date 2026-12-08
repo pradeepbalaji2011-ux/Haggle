@@ -11,8 +11,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getAllUsers } from '../users.js';
+import { getAllUsers, saveAllUsers } from '../users.js';
 import { retrieveProductData } from './retrieval.js';
+import { sendMail, getPriceDropEmailHtml } from '../mailer.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.DATA_DIR
@@ -126,6 +127,72 @@ export function refreshTrendingData() {
 }
 
 /**
+ * Checks registered users' priceAlerts against live prices and sends email notifications
+ * when a product drops to or below targetPrice (with 24h anti-spam cooldown).
+ */
+export async function checkAndSendPriceAlerts(fetchProductFn = retrieveProductData, sendMailFn = sendMail) {
+  const users = getAllUsers() || [];
+  const now = Date.now();
+  const COOLDOWN_MS = 24 * 60 * 60 * 1000;
+  const queryCache = new Map();
+  let updatedUsers = false;
+  let sentCount = 0;
+
+  for (const user of users) {
+    if (!user?.email || !Array.isArray(user.priceAlerts) || user.priceAlerts.length === 0) continue;
+
+    for (const alert of user.priceAlerts) {
+      const targetPrice = Number(alert?.targetPrice);
+      if (!alert?.name || !Number.isFinite(targetPrice) || targetPrice <= 0) continue;
+
+      // Skip if already notified within 24h at same or lower price
+      if (alert.lastNotifiedAt && (now - new Date(alert.lastNotifiedAt).getTime()) < COOLDOWN_MS) {
+        continue;
+      }
+
+      const queryKey = alert.name.trim().toLowerCase();
+      let retrieved = queryCache.get(queryKey);
+      if (retrieved === undefined) {
+        if (queryCache.size >= 4) continue; // cap live lookups per cycle
+        try {
+          retrieved = await fetchProductFn(alert.name, false);
+        } catch {
+          retrieved = { products: [] };
+        }
+        queryCache.set(queryKey, retrieved);
+      }
+
+      const products = Array.isArray(retrieved?.products) ? retrieved.products : [];
+      if (products.length === 0) continue;
+
+      let bestOffer = null;
+      for (const p of products) {
+        const pPrice = Number(p.lowestPrice ?? p.price);
+        if (Number.isFinite(pPrice) && pPrice > 0 && (!bestOffer || pPrice < bestOffer.price)) {
+          bestOffer = { price: pPrice, store: p.store || 'Verified Store', buyUrl: p.buyUrl || '' };
+        }
+      }
+
+      if (bestOffer && bestOffer.price <= targetPrice) {
+        const html = getPriceDropEmailHtml(alert.name, bestOffer.price, targetPrice, bestOffer.store, bestOffer.buyUrl);
+        const ok = await sendMailFn(user.email, `Price Drop: ${alert.name} is now ₹${bestOffer.price.toLocaleString('en-IN')}`, html);
+        if (ok) {
+          alert.lastNotifiedAt = new Date(now).toISOString();
+          alert.lastNotifiedPrice = bestOffer.price;
+          updatedUsers = true;
+          sentCount++;
+        }
+      }
+    }
+  }
+
+  if (updatedUsers) {
+    saveAllUsers(users);
+  }
+  return sentCount;
+}
+
+/**
  * Background polling cycle that re-checks products and appends to price history
  */
 export async function runPriceTrackerCycle() {
@@ -151,6 +218,7 @@ export async function runPriceTrackerCycle() {
       }
     }
 
+    await checkAndSendPriceAlerts();
     refreshTrendingData();
   } catch (err) {
     console.warn('[scheduler] Price tracker cycle error:', err.message);

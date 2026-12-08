@@ -66,4 +66,51 @@ describe('Group 2 - Data Integrity Tests', () => {
     const lookupJs = readFileSync(path.join(ROOT, 'server', 'chatbot', 'catalog-lookup.js'), 'utf8');
     assert.ok(!lookupJs.includes('fallback-catalog'), 'catalog-lookup.js must not reference fallback-catalog');
   });
+
+  it('getFormattedPriceHistory isolates "Apple iPhone 16" from "Apple iPhone 16 Pro Max"', async () => {
+    const { recordPrices, getFormattedPriceHistory } = await import('../server/db.js');
+    const tag = `AuditTest${Date.now()}`;
+    await recordPrices([
+      { productId: `p1_${tag}`, name: `${tag} iPhone 16`, store: 'Amazon India', price: 79900 },
+      { productId: `p2_${tag}`, name: `${tag} iPhone 16 Pro Max`, store: 'Flipkart', price: 144900 }
+    ]);
+    const hist16 = await getFormattedPriceHistory(`${tag} iPhone 16`);
+    assert.ok(hist16.allPoints.some(pt => pt.price === 79900), 'Should include base iPhone 16 price');
+    assert.ok(!hist16.allPoints.some(pt => pt.price === 144900), 'Must NOT include iPhone 16 Pro Max price');
+  });
+
+  it('nlu.js STORE_PATTERNS does not include removed lenskart store', async () => {
+    const { readFileSync } = await import('node:fs');
+    const nluSrc = readFileSync(path.join(ROOT, 'server', 'chatbot', 'nlu.js'), 'utf8');
+    assert.ok(!nluSrc.includes("'lenskart'"), 'nlu.js must not reference removed lenskart');
+  });
+
+  it('checkAndSendPriceAlerts triggers email when live price <= targetPrice', async () => {
+    const { createNewUser, setPriceAlert } = await import('../server/users.js');
+    const { checkAndSendPriceAlerts } = await import('../server/chatbot/scheduler.js');
+    const uniqueName = `AuditAlertPhone_${Date.now()}`;
+    const user = await createNewUser({
+      name: 'Alert Tester',
+      email: `alert_${Date.now()}@example.com`,
+      passwordHash: 'hash'
+    });
+    await setPriceAlert(user.id, { productId: `a_${Date.now()}`, name: uniqueName, targetPrice: 50000 });
+
+    const sentEmails = [];
+    const mockFetch = async (q) => q === uniqueName
+      ? { products: [{ name: uniqueName, price: 48000, store: 'Flipkart', buyUrl: 'https://www.flipkart.com/p/1' }] }
+      : { products: [] };
+    const mockSend = async (to, subject, html) => {
+      sentEmails.push({ to, subject, html });
+      return true;
+    };
+
+    const count1 = await checkAndSendPriceAlerts(mockFetch, mockSend);
+    assert.ok(count1 >= 1, 'Should send at least 1 price drop alert');
+    assert.ok(sentEmails.some(m => m.to === user.email && m.subject.includes(uniqueName)));
+
+    // Second run immediately after should respect 24h cooldown and not resend
+    const count2 = await checkAndSendPriceAlerts(mockFetch, mockSend);
+    assert.strictEqual(count2, 0, 'Cooldown should prevent duplicate alert email');
+  });
 });

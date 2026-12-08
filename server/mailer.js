@@ -339,3 +339,53 @@ export function getPasswordChangedEmailHtml() {
   `;
   return emailWrapper(content);
 }
+
+
+const mailerInrFmt = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  maximumFractionDigits: 0
+});
+
+function escapeEmailHtml(str = '') {
+  return String(str || '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[ch]));
+}
+
+/**
+ * Price drop alert notification email HTML
+ */
+export function getPriceDropEmailHtml(productName, currentPrice, targetPrice, store = 'Verified Store', buyUrl = '', siteUrl = SITE_URL) {
+  const safeName = escapeEmailHtml(productName || 'Tracked Product');
+  const safeStore = escapeEmailHtml(store || 'Verified Store');
+  const safeCurrent = mailerInrFmt.format(Number(currentPrice || 0));
+  const safeTarget = mailerInrFmt.format(Number(targetPrice || 0));
+  const safeUrl = (typeof buyUrl === 'string' && /^https?:\/\//i.test(buyUrl.trim()))
+    ? escapeEmailHtml(buyUrl.trim())
+    : escapeEmailHtml(siteUrl);
+
+  const content = `
+    <h2 style="margin:0 0 8px; font-size:1.4rem; font-weight:800; color:#111827;">
+      Price Drop Alert Triggered
+    </h2>
+    <p style="margin:0 0 18px; font-size:1rem; color:#374151; line-height:1.6;">
+      Good news! <strong>${safeName}</strong> has dropped to <strong>${safeCurrent}</strong> on <strong>${safeStore}</strong> — hitting your target of ${safeTarget}.
+    </p>
+    <div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:12px; padding:16px 20px; margin-bottom:24px;">
+      <p style="margin:0; font-size:1.15rem; font-weight:800; color:#065f46;">
+        Live Price: ${safeCurrent} &nbsp;|&nbsp; Your Target: ${safeTarget}
+      </p>
+    </div>
+    <div style="text-align:center; margin:20px 0;">
+      <a href="${safeUrl}" style="display:inline-block; background:#007BA7; color:#ffffff; text-decoration:none; padding:12px 32px; border-radius:50px; font-size:0.95rem; font-weight:700;">
+        View Offer on ${safeStore} →
+      </a>
+    </div>
+  `;
+  return emailWrapper(content);
+}

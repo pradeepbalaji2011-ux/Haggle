@@ -194,9 +194,38 @@ export function normalizeProductKey(titleOrName = '') {
     .trim();
 }
 
+const VARIANT_MODIFIERS = new Set([
+  'pro', 'max', 'plus', 'ultra', 'mini', 'lite', 'fe', 'air', 'se', 'neo', 'edge', 'fold', 'flip'
+]);
+
+function isVariantCompatible(keyA = '', keyB = '') {
+  if (!keyA || !keyB) return false;
+  if (keyA === keyB) return true;
+
+  const tokensA = keyA.split(' ');
+  const tokensB = keyB.split(' ');
+  const setA = new Set(tokensA);
+  const setB = new Set(tokensB);
+
+  // Reject if either key has a variant modifier (pro, max, plus, etc.) absent in the other
+  for (const mod of VARIANT_MODIFIERS) {
+    if (setA.has(mod) !== setB.has(mod)) return false;
+  }
+
+  // Reject if either key has a standalone numeric model token (e.g. 15 vs 16) absent in the other
+  const numsA = tokensA.filter(t => /^\d+$/.test(t));
+  const numsB = tokensB.filter(t => /^\d+$/.test(t));
+  if (numsA.length > 0 && numsB.length > 0) {
+    if (numsA.some(n => !setB.has(n)) || numsB.some(n => !setA.has(n))) return false;
+  }
+
+  const overlap = tokensB.filter(t => setA.has(t)).length;
+  return overlap >= Math.min(setA.size, setB.size, 2) && overlap >= Math.ceil(Math.min(setA.size, setB.size) * 0.6);
+}
+
 /**
  * Return structured price history for a product.
- * Uses exact product_key match (no substring/includes).
+ * Uses normalized product_key with strict variant-modifier & model-number isolation.
  */
 export async function getFormattedPriceHistory(query = '', limit = 200) {
   if (!query) return { hasData: false, trackingSince: null, allPoints: [] };
@@ -208,11 +237,7 @@ export async function getFormattedPriceHistory(query = '', limit = 200) {
     const pk = p.product_key
       ? p.product_key
       : normalizeProductKey(p.name || '');
-    // require at least one token overlap
-    const keyTokens = new Set(key.split(' '));
-    const pkTokens = pk.split(' ');
-    const overlap = pkTokens.filter(t => keyTokens.has(t)).length;
-    return overlap >= Math.min(keyTokens.size, pkTokens.length, 2);
+    return isVariantCompatible(key, pk);
   });
 
   if (matches.length === 0) {

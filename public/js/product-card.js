@@ -13,6 +13,7 @@
 
 import { formatPrice as formatInr } from './config.js';
 import { Wishlist } from './wishlist.js';
+import { proxyImg, IMG_FALLBACK, IMG_PERF_ATTRS } from './img.js';
 
 export function escapeHtml(str = '') {
   return String(str || '').replace(/[&<>"']/g, ch => ({
@@ -101,12 +102,14 @@ export function renderProductCard(product) {
     ? product.image
     : '';
 
-  const imageSrc = safeImg
-    ? `<img src="${escapeHtml(safeImg)}" alt="${escapeHtml(product.name)}" class="card-img" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%22200%22 height=%22200%22 viewBox=%220 0 200 200%22><rect fill=%22%231A1A20%22 width=%22200%22 height=%22200%22/><text fill=%22%239A9AA8%22 font-family=%22sans-serif%22 font-size=%2214%22 dy=%2210.5%22 font-weight=%22bold%22 x=%2250%25%22 y=%2250%25%22 text-anchor=%22middle%22>No Image</text></svg>';">`
+  const proxiedImg = safeImg ? proxyImg(safeImg) : '';
+
+  const imageSrc = proxiedImg
+    ? `<img src="${escapeHtml(proxiedImg)}" alt="${escapeHtml(product.name)}" class="card-img" loading="lazy" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
     : `<div class="card-img-placeholder" aria-hidden="true">\uD83D\uDECD\uFE0F</div>`;
 
-  const thumbHtml = safeImg
-    ? `<img src="${escapeHtml(safeImg)}" alt="" class="gd-thumb" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none';">`
+  const thumbHtml = proxiedImg
+    ? `<img src="${escapeHtml(proxiedImg)}" alt="" class="gd-thumb" loading="lazy" ${IMG_PERF_ATTRS} onerror="this.style.display='none';">`
     : `<span class="gd-thumb gd-thumb-fallback" aria-hidden="true">H</span>`;
 
   const lowestPrice = product.lowestPrice ?? product.price;

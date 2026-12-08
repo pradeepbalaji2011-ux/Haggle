@@ -93,6 +93,15 @@ export async function router() {
     return;
   }
 
+  // Route 5: Deals Page — #/deals (renders home page and scrolls to live deals)
+  if (cleanHash === 'deals' || cleanHash.startsWith('deals')) {
+    await renderHomePage(appRoot);
+    setTimeout(() => {
+      document.getElementById('homeLiveDeals')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 100);
+    return;
+  }
+
   // Default Route: Home Page — #/ or empty
   await renderHomePage(appRoot);
 }
