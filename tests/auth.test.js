@@ -32,10 +32,9 @@ import {
   checkLoginRateLimit,
   recordFailedLogin,
   resetLoginAttempts,
-  verifySessionToken
+  verifySessionToken,
+  JWT_SECRET
 } from '../server/auth.js';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'haggle_super_secret_key_12345';
 
 test('Email normalization: trims whitespace and converts to lowercase', () => {
   assert.equal(normalizeEmail('  Aakash.Sharma@Gmail.COM  '), 'aakash.sharma@gmail.com');

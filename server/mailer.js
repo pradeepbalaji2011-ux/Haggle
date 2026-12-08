@@ -3,52 +3,28 @@
  *
  * Primary: Google Apps Script Webhook (Port 443 / HTTPS)
  *   - Completely immune to cloud firewall port blocking on Render/AWS/Heroku
- *   - Sends directly from haggledeals26@gmail.com
- *   - Zero third-party accounts, free forever (up to 500 emails/day)
+ *   - Uses GMAIL_WEBHOOK_URL with MAIL_WEBHOOK_SECRET verification
  *
  * Fallback: Nodemailer SMTP (Port 587 / 465)
  */
 
 import nodemailer from 'nodemailer';
-import crypto from 'node:crypto';
 
-const DEFAULT_WEBHOOK_URL = 'https://script.google.com/macros/s/AKfycbzYacnbsXZoZJTe_NnhH8pbVA1v57RtUaJ-QvNyYjTwP0_WfWm1GIV_kUEicNqRMyJK/exec';
-const WEBHOOK_TOKEN = 'haggle_mail_token_2026';
 const SITE_URL = process.env.SITE_URL || 'https://haggle-2mki.onrender.com';
 
 function getWebhookUrl() {
-  return process.env.GMAIL_WEBHOOK_URL || DEFAULT_WEBHOOK_URL;
+  const url = process.env.GMAIL_WEBHOOK_URL ? process.env.GMAIL_WEBHOOK_URL.trim() : null;
+  return url || null;
+}
+
+function getWebhookSecret() {
+  return (process.env.MAIL_WEBHOOK_SECRET || '').trim();
 }
 
 function getSmtpCredentials() {
-  const user = (process.env.EMAIL_USER || 'haggledeals26@gmail.com').trim();
+  const user = (process.env.EMAIL_USER || '').trim();
   const pass = (process.env.EMAIL_PASS || '').replace(/[\s\r\n"']/g, '');
   return { user, pass };
-}
-
-/**
- * Converts the HTML email body to a clean plain-text alternative.
- * Sending multipart (text + html) is one of the strongest signals that keeps
- * transactional email out of the spam folder.
- */
-export function htmlToText(html = '') {
-  return String(html)
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<head[\s\S]*?<\/head>/gi, ' ')
-    .replace(/<!--[^>]*-->/g, ' ')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|tr|h[1-6]|table|li)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&mdash;/gi, '—')
-    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
-    .replace(/\n\s*\n\s*\n+/g, '\n\n')
-    .replace(/[^\S\n]+/g, ' ')
-    .split('\n').map(l => l.trim()).join('\n')
-    .trim();
 }
 
 export function getTransporter() {
@@ -78,12 +54,10 @@ async function sendViaWebhook(to, subject, html) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json; charset=utf-8' },
       body: JSON.stringify({
-        token: WEBHOOK_TOKEN,
+        secret: getWebhookSecret(),
         to,
         subject,
-        html,
-        text: htmlToText(html),
-        fromName: 'Haggle Deals'
+        html
       }),
       signal: controller.signal
     });
@@ -109,7 +83,7 @@ async function sendViaWebhook(to, subject, html) {
  */
 async function sendViaSmtp(to, subject, html) {
   const { user, pass } = getSmtpCredentials();
-  if (!pass) return false;
+  if (!user || !pass) return false;
 
   const transporter = nodemailer.createTransport({
     host: 'smtp.gmail.com',
@@ -124,55 +98,75 @@ async function sendViaSmtp(to, subject, html) {
     const info = await transporter.sendMail({
       from: `"Haggle Deals" <${user}>`,
       to,
-      replyTo: user,
       subject,
       html,
-      text: htmlToText(html),
       encoding: 'utf-8',
       textEncoding: 'base64',
       headers: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'X-Entity-Ref-ID': crypto.randomUUID(),
-        'X-Priority': '3'
+        'Content-Type': 'text/html; charset=utf-8'
       }
     });
-    console.info(`[mailer] ✓ Email delivered to ${to} via SMTP — "${subject}" (${info.messageId || 'ok'})`);
+    console.info(`[mailer] ✓ Email delivered to ${to} via SMTP fallback — "${subject}" [msgId: ${info.messageId}]`);
     return true;
   } catch (err) {
-    console.error(`[mailer] ✗ SMTP fallback also failed: ${err.message}`);
+    console.warn(`[mailer] SMTP fallback failed (${err.message})`);
     return false;
   }
 }
 
 /**
- * Sends an email. Never throws — failures are logged only.
+ * Public Dispatch Function
+ * Automatically tries HTTPS Webhook first, then falls back to direct SMTP.
+ * Never throws — returns true if sent, false if both channels failed.
+ *
  * @param {string} to
  * @param {string} subject
  * @param {string} html
  * @returns {Promise<boolean>}
  */
 export async function sendMail(to, subject, html) {
-  // 1. Try HTTPS Webhook (Bypasses Render firewall blocks completely)
-  const webhookSuccess = await sendViaWebhook(to, subject, html);
-  if (webhookSuccess) return true;
+  if (!to || typeof to !== 'string' || !to.includes('@')) {
+    console.warn('[mailer] Invalid recipient email:', to);
+    return false;
+  }
 
-  // 2. Fallback to SMTP
-  return sendViaSmtp(to, subject, html);
+  // 1. Try Google Apps Script HTTPS Webhook (Port 443 — always open) if configured
+  if (getWebhookUrl()) {
+    const webhookSuccess = await sendViaWebhook(to, subject, html);
+    if (webhookSuccess) return true;
+  }
+
+  // 2. Fallback to direct SMTP (Port 587)
+  const smtpSuccess = await sendViaSmtp(to, subject, html);
+  if (smtpSuccess) return true;
+
+  console.error(`[mailer] ✗ All email delivery channels failed for ${to} — "${subject}"`);
+  return false;
 }
 
 /**
- * Verifies email sending channel availability
+ * Test SMTP connection (non-fatal)
  */
 export async function verifyMailerConnection() {
   const webhookUrl = getWebhookUrl();
   if (webhookUrl) {
-    return { ok: true, channel: 'https_webhook', url: webhookUrl };
+    console.log('[mailer] Email service configured via HTTPS Webhook (GMAIL_WEBHOOK_URL set)');
+    return true;
   }
-  const { pass } = getSmtpCredentials();
-  if (pass) {
-    return { ok: true, channel: 'smtp' };
+  const { user, pass } = getSmtpCredentials();
+  if (!user || !pass) {
+    console.warn('[mailer] Notice: Neither GMAIL_WEBHOOK_URL nor EMAIL_PASS is configured. Email delivery will be skipped.');
+    return false;
   }
-  return { ok: false, error: 'No email channel configured' };
+  try {
+    const transporter = getTransporter();
+    await transporter.verify();
+    console.log('[mailer] ✓ Direct SMTP connection verified (smtp.gmail.com:587)');
+    return true;
+  } catch (err) {
+    console.warn(`[mailer] SMTP pre-check notice: ${err.message}.`);
+    return false;
+  }
 }
 
 // ─── Email HTML Templates ─────────────────────────────────────────────────────
@@ -185,7 +179,7 @@ const BASE_STYLE = `
 `;
 
 function emailWrapper(content) {
-  const user = (process.env.EMAIL_USER || 'haggledeals26@gmail.com').trim();
+  const user = (process.env.EMAIL_USER || '').trim();
   return `
 <!DOCTYPE html>
 <html lang="en">
@@ -214,10 +208,10 @@ function emailWrapper(content) {
         <!-- Footer -->
         <tr>
           <td style="background:#f9fafb; padding:20px 32px; text-align:center; border-top:1px solid #e5e7eb;">
-            <p style="margin:0 0 8px; font-size:0.8rem; color:#6b7280;">
+            ${user ? `<p style="margin:0 0 8px; font-size:0.8rem; color:#6b7280;">
               To make sure our emails reach your inbox, please add<br/>
               <a href="mailto:${user}" style="color:#059669; font-weight:600;">${user}</a> to your contacts.
-            </p>
+            </p>` : ''}
             <p style="margin:0; font-size:0.75rem; color:#9ca3af;">
               This email was sent by Haggle &mdash; India's Smart Price Comparison Engine.<br/>
               &copy; 2026 Haggle. All rights reserved.
@@ -237,7 +231,7 @@ function emailWrapper(content) {
  * @param {string} siteUrl
  */
 export function getWelcomeEmailHtml(name, siteUrl = SITE_URL) {
-  const user = (process.env.EMAIL_USER || 'haggledeals26@gmail.com').trim();
+  const user = (process.env.EMAIL_USER || '').trim();
   const firstName = (name || 'Shopper').split(' ')[0];
   const content = `
     <h2 style="margin:0 0 8px; font-size:1.5rem; font-weight:800; color:#111827;">
@@ -251,7 +245,7 @@ export function getWelcomeEmailHtml(name, siteUrl = SITE_URL) {
       <tr>
         <td style="padding:14px 18px; background:#f0fdf4; border-left:4px solid #059669; border-radius:0 8px 8px 0; margin-bottom:10px; display:block;">
           <strong style="color:#047857;"><span style="display:inline-block;background:#059669;color:#fff;border-radius:50%;width:20px;height:20px;text-align:center;line-height:20px;font-size:12px;margin-right:6px;">&#10003;</span>Compare prices</strong>
-          <span style="color:#374151;"> across 12 verified Indian platforms including Amazon, Flipkart, Meesho, Myntra, Nykaa and more.</span>
+          <span style="color:#374151;"> across 12 top Indian stores including Amazon, Flipkart, Meesho, Myntra, Nykaa and more.</span>
         </td>
       </tr>
       <tr><td style="height:10px;"></td></tr>
@@ -276,10 +270,10 @@ export function getWelcomeEmailHtml(name, siteUrl = SITE_URL) {
       </a>
     </div>
 
-    <p style="margin:24px 0 0; font-size:0.9rem; color:#6b7280; text-align:center; line-height:1.5;">
+    ${user ? `<p style="margin:24px 0 0; font-size:0.9rem; color:#6b7280; text-align:center; line-height:1.5;">
       Questions? Reply to this email or reach us at<br/>
       <a href="mailto:${user}" style="color:#059669;">${user}</a>
-    </p>
+    </p>` : ''}
   `;
   return emailWrapper(content);
 }
@@ -321,7 +315,7 @@ export function getOtpEmailHtml(otp) {
  * Password changed confirmation email HTML
  */
 export function getPasswordChangedEmailHtml() {
-  const user = (process.env.EMAIL_USER || 'haggledeals26@gmail.com').trim();
+  const user = (process.env.EMAIL_USER || '').trim();
   const content = `
     <h2 style="margin:0 0 8px; font-size:1.4rem; font-weight:800; color:#111827;">
       Password Changed Successfully
@@ -333,7 +327,7 @@ export function getPasswordChangedEmailHtml() {
     <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:10px; padding:14px 18px; margin-bottom:24px;">
       <p style="margin:0; font-size:0.9rem; color:#991b1b;">
         <strong>Did not request this change?</strong> Your account may be compromised.
-        Please contact us immediately at <a href="mailto:${user}" style="color:#dc2626;">${user}</a>
+        ${user ? `Please contact us immediately at <a href="mailto:${user}" style="color:#dc2626;">${user}</a>` : 'Please contact us immediately.'}
       </p>
     </div>
 

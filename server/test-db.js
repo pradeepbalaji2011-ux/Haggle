@@ -22,19 +22,19 @@ async function runTests() {
   const db = await initDb();
   console.log('✓ Database initialized successfully.');
 
-  // Step 2: Check Migrated Legacy User
-  console.log('\n2. Testing migrated user lookup...');
-  const migratedEmail = 'pradeepbalaji2011@gmail.com';
-  const user = await findUserByEmail(migratedEmail);
+  // Step 2: Check Test User Lookup
+  console.log('\n2. Testing user lookup...');
+  const testLookupEmail = 'testbuyer@example.com';
+  const user = await findUserByEmail(testLookupEmail);
   if (user) {
-    console.log(`✓ Found migrated user: ${user.name} (${user.email}) [ID: ${user.id}]`);
+    console.log(`✓ Found user: ${user.name} (${user.email}) [ID: ${user.id}]`);
     const wishlist = await getUserWishlist(user.id);
-    console.log(`✓ User has ${wishlist.length} migrated wishlist items:`);
+    console.log(`✓ User has ${wishlist.length} wishlist items:`);
     wishlist.forEach((item, idx) => {
       console.log(`   ${idx + 1}. [${item.store}] ${item.name} - ${item.price}`);
     });
   } else {
-    console.log(`ℹ Migrated user ${migratedEmail} not found, proceeding with fresh user test.`);
+    console.log(`ℹ User ${testLookupEmail} not found, proceeding with fresh user test.`);
   }
 
   // Step 3: Test New User Creation

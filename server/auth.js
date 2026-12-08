@@ -11,6 +11,7 @@
  * 7. Forgot password with OTP: forgot-password / verify-otp / reset-password.
  */
 
+import 'dotenv/config';
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -45,10 +46,15 @@ const router = express.Router();
 
 const SITE_URL = process.env.SITE_URL || 'https://haggle-2mki.onrender.com';
 
-export const JWT_SECRET = process.env.JWT_SECRET || 'haggle_super_secret_key_12345';
-if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
-  console.warn('[SECURITY NOTICE] Running with default JWT secret. Set JWT_SECRET in your Render dashboard environment variables to secure user sessions.');
+const rawJwtSecret = (process.env.JWT_SECRET || '').trim();
+if (process.env.NODE_ENV === 'production') {
+  if (!rawJwtSecret || rawJwtSecret.length < 32) {
+    throw new Error('FATAL: JWT_SECRET must be set and at least 32 characters long in production');
+  }
 }
+export const JWT_SECRET = (rawJwtSecret.length >= 32)
+  ? rawJwtSecret
+  : crypto.randomBytes(32).toString('hex');
 
 const TOKEN_EXPIRY = '7d';
 
@@ -382,11 +388,6 @@ router.put('/profile', requireAuth, async (req, res) => {
         createdAt: updatedUser.createdAt
       }
     });
-
-    // If the password was changed, email a security confirmation (fire-and-forget)
-    if (updates.passwordHash) {
-      sendMail(updatedUser.email, 'Your Haggle password was changed', getPasswordChangedEmailHtml()).catch(() => {});
-    }
   } catch (err) {
     console.error('Update profile error:', err);
     res.status(500).json({ error: 'Network problem, try again' });
@@ -555,22 +556,59 @@ router.post('/reset-password', otpRateLimiter, async (req, res) => {
   }
 });
 
+// Rate limit diagnostic email requests: max 3 requests per 10 minutes
+const diagnosticAttempts = new Map();
+function checkDiagnosticRateLimit(key) {
+  const now = Date.now();
+  const windowMs = 10 * 60 * 1000;
+  const existing = diagnosticAttempts.get(key);
+  if (!existing || now > existing.resetAt) {
+    diagnosticAttempts.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (existing.count >= 3) return false;
+  existing.count++;
+  return true;
+}
+
 /**
- * GET /api/auth/diagnostic-email
- * Live diagnostic route to check SMTP status and test-send
+ * POST /api/auth/diagnostic-email
+ * Protected diagnostic route. Requires admin check (ADMIN_EMAIL + valid JWT),
+ * rate-limited, and only ever sends to admin's own address.
  */
-router.get('/diagnostic-email', async (req, res) => {
-  const to = req.query.to || (process.env.EMAIL_USER || 'haggledeals26@gmail.com').trim();
+router.post('/diagnostic-email', async (req, res) => {
   try {
+    const authHeader = req.headers['authorization'] || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+    if (!token) {
+      return res.status(401).json({ error: 'Authentication required.' });
+    }
+
+    const decoded = verifySessionToken(token);
+    if (!decoded || !decoded.email) {
+      return res.status(401).json({ error: 'Invalid or expired session token.' });
+    }
+
+    const adminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+    if (!adminEmail || normalizeEmail(decoded.email) !== adminEmail) {
+      return res.status(403).json({ error: 'Admin access required.' });
+    }
+
+    const ip = req.ip || req.connection?.remoteAddress || 'unknown';
+    if (!checkDiagnosticRateLimit(`${adminEmail}:${ip}`)) {
+      return res.status(429).json({ error: 'Too many diagnostic requests. Please wait a few minutes.' });
+    }
+
     const sent = await sendMail(
-      to,
-      '🎉 Haggle Live Email Test (HTTPS Webhook)',
-      getWelcomeEmailHtml('Shopper', SITE_URL)
+      adminEmail,
+      '🎉 Haggle Admin Email Test (Diagnostic)',
+      getWelcomeEmailHtml('Admin', SITE_URL)
     );
+
     if (sent) {
-      return res.json({ ok: true, channel: 'https_webhook', deliveredTo: to });
+      return res.json({ ok: true, deliveredTo: adminEmail });
     } else {
-      return res.status(500).json({ ok: false, error: 'Email delivery failed across all channels' });
+      return res.status(500).json({ ok: false, error: 'Email delivery failed across all channels.' });
     }
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message });

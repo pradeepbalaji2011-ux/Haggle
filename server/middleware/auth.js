@@ -16,8 +16,7 @@ export function requireAuth(req, res, next) {
   }
 
   try {
-    const secret = process.env.JWT_SECRET || JWT_SECRET;
-    const decoded = jwt.verify(token, secret);
+    const decoded = jwt.verify(token, JWT_SECRET);
     req.user = { id: decoded.id, email: decoded.email, name: decoded.name };
     next();
   } catch {
