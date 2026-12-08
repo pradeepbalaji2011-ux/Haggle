@@ -37,6 +37,75 @@ export async function renderProfilePage(container) {
 }
 
 /**
+ * Renders the Saved Wishlist & Active Price Alerts page for both guests and logged-in users.
+ * Never forces Sign In when clicking Wishlist or Alerts.
+ */
+export async function renderWishlistPage(container, focusSection = 'wishlist') {
+  if (!container) return;
+
+  container.innerHTML = `
+    <div class="profile-page-loading">
+      <div class="spinner"></div>
+      <p>Loading your saved wishlist &amp; alerts...</p>
+    </div>
+  `;
+
+  const user = await AuthState.syncCurrentUser();
+  if (user) {
+    await renderLoggedInProfile(container, user);
+    if (focusSection === 'alerts') {
+      setTimeout(() => {
+        container.querySelector('.profile-alerts-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
+    return;
+  }
+
+  const wishlist = await Wishlist.getItems();
+  const alerts = await PriceAlerts.getAlerts();
+
+  container.innerHTML = `
+    <div class="profile-page-container">
+      <div class="wishlist-guest-banner">
+        <div>
+          <h2>${focusSection === 'alerts' ? '🔔 Price Drop Alerts' : '♡ Your Saved Wishlist'}</h2>
+          <p>Saved locally on this device. Sign in anytime to sync your wishlist &amp; email alerts across devices.</p>
+        </div>
+        <a href="#/profile" class="header-login-btn" style="text-decoration:none;">Sign In to Sync →</a>
+      </div>
+
+      <div class="profile-wishlist-panel" style="margin-bottom:24px;">
+        <div class="panel-header-row">
+          <h2>Saved Wishlist</h2>
+          <span class="wishlist-count-tag">${wishlist.length} items</span>
+        </div>
+        <div class="wishlist-cards-list">
+          ${buildWishlistMarkup(wishlist)}
+        </div>
+      </div>
+
+      <div class="profile-alerts-panel">
+        <div class="panel-header-row">
+          <h2>Active Price Alerts</h2>
+          <span class="alerts-count-tag">${alerts.length} active</span>
+        </div>
+        <div class="alerts-cards-list">
+          ${buildAlertsMarkup(alerts)}
+        </div>
+      </div>
+    </div>
+  `;
+
+  wireWishlistAndAlertsActions(container, () => renderWishlistPage(container, focusSection));
+
+  if (focusSection === 'alerts') {
+    setTimeout(() => {
+      container.querySelector('.profile-alerts-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }
+}
+
+/**
  * Renders the Login / Registration prompt when logged out
  */
 function renderAuthForm(container) {
@@ -105,6 +174,9 @@ function renderAuthForm(container) {
               <span aria-hidden="true">→</span>
             </button>
           </form>
+          <div style="text-align:center; margin-top:16px; padding-top:14px; border-top:1px solid var(--border-graphite, #26262E);">
+            <a href="#/wishlist" style="font-size:0.85rem; color:var(--cerulean-light, #2BB8EA); text-decoration:none; font-weight:600;">♡ View saved Wishlist &amp; Alerts without signing in →</a>
+          </div>
         </div>
       </div>
     </div>
@@ -215,6 +287,146 @@ function showAlert(box, msg) {
   box.style.display = 'block';
 }
 
+function buildWishlistMarkup(wishlist) {
+  if (!wishlist || wishlist.length === 0) {
+    return `
+      <div class="wishlist-empty-box">
+        <span class="empty-icon">❤️</span>
+        <h3>Your wishlist is empty</h3>
+        <p>Save items by clicking the heart button on any product page, and track price changes here.</p>
+        <a href="#/" class="browse-link">Find Best Prices →</a>
+      </div>
+    `;
+  }
+
+  return wishlist.map(item => {
+    const prodId = item.id || item.productId;
+    const detailUrl = `#/product/${encodeURIComponent(prodId)}?title=${encodeURIComponent(item.name || '')}&price=${encodeURIComponent(item.price || '')}&store=${encodeURIComponent(item.store || '')}&image=${encodeURIComponent(item.image || '')}`;
+
+    const currentP = Number(item.price);
+    const addedP = Number(item.addedPrice ?? item.price);
+    let priceDiffHtml = '';
+
+    if (Number.isFinite(currentP) && Number.isFinite(addedP) && addedP > 0) {
+      if (currentP < addedP) {
+        const drop = addedP - currentP;
+        priceDiffHtml = `
+          <div class="wishlist-diff-row">
+            <span class="price-drop-badge">🎉 Dropped ${formatPrice(drop)}</span>
+            <span class="price-added-note">Added at ${formatPrice(addedP)}</span>
+          </div>
+        `;
+      } else if (currentP > addedP) {
+        priceDiffHtml = `
+          <div class="wishlist-diff-row">
+            <span class="price-added-note">Added at ${formatPrice(addedP)}</span>
+          </div>
+        `;
+      } else {
+        priceDiffHtml = `
+          <div class="wishlist-diff-row">
+            <span class="price-added-note">Unchanged since added</span>
+          </div>
+        `;
+      }
+    }
+
+    const buyBtn = item.buyUrl
+      ? `<a href="${escapeHtml(item.buyUrl)}" target="_blank" rel="noopener sponsored" class="wishlist-buy-link">
+           <span>Buy at ${escapeHtml(item.store || 'Retailer')}</span>
+           <span aria-hidden="true">↗</span>
+         </a>`
+      : `<a href="${detailUrl}" class="wishlist-buy-link"><span>Compare Stores</span><span aria-hidden="true">↗</span></a>`;
+
+    return `
+      <div class="wishlist-item-card" data-item-id="${escapeHtml(prodId)}">
+        <a href="${detailUrl}" class="wishlist-thumb-link">
+          <img src="${escapeHtml(proxyImg(item.image || ''))}" alt="${escapeHtml(item.name)}" class="wishlist-item-img" ${IMG_PERF_ATTRS} width="100" height="100" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />
+        </a>
+        <div class="wishlist-item-info">
+          <span class="wishlist-store-badge">${escapeHtml(item.store || 'Verified Store')}</span>
+          <a href="${detailUrl}" class="wishlist-item-title-link">
+            <h4 class="wishlist-item-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</h4>
+          </a>
+          <div class="wishlist-price-block">
+            <span class="wishlist-current-price">${formatPrice(item.price)}</span>
+            ${priceDiffHtml}
+          </div>
+        </div>
+        <div class="wishlist-item-actions">
+          ${buyBtn}
+          <button type="button" class="remove-wishlist-btn" data-id="${escapeHtml(prodId)}" aria-label="Remove ${escapeHtml(item.name)} from wishlist">
+            Remove
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function buildAlertsMarkup(alerts) {
+  if (!alerts || alerts.length === 0) {
+    return `
+      <div class="alerts-empty-box">
+        <span class="empty-icon">🔔</span>
+        <h4>No active price alerts</h4>
+        <p>Set a target price on any product page, and we will monitor it 24/7 across Indian stores.</p>
+      </div>
+    `;
+  }
+
+  return alerts.map(a => {
+    const prodId = a.productId || a.id;
+    const targetP = Number(a.targetPrice);
+    const currentP = Number(a.currentPrice);
+    const isReached = currentP && targetP && currentP <= targetP;
+
+    return `
+      <div class="alert-item-card" data-alert-id="${escapeHtml(prodId)}">
+        <div class="alert-item-info">
+          <div class="alert-meta-top">
+            <span class="alert-store-pill">${escapeHtml(a.store || 'Retailer')}</span>
+            <span class="alert-status-pill ${isReached ? 'reached' : 'tracking'}">
+              ${isReached ? '🎯 Target Reached!' : '⏱️ Tracking'}
+            </span>
+          </div>
+          <h4 class="alert-product-title" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</h4>
+          <div class="alert-prices-row">
+            <span class="alert-target-label">Target: <strong>${formatPrice(targetP)}</strong></span>
+            ${currentP ? `<span class="alert-curr-label">Current: ${formatPrice(currentP)}</span>` : ''}
+          </div>
+        </div>
+        <div class="alert-item-actions">
+          ${a.buyUrl ? `<a href="${escapeHtml(a.buyUrl)}" target="_blank" rel="noopener sponsored" class="alert-buy-btn">Buy at Store ↗</a>` : ''}
+          <button type="button" class="remove-alert-btn" data-id="${escapeHtml(prodId)}">Remove Alert</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function wireWishlistAndAlertsActions(container, reloadFn) {
+  container.querySelectorAll('.remove-wishlist-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const pid = btn.getAttribute('data-id');
+      if (pid) {
+        await Wishlist.remove(pid);
+        await reloadFn();
+      }
+    });
+  });
+
+  container.querySelectorAll('.remove-alert-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const pid = btn.getAttribute('data-id');
+      if (pid) {
+        await PriceAlerts.removeAlert(pid);
+        await reloadFn();
+      }
+    });
+  });
+}
+
 /**
  * Renders the full Profile Page for authenticated users
  */
@@ -229,115 +441,8 @@ async function renderLoggedInProfile(container, user) {
   const wishlist = await Wishlist.getItems();
   const alerts = await PriceAlerts.getAlerts();
 
-  const wishlistHtml = wishlist.length > 0
-    ? wishlist.map(item => {
-        const prodId = item.id || item.productId;
-        const detailUrl = `#/product/${encodeURIComponent(prodId)}?title=${encodeURIComponent(item.name || '')}&price=${encodeURIComponent(item.price || '')}&store=${encodeURIComponent(item.store || '')}&image=${encodeURIComponent(item.image || '')}`;
-
-        const currentP = Number(item.price);
-        const addedP = Number(item.addedPrice ?? item.price);
-        let priceDiffHtml = '';
-
-        if (Number.isFinite(currentP) && Number.isFinite(addedP) && addedP > 0) {
-          if (currentP < addedP) {
-            const drop = addedP - currentP;
-            priceDiffHtml = `
-              <div class="wishlist-diff-row">
-                <span class="price-drop-badge">🎉 Dropped ${formatPrice(drop)}</span>
-                <span class="price-added-note">Added at ${formatPrice(addedP)}</span>
-              </div>
-            `;
-          } else if (currentP > addedP) {
-            priceDiffHtml = `
-              <div class="wishlist-diff-row">
-                <span class="price-added-note">Added at ${formatPrice(addedP)}</span>
-              </div>
-            `;
-          } else {
-            priceDiffHtml = `
-              <div class="wishlist-diff-row">
-                <span class="price-added-note">Unchanged since added</span>
-              </div>
-            `;
-          }
-        }
-
-        const buyBtn = item.buyUrl
-          ? `<a href="${escapeHtml(item.buyUrl)}" target="_blank" rel="noopener sponsored" class="wishlist-buy-link">
-               <span>Buy at ${escapeHtml(item.store || 'Retailer')}</span>
-               <span aria-hidden="true">↗</span>
-             </a>`
-          : `<span class="buy-na">Offer unavailable</span>`;
-
-        return `
-          <div class="wishlist-item-card" data-item-id="${escapeHtml(prodId)}">
-            <a href="${detailUrl}" class="wishlist-thumb-link">
-              <img src="${escapeHtml(proxyImg(item.image || ''))}" alt="${escapeHtml(item.name)}" class="wishlist-item-img" ${IMG_PERF_ATTRS} width="100" height="100" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />
-            </a>
-            <div class="wishlist-item-info">
-              <span class="wishlist-store-badge">${escapeHtml(item.store || 'Verified Store')}</span>
-              <a href="${detailUrl}" class="wishlist-item-title-link">
-                <h4 class="wishlist-item-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</h4>
-              </a>
-              <div class="wishlist-price-block">
-                <span class="wishlist-current-price">${formatPrice(item.price)}</span>
-                ${priceDiffHtml}
-              </div>
-            </div>
-            <div class="wishlist-item-actions">
-              ${buyBtn}
-              <button type="button" class="remove-wishlist-btn" data-id="${escapeHtml(prodId)}" aria-label="Remove ${escapeHtml(item.name)} from wishlist">
-                Remove
-              </button>
-            </div>
-          </div>
-        `;
-      }).join('')
-    : `
-      <div class="wishlist-empty-box">
-        <span class="empty-icon">❤️</span>
-        <h3>Your wishlist is empty</h3>
-        <p>Save items by clicking the heart button on any product page, and track price changes here.</p>
-        <a href="#/" class="browse-link">Find Best Prices →</a>
-      </div>
-    `;
-
-  const alertsHtml = alerts.length > 0
-    ? alerts.map(a => {
-        const prodId = a.productId || a.id;
-        const targetP = Number(a.targetPrice);
-        const currentP = Number(a.currentPrice);
-        const isReached = currentP && targetP && currentP <= targetP;
-
-        return `
-          <div class="alert-item-card" data-alert-id="${escapeHtml(prodId)}">
-            <div class="alert-item-info">
-              <div class="alert-meta-top">
-                <span class="alert-store-pill">${escapeHtml(a.store || 'Retailer')}</span>
-                <span class="alert-status-pill ${isReached ? 'reached' : 'tracking'}">
-                  ${isReached ? '🎯 Target Reached!' : '⏱️ Tracking'}
-                </span>
-              </div>
-              <h4 class="alert-product-title" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</h4>
-              <div class="alert-prices-row">
-                <span class="alert-target-label">Target: <strong>${formatPrice(targetP)}</strong></span>
-                ${currentP ? `<span class="alert-curr-label">Current: ${formatPrice(currentP)}</span>` : ''}
-              </div>
-            </div>
-            <div class="alert-item-actions">
-              ${a.buyUrl ? `<a href="${escapeHtml(a.buyUrl)}" target="_blank" rel="noopener sponsored" class="alert-buy-btn">Buy at Store ↗</a>` : ''}
-              <button type="button" class="remove-alert-btn" data-id="${escapeHtml(prodId)}">Remove Alert</button>
-            </div>
-          </div>
-        `;
-      }).join('')
-    : `
-      <div class="alerts-empty-box">
-        <span class="empty-icon">🔔</span>
-        <h4>No active price alerts</h4>
-        <p>Set a target price on any product page, and we will monitor it 24/7 across Indian stores.</p>
-      </div>
-    `;
+  const wishlistHtml = buildWishlistMarkup(wishlist);
+  const alertsHtml = buildAlertsMarkup(alerts);
 
   container.innerHTML = `
     <div class="profile-page-container">
@@ -446,27 +551,7 @@ async function renderLoggedInProfile(container, user) {
     window.location.hash = '#/';
   });
 
-  // Remove Wishlist Item Handlers
-  container.querySelectorAll('.remove-wishlist-btn').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const pid = btn.getAttribute('data-id');
-      if (pid) {
-        await Wishlist.remove(pid);
-        renderLoggedInProfile(container, user);
-      }
-    });
-  });
-
-  // Remove Price Alert Handlers
-  container.querySelectorAll('.remove-alert-btn').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const pid = btn.getAttribute('data-id');
-      if (pid) {
-        await PriceAlerts.removeAlert(pid);
-        renderLoggedInProfile(container, user);
-      }
-    });
-  });
+  wireWishlistAndAlertsActions(container, () => renderLoggedInProfile(container, user));
 
   // Change Password Form Handler
   const changePwdForm = container.querySelector('#changePasswordForm');

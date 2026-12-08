@@ -10,9 +10,12 @@
 import { searchProducts } from '../api.js';
 import { renderProductCard, initGlassDashboardGrid, escapeHtml } from '../product-card.js';
 
+let latestSearchRequestId = 0;
+
 export async function renderSearchPage(container, query) {
   if (!container) return;
 
+  const requestId = ++latestSearchRequestId;
   const decodedQuery = decodeURIComponent(query || '').trim();
 
   container.innerHTML = `
@@ -87,11 +90,13 @@ export async function renderSearchPage(container, query) {
 
   try {
     const data = await searchProducts(decodedQuery);
+    if (requestId !== latestSearchRequestId) return;
     const products = Array.isArray(data.products) ? data.products : [];
 
     if (!gridContainer) return;
 
     if (products.length === 0) {
+      container.querySelector('#searchFilterBar')?.remove();
       if (statusText) statusText.textContent = '0 products found';
       gridContainer.innerHTML = `
         <div class="search-empty-box">

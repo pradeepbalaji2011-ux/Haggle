@@ -7029,3 +7029,95 @@ body.v4-body, body {
     padding: 20px 16px;
   }
 }
+
+/* Clickable 3D ring product cards */
+.vx-card[data-href] {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+/* Prevent Update Alert button overflow on desktop #priceAlertForm */
+.target-price-input {
+  min-width: 0;
+  width: 100%;
+}
+.alert-input-wrap {
+  flex-wrap: wrap;
+}
+
+/* Guest wishlist banner */
+.wishlist-guest-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 20px;
+  margin-bottom: 20px;
+  border-radius: 16px;
+  background: var(--surface-charcoal, #141418);
+  border: 1px solid var(--border-graphite, #26262E);
+}
+.wishlist-guest-banner h2 {
+  margin: 0 0 4px;
+  font-size: 1.15rem;
+}
+.wishlist-guest-banner p {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-ash, #9A9AA8);
+}
+
+/* Mobile 3D ring: bigger cards + eliminate empty black gap above/below */
+@media (max-width: 768px) {
+  .vx-hero-stage {
+    padding: 18px 12px 14px;
+  }
+  .vx-actions-row {
+    margin-bottom: 4px;
+  }
+  .vx-showcase {
+    margin-top: 4px;
+    padding-bottom: 0;
+  }
+  .vx-ring-wrap,
+  .vx-ring {
+    height: 164px;
+  }
+  .vx-ring {
+    perspective-origin: 586px 82px;
+  }
+  .vx-card {
+    top: 82px;
+  }
+  .vx-browser {
+    margin-top: 8px;
+  }
+}
+
+@media (max-width: 480px) {
+  .vx-hero-stage {
+    padding: 14px 10px 12px;
+  }
+  .vx-ring-wrap,
+  .vx-ring {
+    height: 156px;
+  }
+  .vx-ring {
+    perspective-origin: 586px 78px;
+  }
+  .vx-card {
+    top: 78px;
+  }
+  .vx-browser {
+    margin-top: 6px;
+  }
+}
+
+[data-theme="light"] .price-table tr.store-price-row {
+  background: #ffffff;
+  border-color: #e2e8f0;
+}
+[data-theme="light"] .price-table .store-name {
+  color: #0f172a;
+}

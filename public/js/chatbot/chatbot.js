@@ -413,24 +413,30 @@ class HaggleAssistant {
       .replace(/&gt;/g, '>')
       .slice(0, 300);
 
-    // Try Piper TTS first (server-side offline)
-    try {
-      const res = await fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: plainText })
-      });
+    // Try Piper TTS first (server-side offline) unless already known unavailable
+    if (this.serverTtsAvailable !== false) {
+      try {
+        const res = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: plainText })
+        });
 
-      if (res.ok) {
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        if (this.currentAudio) { this.currentAudio.pause(); this.currentAudio = null; }
-        this.currentAudio = new Audio(url);
-        this.currentAudio.play().catch(() => this.speakWithBrowser(plainText));
-        this.currentAudio.onended = () => URL.revokeObjectURL(url);
-        return;
-      }
-    } catch { /* fall through to browser TTS */ }
+        if (res.ok) {
+          this.serverTtsAvailable = true;
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          if (this.currentAudio) { this.currentAudio.pause(); this.currentAudio = null; }
+          this.currentAudio = new Audio(url);
+          this.currentAudio.play().catch(() => this.speakWithBrowser(plainText));
+          this.currentAudio.onended = () => URL.revokeObjectURL(url);
+          return;
+        }
+        if (res.status === 503 || res.status === 404) {
+          this.serverTtsAvailable = false;
+        }
+      } catch { /* fall through to browser TTS */ }
+    }
 
     this.speakWithBrowser(plainText);
   }

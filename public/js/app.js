@@ -71,29 +71,27 @@ export async function router() {
     return;
   }
 
-  // Route 3: Profile & Login Page — #/profile or #/login
+  // Route 3: Wishlist & Alerts Page — #/wishlist or #/alerts (works for guests & logged-in users)
+  if (cleanHash === 'wishlist' || cleanHash.startsWith('wishlist') || cleanHash === 'alerts' || cleanHash.startsWith('alerts')) {
+    const { renderWishlistPage } = await import('./pages/profile.js');
+    await renderWishlistPage(appRoot, cleanHash.startsWith('alerts') ? 'alerts' : 'wishlist');
+    return;
+  }
+
+  // Route 4: Profile & Login Page — #/profile or #/login
   if (cleanHash === 'profile' || cleanHash.startsWith('profile') || cleanHash === 'login' || cleanHash.startsWith('login')) {
     await renderProfilePage(appRoot);
     return;
   }
 
-  // Route 4: Contact & Support Page — #/contact
+  // Route 5: Contact & Support Page — #/contact
   if (cleanHash === 'contact' || cleanHash.startsWith('contact')) {
     const { renderContactPage } = await import('./pages/contact.js');
     renderContactPage(appRoot);
     return;
   }
 
-  // Route 5: Deals — home page scrolled to "Recently compared"
-  if (cleanHash === 'deals') {
-    await renderHomePage(appRoot);
-    setTimeout(() => {
-      document.getElementById('recently-compared')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 120);
-    return;
-  }
-
-  // Route 5: Deals Page — #/deals (renders home page and scrolls to live deals)
+  // Route 6: Deals Page — #/deals (renders home page and scrolls to live deals)
   if (cleanHash === 'deals' || cleanHash.startsWith('deals')) {
     await renderHomePage(appRoot);
     setTimeout(() => {

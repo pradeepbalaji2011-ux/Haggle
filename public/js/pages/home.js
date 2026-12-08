@@ -342,15 +342,17 @@ export async function renderHomePage(container) {
     renderShuffleCards(viewport);
     startRotationTimer(viewport);
 
-    // Prev / Next buttons
+    // Prev / Next buttons (reset auto-rotation timer so it doesn't race with clicks)
     container.querySelector('#shufflePrevBtn')?.addEventListener('click', () => {
       currentIndex = (currentIndex - 1 + currentProducts.length) % currentProducts.length;
       renderShuffleCards(viewport);
+      startRotationTimer(viewport);
     });
 
     container.querySelector('#shuffleNextBtn')?.addEventListener('click', () => {
       currentIndex = (currentIndex + 1) % currentProducts.length;
       renderShuffleCards(viewport);
+      startRotationTimer(viewport);
     });
 
     // Pause on hover or touch
@@ -496,6 +498,16 @@ function initPerspectiveRing(container, products) {
     const item = sourceList[i % sourceList.length];
     const cardEl = document.createElement('div');
     cardEl.className = 'vx-card';
+    if (item && item.name) {
+      const detailHref = buildProductDetailUrl(item);
+      cardEl.dataset.href = detailHref;
+      cardEl.setAttribute('role', 'link');
+      cardEl.setAttribute('tabindex', '0');
+      cardEl.setAttribute('aria-label', `${item.name} — ${formatPrice(item.lowestPrice ?? item.price)}`);
+      cardEl.addEventListener('click', () => {
+        window.location.hash = detailHref;
+      });
+    }
     cardEl.innerHTML = buildRingCardInner(item, i);
     ring.appendChild(cardEl);
     cards.push(cardEl);
@@ -506,7 +518,10 @@ function initPerspectiveRing(container, products) {
 
   const updateScale = () => {
     const vw = showcase.clientWidth || window.innerWidth;
-    const scale = Math.min(1, vw / 1172);
+    // Scale larger on mobile so 3D ring product cards and prices remain clearly readable
+    const scale = vw < 768
+      ? Math.min(1, Math.max(0.66, vw / 500))
+      : Math.min(1, vw / 1172);
     showcase.style.setProperty('--vx-k', scale.toFixed(4));
   };
 
