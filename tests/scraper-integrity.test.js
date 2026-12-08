@@ -95,4 +95,47 @@ describe('Scraper Integrity Tests', () => {
     assert.ok(!emptyResult.provider.includes('Tata Neu'), 'Provider label should not include Tata Neu');
     assert.ok(emptyResult.provider.includes('Live Scraper'), 'Provider label should specify Live Scraper');
   });
+
+  it('Hybrid provider: uses html-scraper when SERPAPI_KEY is missing, uses SerpApi when set, and falls back on quota error', async () => {
+    const hybrid = await import('../server/providers/hybrid.js');
+    const origKey = process.env.SERPAPI_KEY;
+    try {
+      hybrid.resetSerpCooldownForTests();
+      delete process.env.SERPAPI_KEY;
+
+      const htmlOnly = await hybrid.searchShopping('iphone 16', {
+        serpSearch: async () => { throw new Error('Should not call SerpApi without key'); },
+        htmlSearch: async () => ({ products: [{ name: 'iPhone 16', price: 79900 }], provider: 'Live Scraper' })
+      });
+      assert.strictEqual(htmlOnly.activeProvider, 'html-scraper');
+      assert.strictEqual(htmlOnly.products.length, 1);
+
+      process.env.SERPAPI_KEY = 'valid_test_serpapi_key_123456';
+      hybrid.resetSerpCooldownForTests();
+
+      const serpPrimary = await hybrid.searchShopping('iphone 16', {
+        serpSearch: async () => ({ products: [{ name: 'iPhone 16 Serp', price: 78900 }], provider: 'SerpApi' }),
+        htmlSearch: async () => { throw new Error('Should not call htmlSearch when SerpApi succeeds'); }
+      });
+      assert.strictEqual(serpPrimary.activeProvider, 'serpapi');
+
+      const quotaFallback = await hybrid.searchShopping('iphone 16', {
+        serpSearch: async () => { throw new Error('429 Your account has run out of searches'); },
+        htmlSearch: async () => ({ products: [{ name: 'iPhone 16 Fallback', price: 79900 }], provider: 'Live Scraper' })
+      });
+      assert.strictEqual(quotaFallback.activeProvider, 'html-scraper');
+      assert.strictEqual(hybrid.getHybridProviderStatus().serpApiCooldownActive, true);
+    } finally {
+      hybrid.resetSerpCooldownForTests();
+      if (origKey === undefined) delete process.env.SERPAPI_KEY;
+      else process.env.SERPAPI_KEY = origKey;
+    }
+  });
+
+  it('featured.js removes hardcoded CLEAN_PLACEHOLDER_PRODUCTS', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const featSrc = fs.readFileSync(path.resolve('server/featured.js'), 'utf8');
+    assert.ok(!featSrc.includes('CLEAN_PLACEHOLDER_PRODUCTS'), 'featured.js must not contain hardcoded placeholder products');
+  });
 });

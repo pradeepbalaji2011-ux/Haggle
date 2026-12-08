@@ -8,7 +8,7 @@
  */
 
 import { Router } from 'express';
-import { searchShopping, getProductOffers, getProductDetail } from '../providers/html-scraper.js';
+import { searchShopping, getProductOffers, getProductDetail } from '../providers/hybrid.js';
 import { filterRelevantProducts } from '../relevance.js';
 import { deduplicateProducts } from '../dedupe.js';
 import { getFeaturedProducts } from '../featured.js';

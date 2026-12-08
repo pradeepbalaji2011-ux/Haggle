@@ -12,6 +12,7 @@ import ttsRouter from './routes/tts.js';
 import imagesRouter from './routes/images.js';
 import { getFeaturedProducts } from './featured.js';
 import { getScrapersHealth } from './providers/html-scraper.js';
+import { getHybridProviderStatus } from './providers/hybrid.js';
 import { TOP_PLATFORMS } from './platforms.js';
 import { ensureDataDirectory } from './users.js';
 import { startTrendingUpdater } from './chatbot/trending-updater.js';
@@ -121,10 +122,13 @@ app.get('/api/health', (_req, res) => {
   const blocked = entries.filter(([_, s]) => s.status === 'blocked').map(([id]) => id);
   const responding = entries.filter(([_, s]) => s.status === 'ok').map(([id]) => id);
 
+  const providerStatus = getHybridProviderStatus();
+
   res.json({
     ok: true,
     engine: 'haggle-modular',
-    provider: 'html-scraper',
+    provider: providerStatus.mode,
+    providerStatus,
     emailConfigured: !!process.env.EMAIL_PASS,
     scrapers,
     notice: blocked.length > 0
