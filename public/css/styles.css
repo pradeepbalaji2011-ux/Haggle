@@ -6884,3 +6884,148 @@ body.v4-body, body {
     transition: opacity 0.2s ease !important;
   }
 }
+
+/* ==========================================================================
+   MOBILE LAYOUT & ACCESSIBILITY FIXES
+   ========================================================================== */
+
+/* Search empty/error states must span full grid width */
+.search-empty-box {
+  grid-column: 1 / -1;
+}
+
+/* High-contrast wishlist heart button on product image */
+.product-wishlist-btn {
+  color: #f8fafc;
+}
+.product-wishlist-btn.saved {
+  color: var(--neon-rose, #FF2D95);
+}
+[data-theme="light"] .product-wishlist-btn {
+  color: #111827;
+  background-color: rgba(255, 255, 255, 0.95);
+}
+
+/* Hide visible scrollbar track on horizontal gallery thumbs */
+.gallery-thumbs-row {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.gallery-thumbs-row::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  /* Secondary links live inside #mobileNav drawer on mobile */
+  .top-action-link,
+  .top-action-icon {
+    display: none !important;
+  }
+  .topbar-inner {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .topbar-actions {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .header-login-btn span:last-child,
+  .header-profile-link span:last-child {
+    display: inline;
+  }
+  .header-login-btn {
+    padding: 7px 12px;
+    font-size: 0.8rem;
+    min-height: 34px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .menu-toggle-btn {
+    display: flex;
+    flex-shrink: 0;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 640px) {
+  /* Keep bottom footer content clear of floating chat FAB */
+  .site-footer {
+    padding-bottom: 78px;
+  }
+
+  /* Transform 5-column price table into stacked mobile offer cards */
+  .price-table-wrapper {
+    overflow-x: visible;
+  }
+  .price-table,
+  .price-table tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .price-table thead {
+    display: none;
+  }
+  .price-table tr.store-price-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px 12px;
+    padding: 12px;
+    border: 1px solid var(--border-graphite, #26262E);
+    border-radius: 12px;
+    margin-bottom: 10px;
+    background: var(--surface-raised, #1A1A20);
+  }
+  .price-table td {
+    display: block;
+    padding: 0;
+    border: none;
+  }
+  .price-table td.store-col {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .price-table td.price-col {
+    grid-column: 2;
+    grid-row: 1;
+    text-align: right;
+  }
+  .price-table td.delivery-col {
+    grid-column: 1;
+    grid-row: 2;
+    font-size: 0.78rem;
+    color: var(--text-ash, #9A9AA8);
+  }
+  .price-table td.stock-col {
+    grid-column: 2;
+    grid-row: 2;
+    text-align: right;
+    font-size: 0.78rem;
+  }
+  .price-table td.action-col {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    margin-top: 4px;
+  }
+  .price-table td.action-col .buy-btn {
+    width: 100%;
+    justify-content: center;
+    text-align: center;
+  }
+}
+
+@media (max-width: 380px) {
+  .auth-tab {
+    font-size: 0.84rem;
+    padding: 12px 8px;
+    white-space: nowrap;
+  }
+  .auth-card-body {
+    padding: 20px 16px;
+  }
+}
