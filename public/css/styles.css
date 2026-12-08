@@ -4793,6 +4793,13 @@ body.v4-body, body {
   font-size: 1rem;
   box-shadow: 0 4px 14px rgba(167,139,250,0.35);
 }
+.logo-badge-img {
+  object-fit: cover;
+  padding: 0;
+  display: block;
+  overflow: hidden;
+  flex-shrink: 0;
+}
 
 .header-search {
   display: flex;
