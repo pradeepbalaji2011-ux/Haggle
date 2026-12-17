@@ -169,6 +169,54 @@ function normalizeShoppingItem(item) {
 }
 
 /**
+ * Queries Google organic results scoped to the 12 Indian platforms for direct product URLs
+ */
+async function searchOrganic12Platforms(query) {
+  const cleanQ = String(query || '').trim();
+  if (!cleanQ) return [];
+  const siteFilter = '(site:amazon.in OR site:flipkart.com OR site:jiomart.com OR site:tatacliq.com OR site:myntra.com OR site:ajio.com OR site:nykaa.com OR site:snapdeal.com OR site:meesho.com OR site:shopsy.in OR site:firstcry.com OR site:indiamart.com)';
+  try {
+    const data = await requestSerpApi({
+      engine: 'google',
+      q: `${cleanQ} ${siteFilter}`,
+      num: 20
+    });
+    const out = [];
+    for (let i = 0; i < (data.organic_results || []).length; i++) {
+      const r = data.organic_results[i];
+      const check = validateAndCleanBuyUrl(r.link, '');
+      if (!check.valid || !check.cleanUrl) continue;
+      const extPrice = r.rich_snippet?.top?.detected_extensions?.price
+        ?? r.rich_snippet?.bottom?.detected_extensions?.price
+        ?? null;
+      const snippetCurrencyMatch = String(r.snippet || '').match(/(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)/i);
+      const price = parsePrice(extPrice) || (snippetCurrencyMatch ? parsePrice(snippetCurrencyMatch[1]) : null);
+      out.push({
+        id: `org-${check.platform?.id || 'store'}-${i}`,
+        productId: null,
+        pageToken: null,
+        name: String(r.title || cleanQ).replace(/\s*[-|:]\s*(Amazon\.in|Flipkart\.com|Myntra|AJIO|Nykaa|Tata CLiQ|JioMart|Snapdeal|Meesho|FirstCry).*$/i, '').trim() || cleanQ,
+        brand: detectBrand(r.title || cleanQ),
+        image: r.thumbnail || null,
+        price: price && price > 0 ? price : null,
+        currency: 'INR',
+        store: check.storeName,
+        platformId: check.platform?.id || null,
+        badgeColor: check.badgeColor || '#059669',
+        buyUrl: check.cleanUrl,
+        rating: r.rich_snippet?.top?.detected_extensions?.rating ?? null,
+        reviews: r.rich_snippet?.top?.detected_extensions?.reviews ?? null,
+        delivery: 'As per platform',
+        inStock: true
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Search Google Shopping via SerpApi
  */
 export async function searchShopping(query) {
@@ -248,6 +296,17 @@ export async function searchShopping(query) {
         }
         if (filterRelevantProducts(products, cleanQuery).length >= 4) break;
       } catch {}
+    }
+  }
+
+  if (filterRelevantProducts(products, cleanQuery).length < 3) {
+    const organicItems = await searchOrganic12Platforms(cleanQuery);
+    for (const item of organicItems) {
+      const key = item.name.toLowerCase();
+      if (!seenIds.has(key)) {
+        products.push(item);
+        seenIds.add(key);
+      }
     }
   }
 
@@ -477,9 +536,9 @@ export async function getProductDetail(productId, options = {}) {
         } catch {}
       }
 
-      // Supplement missing platforms from relevant searchShopping results
-      if (stores.length < 3) {
-        const seenStores = new Set(stores.map(s => String(s.store || '').toLowerCase()));
+      // Supplement missing platforms from relevant searchShopping results & 12-platform organic search
+      const seenStores = new Set(stores.map(s => String(s.store || '').toLowerCase()));
+      if (stores.length < 5) {
         const relevantFb = filterRelevantProducts(fallbackProducts, searchTitle);
         for (let i = 0; i < relevantFb.length; i++) {
           const p = relevantFb[i];
@@ -501,6 +560,29 @@ export async function getProductDetail(productId, options = {}) {
             rating: p.rating,
             reviews: p.reviews,
             inStock: Boolean(p.buyUrl)
+          });
+        }
+      }
+      if (stores.length < 5) {
+        const organicHits = await searchOrganic12Platforms(searchTitle);
+        for (let i = 0; i < organicHits.length; i++) {
+          const o = organicHits[i];
+          const storeKey = String(o.store || '').toLowerCase();
+          if (!storeKey || seenStores.has(storeKey)) continue;
+          seenStores.add(storeKey);
+          stores.push({
+            id: `${cleanId}-org-${i}`,
+            store: o.store,
+            platformId: o.platformId,
+            badgeColor: o.badgeColor,
+            title: o.name || searchTitle,
+            price: o.price,
+            currency: 'INR',
+            buyUrl: o.buyUrl,
+            delivery: o.delivery,
+            rating: o.rating,
+            reviews: o.reviews,
+            inStock: true
           });
         }
       }

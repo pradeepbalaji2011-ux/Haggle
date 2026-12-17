@@ -55,6 +55,21 @@ export async function searchShopping(query, deps = {}) {
       const relevantSerp = query ? filterRelevantProducts(rawProducts, query) : rawProducts;
 
       if (relevantSerp.length >= 1) {
+        // In production, when SerpApi returns fewer than 4 relevant items, also merge html-scraper results
+        if (relevantSerp.length < 4 && !deps.htmlSearch) {
+          try {
+            const extra = await htmlFn(query);
+            const extraProducts = Array.isArray(extra?.products) ? extra.products : [];
+            if (extraProducts.length > 0) {
+              return {
+                ...res,
+                products: [...rawProducts, ...extraProducts],
+                count: rawProducts.length + extraProducts.length,
+                activeProvider: 'hybrid-merged'
+              };
+            }
+          } catch {}
+        }
         return { ...res, activeProvider: 'serpapi' };
       }
 
@@ -98,29 +113,38 @@ export async function getProductDetail(productId, options = {}, deps = {}) {
 
   if (hasSerpApiKey() && Date.now() >= serpCooldownUntil) {
     try {
-      const res = await serpFn(productId, options);
-      const serpStores = res && Array.isArray(res.stores) ? res.stores : [];
-      if (serpStores.length >= 2) {
-        return { ...res, activeProvider: 'serpapi' };
-      }
-      if (serpStores.length > 0) {
-        // Supplement single-store SerpApi detail with distinct stores from html-scraper
-        try {
-          const extra = await htmlFn(productId, options);
-          const extraStores = Array.isArray(extra?.stores) ? extra.stores : [];
-          const seenStores = new Set(serpStores.map(s => String(s.store || '').toLowerCase()));
-          const merged = [...serpStores];
-          for (const s of extraStores) {
-            const key = String(s.store || '').toLowerCase();
-            if (key && !seenStores.has(key)) {
-              seenStores.add(key);
-              merged.push(s);
-            }
+      const [serpRes, htmlRes] = await Promise.all([
+        serpFn(productId, options),
+        !deps.htmlDetail ? htmlFn(productId, options).catch(() => null) : Promise.resolve(null)
+      ]);
+      const serpStores = serpRes && Array.isArray(serpRes.stores) ? serpRes.stores : [];
+      const htmlStores = htmlRes && Array.isArray(htmlRes.stores) ? htmlRes.stores : [];
+
+      if (serpStores.length > 0 || htmlStores.length > 0) {
+        const merged = [];
+        const byStore = new Map();
+        for (const s of [...serpStores, ...htmlStores]) {
+          const key = String(s.store || '').toLowerCase();
+          if (!key) continue;
+          const existing = byStore.get(key);
+          if (!existing || (!existing.buyUrl && s.buyUrl)) {
+            byStore.set(key, s);
           }
-          return { ...res, stores: merged, activeProvider: merged.length > serpStores.length ? 'hybrid-merged' : 'serpapi' };
-        } catch {
-          return { ...res, activeProvider: 'serpapi' };
         }
+        for (const val of byStore.values()) merged.push(val);
+        merged.sort((a, b) => {
+          if (a.price == null && b.price == null) return 0;
+          if (a.price == null) return 1;
+          if (b.price == null) return -1;
+          return a.price - b.price;
+        });
+        const base = serpStores.length > 0 ? serpRes : htmlRes;
+        return {
+          ...base,
+          stores: merged,
+          comparedCount: merged.length,
+          activeProvider: htmlStores.length > 0 && serpStores.length > 0 ? 'hybrid-merged' : (serpStores.length > 0 ? 'serpapi' : 'html-scraper')
+        };
       }
       console.warn(`[hybrid] SerpApi detail returned 0 stores for "${productId}", falling back to html-scraper.`);
     } catch (err) {

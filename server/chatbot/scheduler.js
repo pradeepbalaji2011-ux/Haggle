@@ -130,7 +130,7 @@ export function refreshTrendingData() {
  * Checks registered users' priceAlerts against live prices and sends email notifications
  * when a product drops to or below targetPrice (with 24h anti-spam cooldown).
  */
-export async function checkAndSendPriceAlerts(fetchProductFn = retrieveProductData, sendMailFn = sendMail) {
+export async function checkAndSendPriceAlerts(fetchProductFn = retrieveProductData, sendMailFn = sendMail, maxLookups = 4) {
   const users = getAllUsers() || [];
   const now = Date.now();
   const COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -153,7 +153,7 @@ export async function checkAndSendPriceAlerts(fetchProductFn = retrieveProductDa
       const queryKey = alert.name.trim().toLowerCase();
       let retrieved = queryCache.get(queryKey);
       if (retrieved === undefined) {
-        if (queryCache.size >= 4) continue; // cap live lookups per cycle
+        if (queryCache.size >= maxLookups) continue; // cap live lookups per cycle
         try {
           retrieved = await fetchProductFn(alert.name, false);
         } catch {

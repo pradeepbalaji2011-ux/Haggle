@@ -1262,36 +1262,35 @@ export async function getProductDetail(productId, options = {}) {
     });
   }
 
-  // 2. Fetch counter-offer from the other store to provide comparison
-  if (searchTitle && stores.length < 2) {
+  // 2. Search across all supported platforms to gather comparison offers
+  if (searchTitle) {
     try {
-      const existingStore = stores[0]?.store;
-      // If clicked card was Amazon, search Flipkart for this product, and vice-versa
-      const searchTarget = existingStore === 'Amazon India'
-        ? await scrapeFlipkart(searchTitle.slice(0, 40))
-        : await scrapeAmazonIndia(searchTitle.slice(0, 40));
+      const shortQuery = searchTitle.slice(0, 60);
+      const scraped = await searchShopping(shortQuery);
+      const candidates = filterRelevantProducts(scraped?.products || [], shortQuery);
+      const seenStores = new Set(stores.map(s => String(s.store || '').toLowerCase()));
 
-      for (const item of searchTarget) {
-        if (!stores.some(s => s.store === item.store)) {
-          stores.push({
-            id: `${cleanId}-match-${item.platformId}`,
-            store: item.store,
-            platformId: item.platformId,
-            badgeColor: item.badgeColor,
-            title: item.name,
-            price: item.price,
-            currency: 'INR',
-            buyUrl: item.buyUrl,
-            delivery: item.delivery,
-            rating: item.rating,
-            reviews: item.reviews,
-            inStock: true
-          });
-          break; // Added counter-offer
-        }
+      for (const item of candidates) {
+        const storeKey = String(item.store || '').toLowerCase();
+        if (!storeKey || seenStores.has(storeKey)) continue;
+        seenStores.add(storeKey);
+        stores.push({
+          id: `${cleanId}-match-${item.platformId || storeKey}`,
+          store: item.store,
+          platformId: item.platformId,
+          badgeColor: item.badgeColor,
+          title: item.name,
+          price: item.price,
+          currency: 'INR',
+          buyUrl: item.buyUrl,
+          delivery: item.delivery,
+          rating: item.rating,
+          reviews: item.reviews,
+          inStock: item.inStock !== false
+        });
       }
     } catch {
-      // Fall through to single store view if counter-offer search times out
+      // Fall through with whatever offers were already collected
     }
   }
 

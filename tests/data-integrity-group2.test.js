@@ -105,12 +105,12 @@ describe('Group 2 - Data Integrity Tests', () => {
       return true;
     };
 
-    const count1 = await checkAndSendPriceAlerts(mockFetch, mockSend);
+    const count1 = await checkAndSendPriceAlerts(mockFetch, mockSend, Infinity);
     assert.ok(count1 >= 1, 'Should send at least 1 price drop alert');
     assert.ok(sentEmails.some(m => m.to === user.email && m.subject.includes(uniqueName)));
 
     // Second run immediately after should respect 24h cooldown and not resend
-    const count2 = await checkAndSendPriceAlerts(mockFetch, mockSend);
+    const count2 = await checkAndSendPriceAlerts(mockFetch, mockSend, Infinity);
     assert.strictEqual(count2, 0, 'Cooldown should prevent duplicate alert email');
   });
 });
