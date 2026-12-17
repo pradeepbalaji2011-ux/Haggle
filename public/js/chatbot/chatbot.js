@@ -8,6 +8,7 @@ import { proxyImg } from '../img.js';
 const CHAT_CHIPS = [
   { label: '🔥 Trending today', msg: "What's trending today?" },
   { label: '💰 Best deals', msg: "What are the best deals right now?" },
+  { label: '✨ Phones under ₹20k', msg: 'Best smartphones under 20000' },
   { label: '📈 Track a product', msg: "How do I track a product's price?" },
   { label: '🤔 Should I buy now?', msg: "Should I buy now or wait?" },
   { label: '🛍️ How to use Haggle', msg: 'How do I use Haggle?' }
@@ -78,6 +79,7 @@ class HaggleAssistant {
           </div>
         </div>
         <div class="chat-header-actions">
+          <button class="chat-header-btn" id="chatClearBtn" title="Clear chat">🗑️</button>
           <button class="chat-header-btn chat-speaker-btn ${this.isMuted ? 'muted' : ''}" id="chatSpeakerBtn" title="${this.isMuted ? 'Unmute voice' : 'Mute voice'}">${this.isMuted ? '🔇' : '🔊'}</button>
           <button class="chat-header-btn" id="chatCloseBtn" title="Close chat">✕</button>
         </div>
@@ -103,6 +105,7 @@ class HaggleAssistant {
 
     // Wire up events
     this.panel.querySelector('#chatCloseBtn').addEventListener('click', () => this.closePanel());
+    this.panel.querySelector('#chatClearBtn').addEventListener('click', () => this.clearChat());
     this.panel.querySelector('#chatSendBtn').addEventListener('click', () => this.sendMessage());
     this.panel.querySelector('#chatInput').addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this.sendMessage(); }
@@ -122,6 +125,13 @@ class HaggleAssistant {
         this.addBotMessage("Namaste! 👋 I'm Haggle Assistant. I can help you find the best prices across 12 verified Indian platforms.\n\nAsk me anything about products, deals or price trends!");
       }
     }, 500);
+  }
+
+  clearChat() {
+    this.messages = [];
+    const messagesEl = this.panel.querySelector('#chatMessages');
+    if (messagesEl) messagesEl.innerHTML = '';
+    this.addBotMessage("Chat cleared! 👋 Ask me for live prices, deals, or product recommendations.");
   }
 
   togglePanel() {
@@ -224,12 +234,17 @@ class HaggleAssistant {
       content: m.content
     }));
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
+
     try {
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: historyForApi, stream: true })
+        body: JSON.stringify({ messages: historyForApi, stream: true }),
+        signal: controller.signal
       });
+      clearTimeout(timeoutId);
 
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
 

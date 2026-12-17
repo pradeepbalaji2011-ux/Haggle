@@ -115,12 +115,12 @@ router.post('/', async (req, res) => {
       };
     } catch {}
   } else if (productName) {
-    // Product query: fetch primary product
-    retrievedData = await retrieveProductData(productName);
+    // Product query: fetch primary product via hybrid provider (6h cached)
+    retrievedData = await retrieveProductData(productName, false, true);
 
     // If second product present in comparison query, fetch and combine
     if (entity.secondProduct && intent === 'compare_products') {
-      const p2Data = await retrieveProductData(entity.secondProduct);
+      const p2Data = await retrieveProductData(entity.secondProduct, false, true);
       if (p2Data.products && p2Data.products.length > 0) {
         retrievedData.products = [
           ...(retrievedData.products.slice(0, 1)),
@@ -134,9 +134,9 @@ router.post('/', async (req, res) => {
       const activePrice = retrievedData.products[0]?.price || null;
       historyStats = await analyzePriceHistory(productName, activePrice);
     }
-  } else if (intent === 'category_browsing' || intent === 'best_deal') {
-    // Browsing query without exact product (e.g. "running shoes", "smart tv")
-    retrievedData = await retrieveProductData(userQuery);
+  } else if (['category_browsing', 'best_deal', 'alternatives'].includes(intent)) {
+    // Browsing or recommendation query without exact product (e.g. "running shoes", "phones under 20000")
+    retrievedData = await retrieveProductData(userQuery, false, true);
   }
 
   // Filter by budget if specified

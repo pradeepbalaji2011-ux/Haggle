@@ -12,7 +12,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { searchShopping } from '../providers/html-scraper.js';
+import { searchShopping as htmlSearchShopping } from '../providers/html-scraper.js';
+import { searchShopping as hybridSearchShopping } from '../providers/hybrid.js';
 import { filterRelevantProducts } from '../relevance.js';
 import { deduplicateProducts } from '../dedupe.js';
 import { recordPrices, getPriceHistory } from '../db.js';
@@ -33,7 +34,7 @@ function getCacheKey(query = '') {
 /**
  * Retrieves full live product data across all stores with 6-hour freshness guarantee
  */
-export async function retrieveProductData(query = '', forceLive = false) {
+export async function retrieveProductData(query = '', forceLive = false, useHybrid = false) {
   if (!query || typeof query !== 'string') {
     return { query, products: [], source: 'empty', timestamp: new Date().toISOString() };
   }
@@ -56,8 +57,9 @@ export async function retrieveProductData(query = '', forceLive = false) {
 
   const livePromise = (async () => {
     try {
-      // Live search via universal shopping provider
-      const raw = await searchShopping(query);
+      // Live search via hybrid (user chat) or html-scraper (background scheduler)
+      const searchFn = useHybrid ? hybridSearchShopping : htmlSearchShopping;
+      const raw = await searchFn(query);
       const rawProducts = raw.products || [];
 
       // Relevance filter and deduplicate

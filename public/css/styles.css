@@ -7128,3 +7128,66 @@ body.v4-body, body {
 [data-theme="light"] .price-table .store-name {
   color: #0f172a;
 }
+
+/* Recent searches chips & Clear Filters button */
+.recent-searches-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.recent-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-ash, #9A9AA8);
+}
+.recent-search-chip {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-raised, #1A1A20);
+  border: 1px solid var(--border-graphite, #26262E);
+  color: var(--cerulean-light, #2BB8EA);
+  text-decoration: none;
+  transition: border-color 0.15s;
+}
+.recent-search-chip:hover {
+  border-color: var(--cerulean-light, #2BB8EA);
+}
+.clear-filters-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--neon-rose, #FF2D95);
+  background: rgba(255, 45, 149, 0.12);
+  color: var(--neon-rose, #FF2D95);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Product Recommendations section on Product Detail */
+.recommended-section {
+  margin-top: 28px;
+  padding-top: 22px;
+  border-top: 1px solid var(--border-graphite, #26262E);
+}
+.recommended-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.recommended-header h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 800;
+}
+.recommended-more-link {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--cerulean-light, #2BB8EA);
+  text-decoration: none;
+}

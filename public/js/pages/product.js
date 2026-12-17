@@ -14,10 +14,10 @@
  *    with highest, lowest, and average price summary metrics formatted in INR currency.
  */
 
-import { fetchProductDetail } from '../api.js';
+import { fetchProductDetail, searchProducts } from '../api.js';
 import { Wishlist } from '../wishlist.js';
 import { PriceAlerts } from '../alerts.js';
-import { escapeHtml, decodeEntities } from '../product-card.js';
+import { escapeHtml, decodeEntities, renderProductCard, initGlassDashboardGrid } from '../product-card.js';
 import { proxyImg, IMG_FALLBACK, IMG_PERF_ATTRS } from '../img.js';
 import { formatPrice } from '../config.js';
 
@@ -367,6 +367,15 @@ async function renderProductContent(container, data, productId) {
               <!-- Rendered by renderChartJsOrSvg -->
             </div>
           </section>
+
+          <!-- Similar & Recommended Products -->
+          <section id="recommendedProductsSection" class="recommended-section" style="display:none;" aria-label="Recommended similar products">
+            <div class="recommended-header">
+              <h2>Similar &amp; Recommended Products</h2>
+              <a href="#/search/${encodeURIComponent(brand && brand !== 'Other / Unknown' ? brand : title.split(/\s+/).slice(0, 2).join(' '))}" class="recommended-more-link">Explore more →</a>
+            </div>
+            <div id="recommendedGrid" class="search-results-grid recommended-grid"></div>
+          </section>
         </div>
       </div>
     </div>
@@ -522,6 +531,33 @@ async function renderProductContent(container, data, productId) {
       }
     });
   });
+
+  // Load Similar & Recommended Products asynchronously (non-blocking)
+  const recSection = container.querySelector('#recommendedProductsSection');
+  const recGrid = container.querySelector('#recommendedGrid');
+  if (recSection && recGrid) {
+    const recQuery = (brand && brand !== 'Other / Unknown' && brand.length >= 2)
+      ? `${brand} ${title.split(/\s+/).slice(1, 3).join(' ')}`.trim()
+      : title.split(/\s+/).slice(0, 3).join(' ');
+    if (recQuery) {
+      searchProducts(recQuery).then(res => {
+        if (!document.body.contains(recGrid)) return;
+        const currentLower = title.toLowerCase();
+        const recs = (res?.products || [])
+          .filter(p => {
+            const pid = String(p.productId || p.id || '');
+            const pname = String(p.name || p.title || '').toLowerCase();
+            return pid !== String(productId) && pname !== currentLower;
+          })
+          .slice(0, 4);
+        if (recs.length > 0) {
+          recGrid.innerHTML = recs.map(renderProductCard).join('');
+          initGlassDashboardGrid(recGrid, { products: recs });
+          recSection.style.display = 'block';
+        }
+      }).catch(() => {});
+    }
+  }
 }
 
 /**

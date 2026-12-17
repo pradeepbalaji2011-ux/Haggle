@@ -40,6 +40,7 @@ export async function renderSearchPage(container, query) {
           />
           <button type="submit" class="search-page-submit">Search</button>
         </form>
+        <div id="recentSearchesRow" class="recent-searches-row"></div>
 
         <div class="search-heading-row">
           <h1 class="search-title">Results for <span class="query-highlight">“${escapeHtml(decodedQuery)}”</span></h1>
@@ -59,6 +60,23 @@ export async function renderSearchPage(container, query) {
       </div>
     </div>
   `;
+
+  // Save & render recent searches
+  const RECENT_KEY = 'haggle_recent_searches';
+  try {
+    let recent = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    if (!Array.isArray(recent)) recent = [];
+    if (decodedQuery) {
+      recent = [decodedQuery, ...recent.filter(q => q.toLowerCase() !== decodedQuery.toLowerCase())].slice(0, 6);
+      localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
+    }
+    const recentRow = container.querySelector('#recentSearchesRow');
+    const otherRecent = recent.filter(q => q.toLowerCase() !== decodedQuery.toLowerCase());
+    if (recentRow && otherRecent.length > 0) {
+      recentRow.innerHTML = `<span class="recent-label">Recent:</span>` +
+        otherRecent.map(q => `<a href="#/search/${encodeURIComponent(q)}" class="recent-search-chip">${escapeHtml(q)}</a>`).join('');
+    }
+  } catch {}
 
   // Search input handler
   const form = container.querySelector('#searchPageForm');
@@ -147,10 +165,23 @@ export async function renderSearchPage(container, query) {
             </select>
           </div>
 
+          <div class="filter-group">
+            <label for="priceRangeSelect" class="filter-label">Price:</label>
+            <select id="priceRangeSelect" class="filter-select">
+              <option value="all">All Prices</option>
+              <option value="under_1000">Under ₹1,000</option>
+              <option value="1000_10000">₹1,000 – ₹10,000</option>
+              <option value="10000_50000">₹10,000 – ₹50,000</option>
+              <option value="over_50000">Above ₹50,000</option>
+            </select>
+          </div>
+
           <label class="filter-checkbox-label">
             <input type="checkbox" id="inStockCheckbox">
             <span>In stock only</span>
           </label>
+
+          <button type="button" id="clearFiltersBtn" class="clear-filters-btn" style="display:none;">Clear Filters</button>
         </div>
 
         <div class="filter-results-count" id="filterCount">
@@ -167,7 +198,10 @@ export async function renderSearchPage(container, query) {
 
     let activeSort = 'relevance';
     let activeStore = 'all';
+    let activePriceRange = 'all';
     let onlyInStock = false;
+
+    const clearFiltersBtn = container.querySelector('#clearFiltersBtn');
 
     function applyFiltersAndRender() {
       let filtered = [...products];
@@ -181,9 +215,27 @@ export async function renderSearchPage(container, query) {
         });
       }
 
+      // Price range filter
+      if (activePriceRange !== 'all') {
+        filtered = filtered.filter(p => {
+          const price = Number(p.lowestPrice ?? p.price);
+          if (!Number.isFinite(price) || price <= 0) return false;
+          if (activePriceRange === 'under_1000') return price < 1000;
+          if (activePriceRange === '1000_10000') return price >= 1000 && price <= 10000;
+          if (activePriceRange === '10000_50000') return price > 10000 && price <= 50000;
+          if (activePriceRange === 'over_50000') return price > 50000;
+          return true;
+        });
+      }
+
       // In stock filter
       if (onlyInStock) {
         filtered = filtered.filter(p => p.inStock !== false && p.outOfStock !== true);
+      }
+
+      if (clearFiltersBtn) {
+        const hasFilters = activeSort !== 'relevance' || activeStore !== 'all' || activePriceRange !== 'all' || onlyInStock;
+        clearFiltersBtn.style.display = hasFilters ? 'inline-flex' : 'none';
       }
 
       // Sort
@@ -217,6 +269,7 @@ export async function renderSearchPage(container, query) {
     // Attach filter event listeners
     const sortSelect = container.querySelector('#sortSelect');
     const storeSelect = container.querySelector('#storeSelect');
+    const priceRangeSelect = container.querySelector('#priceRangeSelect');
     const inStockCb = container.querySelector('#inStockCheckbox');
 
     sortSelect?.addEventListener('change', (e) => {
@@ -229,8 +282,25 @@ export async function renderSearchPage(container, query) {
       applyFiltersAndRender();
     });
 
+    priceRangeSelect?.addEventListener('change', (e) => {
+      activePriceRange = e.target.value;
+      applyFiltersAndRender();
+    });
+
     inStockCb?.addEventListener('change', (e) => {
       onlyInStock = e.target.checked;
+      applyFiltersAndRender();
+    });
+
+    clearFiltersBtn?.addEventListener('click', () => {
+      activeSort = 'relevance';
+      activeStore = 'all';
+      activePriceRange = 'all';
+      onlyInStock = false;
+      if (sortSelect) sortSelect.value = 'relevance';
+      if (storeSelect) storeSelect.value = 'all';
+      if (priceRangeSelect) priceRangeSelect.value = 'all';
+      if (inStockCb) inStockCb.checked = false;
       applyFiltersAndRender();
     });
 
