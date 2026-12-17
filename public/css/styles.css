@@ -7191,3 +7191,30 @@ body.v4-body, body {
   color: var(--cerulean-light, #2BB8EA);
   text-decoration: none;
 }
+
+/* Light theme contrast fixes */
+[data-theme="light"] .search-page-bar {
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+[data-theme="light"] .search-page-bar input {
+  background: #ffffff;
+  color: #0f172a;
+}
+[data-theme="light"] .filter-select {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: #cbd5e1;
+}
+[data-theme="light"] .wishlist-guest-banner {
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+[data-theme="light"] .wishlist-guest-banner h2 {
+  color: #0f172a;
+}
+[data-theme="light"] .recent-search-chip {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #0369a1;
+}

@@ -143,15 +143,15 @@ const fmt = (n) => (n != null && !isNaN(Number(n)) ? inrFormatter.format(Number(
     id: p.id || p.productId,
     name: p.name,
     brand: p.brand || '',
-    image: p.image || '/images/placeholder.png',
-    price: p.price,
-    formattedPrice: fmt(p.price),
+    image: p.image || '',
+    price: p.lowestPrice ?? p.price,
+    formattedPrice: fmt(p.lowestPrice ?? p.price),
     store: p.store || (p.stores?.[0]?.store) || 'Store',
-    rating: p.rating || 4.2,
-    reviews: p.reviews || 0,
+    rating: p.rating ?? null,
+    reviews: p.reviews ?? null,
     storeCount: p.stores?.length || p.storeCount || 1,
-    buyUrl: p.buyUrl || (p.stores?.[0]?.buyUrl) || `#/search?q=${encodeURIComponent(p.name)}`,
-    haggleUrl: `#/product?id=${encodeURIComponent(p.id || p.productId || p.name)}`
+    buyUrl: p.buyUrl || (p.stores?.[0]?.buyUrl) || '',
+    haggleUrl: `#/product/${encodeURIComponent(p.productId || p.id || p.name)}?title=${encodeURIComponent(p.name || '')}&price=${encodeURIComponent(p.lowestPrice ?? p.price ?? '')}&store=${encodeURIComponent(p.store || p.stores?.[0]?.store || '')}&image=${encodeURIComponent(p.image || '')}&brand=${encodeURIComponent(p.brand || '')}&buyUrl=${encodeURIComponent(p.buyUrl || p.stores?.[0]?.buyUrl || '')}`
   }));
 
   switch (intent) {

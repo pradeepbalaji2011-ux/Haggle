@@ -254,21 +254,24 @@ class HaggleAssistant {
       const messagesEl = this.panel.querySelector('#chatMessages');
       const streamEl = document.createElement('div');
       streamEl.className = 'chat-msg bot';
-      streamEl.innerHTML = `<div class="msg-avatar">🛒</div><div class="msg-bubble" id="streamBubble"></div>`;
+      streamEl.innerHTML = `<div class="msg-avatar">🛒</div><div class="msg-bubble"></div>`;
       messagesEl.appendChild(streamEl);
-      const bubble = streamEl.querySelector('#streamBubble');
+      const bubble = streamEl.querySelector('.msg-bubble');
 
       let fullText = '';
+      let sseBuffer = '';
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
 
-      // Stream parsing loop
+      // Stream parsing loop (buffer partial lines across chunks)
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
 
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split('\n').filter(l => l.startsWith('data: '));
+        sseBuffer += decoder.decode(value, { stream: true });
+        const parts = sseBuffer.split('\n');
+        sseBuffer = parts.pop() || '';
+        const lines = parts.filter(l => l.startsWith('data: '));
 
         for (const line of lines) {
           try {

@@ -148,7 +148,8 @@ router.get('/detail', async (req, res) => {
     return res.status(400).json({ error: 'A valid product ID is required.' });
   }
 
-  const cached = detailCache.get(productId);
+  const detailCacheKey = `${productId}::${String(req.query.title || '').trim().toLowerCase()}`;
+  const cached = detailCache.get(detailCacheKey);
   if (cached && Date.now() - cached.time < ttlSeconds() * 1000) {
     return res.json({ ...cached.data, cached: true });
   }
@@ -183,7 +184,7 @@ router.get('/detail', async (req, res) => {
 
     // Only cache detail responses that actually resolved stores
     if (data.stores && data.stores.length > 0) {
-      detailCache.set(productId, { data, time: Date.now() });
+      detailCache.set(detailCacheKey, { data, time: Date.now() });
     }
     res.json({ ...data, cached: false });
   } catch (err) {

@@ -14,6 +14,7 @@ import { extractIntentAndEntities } from '../chatbot/nlu.js';
 import { retrieveProductData, analyzePriceHistory } from '../chatbot/retrieval.js';
 import { generateVerifiedResponse } from '../chatbot/generator.js';
 import { getTrendingContext } from '../chatbot/trending-updater.js';
+import { getFeaturedProducts } from '../featured.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,7 +50,7 @@ function checkRateLimit(ip) {
   return requests.length <= (config.rateLimit?.requestsPerMinutePerIp || 30);
 }
 
-setInterval(() => {
+const rateLimitCleanup = setInterval(() => {
   const now = Date.now();
   for (const [ip, times] of rateLimitMap.entries()) {
     const recent = times.filter(t => now - t < 60000);
@@ -57,6 +58,7 @@ setInterval(() => {
     else rateLimitMap.set(ip, recent);
   }
 }, 5 * 60 * 1000);
+if (rateLimitCleanup.unref) rateLimitCleanup.unref();
 
 router.post('/', async (req, res) => {
   const ip = req.ip || req.connection?.remoteAddress || 'unknown';
@@ -65,7 +67,7 @@ router.post('/', async (req, res) => {
     return res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
   }
 
-  const { messages = [], stream = true } = req.body;
+  const { messages = [], stream = true } = req.body || {};
 
   if (!Array.isArray(messages)) {
     return res.status(400).json({ error: 'messages must be an array' });
@@ -98,21 +100,32 @@ router.post('/', async (req, res) => {
   let historyStats = null;
 
   if (intent === 'trending') {
-    // Trending query: inject trending items
+    // Trending query: inject trending drops, or fall back to live featured products
     try {
       const trendingRaw = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'trending.json'), 'utf8'));
       const drops = (trendingRaw.biggestDrops || []).slice(0, 3);
-      retrievedData = {
-        query: 'trending',
-        products: drops.map(d => ({
-          name: d.name,
-          price: d.price,
-          store: d.store,
-          originalPrice: d.oldPrice,
-          discountPercent: d.dropPercent
-        })),
-        source: 'trending_db'
-      };
+      if (drops.length > 0) {
+        retrievedData = {
+          query: 'trending',
+          products: drops.map(d => ({
+            name: d.name,
+            price: d.price,
+            store: d.store,
+            originalPrice: d.oldPrice,
+            discountPercent: d.dropPercent
+          })),
+          source: 'trending_db'
+        };
+      } else {
+        const feat = await getFeaturedProducts();
+        if (Array.isArray(feat?.products) && feat.products.length > 0) {
+          retrievedData = {
+            query: 'trending',
+            products: feat.products.slice(0, 4),
+            source: 'featured_live'
+          };
+        }
+      }
     } catch {}
   } else if (productName) {
     // Product query: fetch primary product via hybrid provider (6h cached)
@@ -186,9 +199,13 @@ router.post('/', async (req, res) => {
   res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders();
 
+  let clientClosed = false;
+  req.on('close', () => { clientClosed = true; });
+
   // Stream text word-by-word for natural reading pace
   const words = (generated.text || '').split(' ');
   for (let i = 0; i < words.length; i++) {
+    if (clientClosed || res.writableEnded) return;
     const token = (i === 0 ? '' : ' ') + words[i];
     res.write(`data: ${JSON.stringify({ token })}\n\n`);
     // Micro delay to emulate live token typing
@@ -196,6 +213,8 @@ router.post('/', async (req, res) => {
       await new Promise(r => setTimeout(r, 12));
     }
   }
+
+  if (clientClosed || res.writableEnded) return;
 
   // Stream final event with rich payload
   res.write(`data: ${JSON.stringify({
