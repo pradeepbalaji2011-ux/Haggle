@@ -1064,8 +1064,11 @@ button {
 }
 
 .store-price-row.out-of-stock-row {
-  opacity: 0.55;
   background-color: var(--bg-subtle);
+}
+
+.store-price-row.out-of-stock-row .action-col .buy-btn {
+  opacity: 1;
 }
 
 .store-identity {

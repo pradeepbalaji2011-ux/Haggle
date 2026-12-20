@@ -7,7 +7,8 @@
  * 3. "Compared across N of 12 platforms" note.
  * 4. Price table with one row per store (price, store rating, Buy button).
  *    Sortable, with clear Lowest Price and Top-Rated badges using SVG icons.
- *    Out-of-stock items greyed out with disabled "Not available" button.
+ *    Always provides a clickable Buy button for every platform with a valid
+ *    product link, regardless of in-stock or out-of-stock status.
  *    If no valid offers at all, shows "Currently not available on any platform".
  *    Buy buttons open with target="_blank" rel="noopener sponsored".
  * 5. Interactive price history chart (one line per store, 30/90/180/365 days)
@@ -136,7 +137,7 @@ async function renderProductContent(container, data, productId) {
         <span class="alert-icon">${ICONS.info}</span>
         <div class="alert-text">
           <strong>Currently not available on any platform</strong>
-          <p>No verified in-stock direct links match the approved Indian platforms right now.</p>
+          <p>No verified direct product links match the approved Indian platforms right now.</p>
         </div>
       </div>
     `;
@@ -144,8 +145,8 @@ async function renderProductContent(container, data, productId) {
     const rows = stores.map(store => {
       const isLowest = store.price != null && store.price === lowestPrice;
       const isTopRated = store.store === topRatedStore && maxRating >= 4.0;
-      const hasBuyUrl = Boolean(store.buyUrl && typeof store.buyUrl === 'string' && store.buyUrl.startsWith('http'));
-      const isOutOfStock = store.inStock === false || !hasBuyUrl;
+      const isSafeUrl = typeof store.buyUrl === 'string' && /^https?:\/\//i.test(store.buyUrl.trim());
+      const isOutOfStock = store.inStock === false;
 
       let badgeHtml = '';
       if (isLowest) {
@@ -155,13 +156,16 @@ async function renderProductContent(container, data, productId) {
         badgeHtml += `<span class="store-badge-pill toprated">${ICONS.topRated}Top Rated</span>`;
       }
 
-      const isSafeUrl = typeof store.buyUrl === 'string' && /^https?:\/\//i.test(store.buyUrl.trim());
-      const buyButton = (isOutOfStock || !isSafeUrl)
+      const buyButton = !isSafeUrl
         ? `<button type="button" class="buy-btn disabled" disabled title="No direct product purchase link available for this store">Not available</button>`
-        : `<a href="${escapeHtml(store.buyUrl.trim())}" target="_blank" rel="noopener sponsored" class="buy-btn" title="Buy at ${escapeHtml(store.store)}">
+        : `<a href="${escapeHtml(store.buyUrl.trim())}" target="_blank" rel="noopener sponsored" class="buy-btn" title="${isOutOfStock ? `View on ${escapeHtml(store.store)} (currently out of stock)` : `Buy at ${escapeHtml(store.store)}`}">
              <span>Buy at ${escapeHtml(store.store)}</span>
              ${ICONS.arrowBuy}
            </a>`;
+
+      const stockLabel = isOutOfStock
+        ? '<span class="v4-stock oos">○ Out</span>'
+        : '<span class="v4-stock in">✓ In stock</span>';
 
       return `
         <tr class="store-price-row ${isLowest ? 'highlight-row' : ''} ${isOutOfStock ? 'out-of-stock-row' : ''}">
@@ -176,7 +180,7 @@ async function renderProductContent(container, data, productId) {
             <div class="store-price-val ${isLowest ? 'is-best' : ''}">${formatPrice(store.price)}</div>
           </td>
           <td class="delivery-col"><span class="v4-delivery">${escapeHtml(store.delivery || 'As per platform')}</span></td>
-          <td class="stock-col">${isOutOfStock ? '<span class="v4-stock oos">○ Out</span>' : '<span class="v4-stock in">✓ In stock</span>'}</td>
+          <td class="stock-col">${stockLabel}</td>
           <td class="action-col">
             ${buyButton}
           </td>
