@@ -106,6 +106,44 @@ function detectBrand(title, explicitBrand) {
   return 'Other / Unknown';
 }
 
+const AD_TRACKING_PARAMS = [
+  'srsltid', 'gclid', 'gbraid', 'wbraid', 'cmpid',
+  'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
+  'gad_source', 'gad_campaign', 'gclsr'
+];
+
+/**
+ * Unwraps redirects and preserves any valid, non-Google direct product URL
+ * (including retailers outside the hardcoded 12 platforms, such as brand stores).
+ */
+function extractDirectRetailerUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const unwrapped = unwrapTrackingUrl(rawUrl);
+  if (!unwrapped) return null;
+  try {
+    const parsed = new URL(unwrapped);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (
+      host === 'google.com' ||
+      host.endsWith('.google.com') ||
+      host.startsWith('google.') ||
+      host.includes('googleadservices') ||
+      host.includes('doubleclick.net')
+    ) {
+      return null;
+    }
+    const pathname = parsed.pathname || '/';
+    if (pathname === '/' && !parsed.search) return null;
+    for (const p of AD_TRACKING_PARAMS) {
+      parsed.searchParams.delete(p);
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Normalizes an item from Google Shopping response
  */
@@ -123,7 +161,7 @@ function normalizeShoppingItem(item) {
   let badgeColor = '#059669';
 
   if (directUrl) {
-    // We have an actual store link – validate it
+    // We have an actual store link – validate against Top 12 first (adds affiliate tags)
     const linkCheck = validateAndCleanBuyUrl(directUrl, item.source);
     if (linkCheck.valid && linkCheck.cleanUrl) {
       buyUrl = linkCheck.cleanUrl;
@@ -131,11 +169,12 @@ function normalizeShoppingItem(item) {
       platform = linkCheck.platform || null;
       badgeColor = linkCheck.badgeColor || badgeColor;
     } else {
-      // Direct URL exists but failed validation (wrong domain, homepage, etc.)
-      // Keep the product in catalog search with buyUrl: null; /api/product-offers checks the 12 platforms
+      // Retailer outside Top 12 (e.g. brand official store / desertcart / ubuy)
+      // Preserve the real, unwrapped direct product URL instead of dropping it to null.
       platform = matchPlatform(null, item.source);
       storeName = platform ? platform.name : (item.source || 'Retailer');
       badgeColor = platform?.badgeColor || '#64748B';
+      buyUrl = extractDirectRetailerUrl(directUrl);
     }
   } else {
     // No direct store URL – match the source name against Top 12 platforms if available
@@ -411,18 +450,21 @@ export async function getProductDetail(productId, options = {}) {
         if (!s.link) continue;
 
         const linkCheck = validateAndCleanBuyUrl(s.link, s.name);
-        if (!linkCheck.valid || !linkCheck.cleanUrl) continue;
+        const directBuyUrl = (linkCheck.valid && linkCheck.cleanUrl)
+          ? linkCheck.cleanUrl
+          : extractDirectRetailerUrl(s.link);
+        if (!directBuyUrl) continue;
 
         const price = s.extracted_price ?? parsePrice(s.price);
         stores.push({
           id: `${cleanId}-imm-${i}`,
-          store: linkCheck.storeName,
-          platformId: linkCheck.platform?.id,
-          badgeColor: linkCheck.badgeColor,
+          store: linkCheck.valid ? linkCheck.storeName : (s.name || 'Retailer'),
+          platformId: linkCheck.valid ? linkCheck.platform?.id : null,
+          badgeColor: linkCheck.valid ? linkCheck.badgeColor : '#64748B',
           title: s.title || searchTitle,
           price: Number.isFinite(price) ? price : null,
           currency: 'INR',
-          buyUrl: linkCheck.cleanUrl,
+          buyUrl: directBuyUrl,
           delivery: s.shipping === 'Free' ? 'Free delivery' : (s.details_and_offers?.[0] || 'Standard delivery'),
           rating: s.rating != null ? Number(s.rating) : null,
           reviews: s.reviews != null ? Number(s.reviews) : null,
@@ -449,18 +491,21 @@ export async function getProductDetail(productId, options = {}) {
         if (!s.link) continue;
 
         const linkCheck = validateAndCleanBuyUrl(s.link, s.name);
-        if (!linkCheck.valid || !linkCheck.cleanUrl) continue;
+        const directBuyUrl = (linkCheck.valid && linkCheck.cleanUrl)
+          ? linkCheck.cleanUrl
+          : extractDirectRetailerUrl(s.link);
+        if (!directBuyUrl) continue;
 
         const price = s.extracted_price ?? parsePrice(s.price);
         stores.push({
           id: `${cleanId}-store-${i}`,
-          store: linkCheck.storeName,
-          platformId: linkCheck.platform?.id,
-          badgeColor: linkCheck.badgeColor,
+          store: linkCheck.valid ? linkCheck.storeName : (s.name || 'Retailer'),
+          platformId: linkCheck.valid ? linkCheck.platform?.id : null,
+          badgeColor: linkCheck.valid ? linkCheck.badgeColor : '#64748B',
           title: s.title || detailData?.product_results?.title || searchTitle,
           price: Number.isFinite(price) ? price : null,
           currency: 'INR',
-          buyUrl: linkCheck.cleanUrl,
+          buyUrl: directBuyUrl,
           delivery: s.delivery || s.details_and_offers?.[0] || 'Standard delivery',
           rating: s.rating != null ? Number(s.rating) : null,
           reviews: s.reviews != null ? Number(s.reviews) : null,
@@ -516,17 +561,20 @@ export async function getProductDetail(productId, options = {}) {
             const s = immStores[i];
             if (!s.link) continue;
             const linkCheck = validateAndCleanBuyUrl(s.link, s.name);
-            if (!linkCheck.valid || !linkCheck.cleanUrl) continue;
+            const directBuyUrl = (linkCheck.valid && linkCheck.cleanUrl)
+              ? linkCheck.cleanUrl
+              : extractDirectRetailerUrl(s.link);
+            if (!directBuyUrl) continue;
             const price = s.extracted_price ?? parsePrice(s.price);
             stores.push({
               id: `${cleanId}-imm-fb-${i}`,
-              store: linkCheck.storeName,
-              platformId: linkCheck.platform?.id,
-              badgeColor: linkCheck.badgeColor,
+              store: linkCheck.valid ? linkCheck.storeName : (s.name || 'Retailer'),
+              platformId: linkCheck.valid ? linkCheck.platform?.id : null,
+              badgeColor: linkCheck.valid ? linkCheck.badgeColor : '#64748B',
               title: s.title || searchTitle,
               price: Number.isFinite(price) ? price : null,
               currency: 'INR',
-              buyUrl: linkCheck.cleanUrl,
+              buyUrl: directBuyUrl,
               delivery: s.shipping === 'Free' ? 'Free delivery' : (s.details_and_offers?.[0] || 'Standard delivery'),
               rating: s.rating != null ? Number(s.rating) : null,
               reviews: s.reviews != null ? Number(s.reviews) : null,

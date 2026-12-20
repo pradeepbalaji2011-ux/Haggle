@@ -58,9 +58,18 @@ const PLATFORM_SEARCH_URLS = {
   snapdeal: (q) => `https://www.snapdeal.com/search?keyword=${encodeURIComponent(q)}`
 };
 
+function isGoogleUrl(urlStr) {
+  try {
+    const h = new URL(urlStr).hostname.toLowerCase().replace(/^www\./, '');
+    return h === 'google.com' || h.endsWith('.google.com') || h.startsWith('google.');
+  } catch {
+    return false;
+  }
+}
+
 function resolveStoreBuyUrl(store, productTitle) {
   const direct = typeof store?.buyUrl === 'string' ? store.buyUrl.trim() : '';
-  if (/^https?:\/\//i.test(direct)) return direct;
+  if (/^https?:\/\//i.test(direct) && !isGoogleUrl(direct)) return direct;
 
   const query = String(store?.title || productTitle || '').trim();
   const pid = String(store?.platformId || '').toLowerCase().trim();
@@ -82,11 +91,23 @@ function resolveStoreBuyUrl(store, productTitle) {
   if (lower.includes('jiomart') || lower.includes('jio mart')) return PLATFORM_SEARCH_URLS.jiomart(query);
   if (lower.includes('firstcry') || lower.includes('first cry')) return PLATFORM_SEARCH_URLS.firstcry(query);
   if (lower.includes('snapdeal')) return PLATFORM_SEARCH_URLS.snapdeal(query);
+  if (lower.includes('desertcart')) {
+    const host = /^[a-z0-9.-]*desertcart\.[a-z.]+$/i.test(name) ? name : 'www.desertcart.in';
+    return `https://${host}/search?q=${encodeURIComponent(query)}`;
+  }
+  if (lower.includes('ubuy')) {
+    const host = /^[a-z0-9.-]*ubuy\.[a-z.]+$/i.test(name) ? name : 'www.ubuy.co.in';
+    return `https://${host}/search/?q=${encodeURIComponent(query)}`;
+  }
+  if (lower.includes('asus')) {
+    return `https://in.store.asus.com/catalogsearch/result/?q=${encodeURIComponent(query)}`;
+  }
 
   if (/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(name)) {
-    return `https://www.google.com/search?q=${encodeURIComponent(`site:${name} ${query}`)}`;
+    return `https://${name}/`;
   }
-  return `https://www.google.com/search?q=${encodeURIComponent(`${query} ${name}`.trim())}`;
+  if (/^https?:\/\//i.test(direct)) return direct;
+  return `https://www.amazon.in/s?k=${encodeURIComponent(query)}`;
 }
 
 export async function renderProductPage(container, productId, queryParams = {}) {
