@@ -492,21 +492,71 @@ router.post('/forgot-password', otpRateLimiter, async (req, res) => {
 });
 
 /**
- * Helper to dispatch OTP via WhatsApp (Meta Cloud API or CallMeBot)
+ * Helper to dispatch OTP via Meta WhatsApp Cloud API (Official) or CallMeBot.
+ *
+ * Production (any customer): set WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, and
+ * WHATSAPP_TEMPLATE_NAME (approved Authentication template in Meta Business Manager).
+ * Testing (within 24h customer window): WHATSAPP_TOKEN + WHATSAPP_PHONE_NUMBER_ID works
+ * with plain text messages automatically when WHATSAPP_TEMPLATE_NAME is omitted.
  */
 async function sendWhatsAppOtp(phoneDigits, otp) {
   const message = `Your Haggle password reset OTP is: ${otp}. It is valid for 10 minutes. Do not share it with anyone.`;
 
-  // Option 1: Meta WhatsApp Cloud API (Official)
+  // Option 1: Meta WhatsApp Cloud API (Official — Works for All Customers)
   const waToken = (process.env.WHATSAPP_TOKEN || '').trim();
   const waPhoneId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
+  const waTemplateName = (process.env.WHATSAPP_TEMPLATE_NAME || '').trim();
+  const waTemplateLang = (process.env.WHATSAPP_TEMPLATE_LANG || 'en_US').trim();
+  const waApiVersion = (process.env.WHATSAPP_API_VERSION || 'v20.0').trim();
+
   if (waToken && waPhoneId) {
-    const res = await fetch(`https://graph.facebook.com/v20.0/${waPhoneId}/messages`, {
+    const endpoint = `https://graph.facebook.com/${waApiVersion}/${waPhoneId}/messages`;
+    const headers = {
+      'Authorization': `Bearer ${waToken}`,
+      'Content-Type': 'application/json'
+    };
+
+    // 1a. Try approved Authentication Template first when configured (required for production OTPs)
+    if (waTemplateName) {
+      const templatePayload = {
+        messaging_product: 'whatsapp',
+        to: phoneDigits,
+        type: 'template',
+        template: {
+          name: waTemplateName,
+          language: { code: waTemplateLang },
+          components: [
+            {
+              type: 'body',
+              parameters: [{ type: 'text', text: String(otp) }]
+            },
+            {
+              type: 'button',
+              sub_type: 'url',
+              index: '0',
+              parameters: [{ type: 'text', text: String(otp) }]
+            }
+          ]
+        }
+      };
+
+      const tplRes = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(templatePayload)
+      });
+      if (tplRes.ok) {
+        console.info(`[whatsapp] ✓ OTP template "${waTemplateName}" sent to ${phoneDigits} via Meta Cloud API`);
+        return { ok: true, provider: 'meta-template' };
+      }
+      const tplErr = await tplRes.text().catch(() => '');
+      console.warn(`[whatsapp] Meta template "${waTemplateName}" failed (${tplRes.status}): ${tplErr}`);
+    }
+
+    // 1b. Direct text message (works in Meta test sandbox / within 24h user-initiated window)
+    const textRes = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${waToken}`,
-        'Content-Type': 'application/json'
-      },
+      headers,
       body: JSON.stringify({
         messaging_product: 'whatsapp',
         to: phoneDigits,
@@ -514,15 +564,15 @@ async function sendWhatsAppOtp(phoneDigits, otp) {
         text: { body: message }
       })
     });
-    if (res.ok) {
-      console.info(`[whatsapp] ✓ OTP sent to ${phoneDigits} via Meta WhatsApp Cloud API`);
-      return { ok: true, provider: 'meta' };
+    if (textRes.ok) {
+      console.info(`[whatsapp] ✓ OTP text sent to ${phoneDigits} via Meta WhatsApp Cloud API`);
+      return { ok: true, provider: 'meta-text' };
     }
-    const errBody = await res.text().catch(() => '');
-    console.warn(`[whatsapp] Meta Cloud API failed (${res.status}): ${errBody}`);
+    const errBody = await textRes.text().catch(() => '');
+    console.warn(`[whatsapp] Meta Cloud API failed (${textRes.status}): ${errBody}`);
   }
 
-  // Option 2: CallMeBot (Free personal WhatsApp API)
+  // Option 2: CallMeBot (Free personal WhatsApp API fallback)
   const callmebotKey = (process.env.CALLMEBOT_APIKEY || '').trim();
   if (callmebotKey) {
     const url = `https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(phoneDigits)}&text=${encodeURIComponent(message)}&apikey=${encodeURIComponent(callmebotKey)}`;
@@ -535,6 +585,21 @@ async function sendWhatsAppOtp(phoneDigits, otp) {
 
   return { ok: false, configured: Boolean((waToken && waPhoneId) || callmebotKey) };
 }
+
+/**
+ * GET /api/auth/whatsapp-status
+ * Safe health check indicating whether Meta WhatsApp Cloud API is configured (no secrets exposed).
+ */
+router.get('/whatsapp-status', (_req, res) => {
+  const hasMeta = Boolean((process.env.WHATSAPP_TOKEN || '').trim() && (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim());
+  const hasTemplate = Boolean((process.env.WHATSAPP_TEMPLATE_NAME || '').trim());
+  const hasCallMeBot = Boolean((process.env.CALLMEBOT_APIKEY || '').trim());
+  res.json({
+    configured: hasMeta || hasCallMeBot,
+    provider: hasMeta ? 'meta-cloud-api' : (hasCallMeBot ? 'callmebot' : 'none'),
+    templateMode: hasMeta && hasTemplate
+  });
+});
 
 /**
  * POST /api/auth/forgot-password-whatsapp
