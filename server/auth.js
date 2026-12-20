@@ -35,6 +35,7 @@ import {
 } from './users.js';
 import {
   sendMail,
+  isMailerConfigured,
   verifyMailerConnection,
   getTransporter,
   getWelcomeEmailHtml,
@@ -352,11 +353,12 @@ router.get('/profile', handleMeEndpoint);
  */
 router.put('/profile', requireAuth, async (req, res) => {
   try {
-    const { name, currentPassword, newPassword } = req.body || {};
+    const { name, currentPassword, newPassword, confirmPassword } = req.body || {};
     const user = await getUserById(req.userId);
     if (!user) return res.status(404).json({ error: 'User not found' });
 
     const updates = {};
+    let passwordChanged = false;
 
     if (name && typeof name === 'string' && name.trim()) {
       updates.name = name.trim();
@@ -370,10 +372,17 @@ router.put('/profile', requireAuth, async (req, res) => {
       if (!match) {
         return res.status(400).json({ error: 'Wrong password' });
       }
-      if (newPassword.length < 6) {
-        return res.status(400).json({ error: 'New password must be at least 6 characters long.' });
+      if (newPassword.length < 8) {
+        return res.status(400).json({ error: 'New password must be at least 8 characters long.' });
+      }
+      if (!/[a-zA-Z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+        return res.status(400).json({ error: 'New password must contain at least one letter and one number.' });
+      }
+      if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+        return res.status(400).json({ error: 'New passwords do not match.' });
       }
       updates.passwordHash = await bcrypt.hash(newPassword, 10);
+      passwordChanged = true;
     }
 
     const updatedUser = await updateProfile(req.userId, updates);
@@ -388,6 +397,10 @@ router.put('/profile', requireAuth, async (req, res) => {
         createdAt: updatedUser.createdAt
       }
     });
+
+    if (passwordChanged) {
+      sendMail(updatedUser.email, 'Your Haggle password was changed', getPasswordChangedEmailHtml()).catch(() => {});
+    }
   } catch (err) {
     console.error('Update profile error:', err);
     res.status(500).json({ error: 'Network problem, try again' });
@@ -451,14 +464,125 @@ router.post('/forgot-password', otpRateLimiter, async (req, res) => {
     storeOtpForUser(cleanEmail, otpHash, expiresAt);
     otpCooldowns.set(cleanEmail, now);
 
-    // Send OTP email (fire-and-forget)
-    sendMail(cleanEmail, 'Your Haggle password reset code', getOtpEmailHtml(otp))
-      .catch(() => {});
+    // Send OTP email and log clearly if delivery fails
+    if (!isMailerConfigured()) {
+      console.error(`[auth] Cannot send OTP email to ${cleanEmail}: neither GMAIL_WEBHOOK_URL nor EMAIL_USER/EMAIL_PASS is configured.`);
+      return res.status(503).json({
+        success: false,
+        emailConfigured: false,
+        error: 'Email service is not configured yet on the server. Please try WhatsApp verification or contact support.'
+      });
+    }
+
+    const delivered = await sendMail(cleanEmail, 'Your Haggle password reset code', getOtpEmailHtml(otp));
+    if (!delivered) {
+      console.error(`[auth] OTP email delivery failed for ${cleanEmail}. Check Gmail App Password / GMAIL_WEBHOOK_URL.`);
+      return res.status(502).json({
+        success: false,
+        emailConfigured: true,
+        error: 'Could not deliver the OTP email right now. Please try again, use another email, or try WhatsApp verification.'
+      });
+    }
 
     return res.json(GENERIC_RESPONSE);
   } catch (err) {
     console.error('Forgot password error:', err);
-    return res.json({ success: true, message: 'If this email is registered, an OTP has been sent.' });
+    return res.status(500).json({ success: false, error: 'Could not process OTP request. Please try again.' });
+  }
+});
+
+/**
+ * Helper to dispatch OTP via WhatsApp (Meta Cloud API or CallMeBot)
+ */
+async function sendWhatsAppOtp(phoneDigits, otp) {
+  const message = `Your Haggle password reset OTP is: ${otp}. It is valid for 10 minutes. Do not share it with anyone.`;
+
+  // Option 1: Meta WhatsApp Cloud API (Official)
+  const waToken = (process.env.WHATSAPP_TOKEN || '').trim();
+  const waPhoneId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
+  if (waToken && waPhoneId) {
+    const res = await fetch(`https://graph.facebook.com/v20.0/${waPhoneId}/messages`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${waToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: phoneDigits,
+        type: 'text',
+        text: { body: message }
+      })
+    });
+    if (res.ok) {
+      console.info(`[whatsapp] ✓ OTP sent to ${phoneDigits} via Meta WhatsApp Cloud API`);
+      return { ok: true, provider: 'meta' };
+    }
+    const errBody = await res.text().catch(() => '');
+    console.warn(`[whatsapp] Meta Cloud API failed (${res.status}): ${errBody}`);
+  }
+
+  // Option 2: CallMeBot (Free personal WhatsApp API)
+  const callmebotKey = (process.env.CALLMEBOT_APIKEY || '').trim();
+  if (callmebotKey) {
+    const url = `https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(phoneDigits)}&text=${encodeURIComponent(message)}&apikey=${encodeURIComponent(callmebotKey)}`;
+    const res = await fetch(url);
+    if (res.ok) {
+      console.info(`[whatsapp] ✓ OTP sent to ${phoneDigits} via CallMeBot`);
+      return { ok: true, provider: 'callmebot' };
+    }
+  }
+
+  return { ok: false, configured: Boolean((waToken && waPhoneId) || callmebotKey) };
+}
+
+/**
+ * POST /api/auth/forgot-password-whatsapp
+ * Sends a 6-digit password reset OTP to the user's WhatsApp number.
+ */
+router.post('/forgot-password-whatsapp', otpRateLimiter, async (req, res) => {
+  try {
+    const { email, phone } = req.body || {};
+    const digits = String(phone || '').replace(/\D/g, '');
+    if (!digits || digits.length < 10 || digits.length > 15) {
+      return res.status(400).json({ error: 'Please enter a valid mobile number with country code (e.g. 919876543210).' });
+    }
+
+    const cleanEmail = email ? normalizeEmail(email) : '';
+    const user = cleanEmail ? await getUserByEmail(cleanEmail) : null;
+
+    if (!user) {
+      return res.status(404).json({ error: 'Please enter the registered email address linked to your account first.' });
+    }
+
+    const otp = String(crypto.randomInt(100000, 999999));
+    const otpHash = await bcrypt.hash(otp, 8);
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+
+    const waResult = await sendWhatsAppOtp(digits, otp);
+    if (!waResult.ok) {
+      if (!waResult.configured) {
+        return res.status(503).json({
+          success: false,
+          whatsappConfigured: false,
+          error: 'WhatsApp OTP gateway is not configured on the server yet. Set WHATSAPP_TOKEN + WHATSAPP_PHONE_NUMBER_ID (Meta Cloud API) or CALLMEBOT_APIKEY in your environment variables.'
+        });
+      }
+      return res.status(502).json({
+        success: false,
+        error: 'Could not send WhatsApp OTP right now. Please try again or use email verification.'
+      });
+    }
+
+    storeOtpForUser(cleanEmail, otpHash, expiresAt);
+    return res.json({
+      success: true,
+      channel: 'whatsapp',
+      message: `A 6-digit OTP has been sent to WhatsApp (+${digits}).`
+    });
+  } catch (err) {
+    console.error('WhatsApp OTP error:', err);
+    return res.status(500).json({ error: 'Could not send WhatsApp OTP. Please try again.' });
   }
 });
 

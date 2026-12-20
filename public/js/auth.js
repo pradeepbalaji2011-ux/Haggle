@@ -78,6 +78,16 @@ export const AuthState = {
   }
 };
 
+function escapeAuthHtml(str = '') {
+  return String(str || '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[ch]));
+}
+
 /**
  * Updates the topbar profile/login button based on synced AuthState
  */
@@ -88,11 +98,12 @@ export function updateHeaderAuthUI() {
   const user = AuthState.getCurrentUser();
 
   if (user) {
-    const displayName = (user.name || 'User').split(' ')[0];
-    const initial = (displayName[0] || 'U').toUpperCase();
+    const displayName = escapeAuthHtml((user.name || 'User').split(' ')[0]);
+    const initial = escapeAuthHtml(((user.name || 'User')[0] || 'U').toUpperCase());
+    const safeEmail = escapeAuthHtml(user.email || '');
 
     container.innerHTML = `
-      <a href="#/profile" class="header-profile-link" title="Open Your Profile & Wishlist (${user.email || ''})">
+      <a href="#/profile" class="header-profile-link" title="Open Your Profile &amp; Wishlist (${safeEmail})">
         <span class="user-avatar-circle" aria-hidden="true">${initial}</span>
         <span class="user-display-name">${displayName}</span>
       </a>

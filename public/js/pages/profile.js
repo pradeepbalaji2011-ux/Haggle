@@ -169,6 +169,16 @@ function renderAuthForm(container) {
               </div>
             </div>
 
+            <div id="authConfirmPasswordGroup" class="form-group" style="display: none;">
+              <label for="authConfirmPassword">Confirm Password</label>
+              <input
+                type="password"
+                id="authConfirmPassword"
+                placeholder="Re-enter your password"
+                autocomplete="new-password"
+              />
+            </div>
+
             <button type="submit" id="authSubmitBtn" class="auth-submit-btn">
               <span>Sign In</span>
               <span aria-hidden="true">→</span>
@@ -196,11 +206,14 @@ function renderAuthForm(container) {
     if (alertBox) alertBox.style.display = 'none';
 
     const forgotRow = container.querySelector('#forgotPasswordRow');
+    const confirmGroup = container.querySelector('#authConfirmPasswordGroup');
+    const confirmInput = container.querySelector('#authConfirmPassword');
 
     if (isSignUp) {
       tabSignUp?.classList.add('active');
       tabSignIn?.classList.remove('active');
       if (nameGroup) nameGroup.style.display = 'block';
+      if (confirmGroup) confirmGroup.style.display = 'block';
       if (heading) heading.textContent = 'Create a Haggle Account';
       if (subtitle) subtitle.textContent = 'Sign up to sync your wishlist across devices and track lowest prices.';
       if (submitBtn) submitBtn.querySelector('span').textContent = 'Create Account';
@@ -213,6 +226,8 @@ function renderAuthForm(container) {
       tabSignIn?.classList.add('active');
       tabSignUp?.classList.remove('active');
       if (nameGroup) nameGroup.style.display = 'none';
+      if (confirmGroup) confirmGroup.style.display = 'none';
+      if (confirmInput) confirmInput.value = '';
       if (heading) heading.textContent = 'Welcome Back to Haggle';
       if (subtitle) subtitle.textContent = 'Sign in to access your profile, saved wishlist, and price tracking alerts.';
       if (submitBtn) submitBtn.querySelector('span').textContent = 'Sign In';
@@ -245,16 +260,34 @@ function renderAuthForm(container) {
     e.preventDefault();
     if (alertBox) alertBox.style.display = 'none';
 
-    const email = container.querySelector('#authEmail')?.value;
-    const password = container.querySelector('#authPassword')?.value;
-    const name = container.querySelector('#authName')?.value;
+    const email = (container.querySelector('#authEmail')?.value || '').trim();
+    const password = container.querySelector('#authPassword')?.value || '';
+    const confirmPassword = container.querySelector('#authConfirmPassword')?.value || '';
+    const name = (container.querySelector('#authName')?.value || '').trim();
 
-    if (!email || !password) {
-      showAlert(alertBox, 'Please enter your email and password.');
+    if (!email || !email.includes('@')) {
+      showAlert(alertBox, 'Please enter a valid email address.');
       return;
     }
+    if (!password) {
+      showAlert(alertBox, 'Please enter your password.');
+      return;
+    }
+    if (isSignUp) {
+      if (password.length < 6) {
+        showAlert(alertBox, 'Password must be at least 6 characters long.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        showAlert(alertBox, 'Passwords do not match.');
+        return;
+      }
+    }
 
+    const submitLabel = submitBtn?.querySelector('span');
+    const originalLabel = submitLabel ? submitLabel.textContent : (isSignUp ? 'Create Account' : 'Sign In');
     if (submitBtn) submitBtn.disabled = true;
+    if (submitLabel) submitLabel.textContent = isSignUp ? 'Creating Account...' : 'Signing In...';
 
     try {
       let res;
@@ -266,7 +299,9 @@ function renderAuthForm(container) {
 
       if (res && res.token) {
         AuthState.setToken(res.token);
-        // Sync user state and render logged in profile
+        // Merge any guest wishlist items into the user's saved account wishlist
+        await Wishlist.syncGuestToServer();
+        // Sync user state and render logged in profile (loads old wishlist + details)
         await AuthState.syncCurrentUser();
         renderProfilePage(container);
       } else {
@@ -277,6 +312,7 @@ function renderAuthForm(container) {
       showAlert(alertBox, err.message || 'Network problem, try again');
     } finally {
       if (submitBtn) submitBtn.disabled = false;
+      if (submitLabel) submitLabel.textContent = originalLabel;
     }
   });
 }
@@ -553,6 +589,9 @@ async function renderLoggedInProfile(container, user) {
 
   wireWishlistAndAlertsActions(container, () => renderLoggedInProfile(container, user));
 
+  // Declare alertBox before both Change Password and Edit Name handlers
+  const alertBox = container.querySelector('#profileUpdateAlert');
+
   // Change Password Form Handler
   const changePwdForm = container.querySelector('#changePasswordForm');
   changePwdForm?.addEventListener('submit', async (e) => {
@@ -606,7 +645,6 @@ async function renderLoggedInProfile(container, user) {
 
   // Edit Name Form Handler
   const editForm = container.querySelector('#editProfileForm');
-  const alertBox = container.querySelector('#profileUpdateAlert');
   editForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const newName = container.querySelector('#editNameInput')?.value.trim();

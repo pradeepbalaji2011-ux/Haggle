@@ -91,5 +91,40 @@ export const Wishlist = {
     if (!productId) return false;
     const items = await this.getItems();
     return items.some(i => String(i.id || i.productId) === String(productId));
+  },
+
+  /**
+   * Merges any guest localStorage wishlist items into the authenticated user's
+   * server wishlist on Sign In / Create Account without overwriting saved items.
+   */
+  async syncGuestToServer() {
+    const token = AuthState.getToken();
+    if (!token) return;
+    let guestItems = [];
+    try {
+      const local = localStorage.getItem(GUEST_WISHLIST_KEY);
+      guestItems = local ? JSON.parse(local) : [];
+      if (!Array.isArray(guestItems) || guestItems.length === 0) return;
+    } catch {
+      return;
+    }
+
+    try {
+      const data = await fetchWishlist(token);
+      const serverIds = new Set((data?.wishlist || []).map(i => String(i.id || i.productId)));
+      let syncedAny = false;
+      for (const item of guestItems) {
+        const pid = String(item.id || item.productId || '');
+        if (!pid || serverIds.has(pid)) continue;
+        await addToWishlist(token, item);
+        syncedAny = true;
+      }
+      localStorage.removeItem(GUEST_WISHLIST_KEY);
+      if (syncedAny) {
+        window.dispatchEvent(new CustomEvent('wishlist-changed'));
+      }
+    } catch (err) {
+      console.warn('Could not sync guest wishlist to server:', err);
+    }
   }
 };

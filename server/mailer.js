@@ -40,9 +40,41 @@ export function getTransporter() {
 }
 
 /**
+ * Strips HTML tags to produce a clean plain-text email fallback.
+ * Sending multipart/alternative (HTML + plain text) strongly improves Inbox placement.
+ */
+function htmlToPlainText(html = '') {
+  return String(html || '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|h1|h2|h3|h4|tr|li)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&mdash;/gi, '—')
+    .replace(/&copy;/gi, '©')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Returns true if at least one email delivery channel is configured.
+ */
+export function isMailerConfigured() {
+  const { user, pass } = getSmtpCredentials();
+  return Boolean(getWebhookUrl() || (user && pass));
+}
+
+/**
  * Sends email via Google Apps Script HTTPS Webhook (Port 443)
  */
-async function sendViaWebhook(to, subject, html) {
+async function sendViaWebhook(to, subject, html, text) {
   const webhookUrl = getWebhookUrl();
   if (!webhookUrl) return false;
 
@@ -57,7 +89,9 @@ async function sendViaWebhook(to, subject, html) {
         secret: getWebhookSecret(),
         to,
         subject,
-        html
+        html,
+        text: text || htmlToPlainText(html),
+        name: 'Haggle'
       }),
       signal: controller.signal
     });
@@ -69,6 +103,9 @@ async function sendViaWebhook(to, subject, html) {
         console.info(`[mailer] ✓ Email delivered to ${to} via HTTPS Webhook — "${subject}"`);
         return true;
       }
+      console.warn(`[mailer] HTTPS Webhook returned non-ok payload:`, data);
+    } else {
+      console.warn(`[mailer] HTTPS Webhook returned HTTP ${res.status}`);
     }
     return false;
   } catch (err) {
@@ -81,35 +118,32 @@ async function sendViaWebhook(to, subject, html) {
 /**
  * Sends email via Nodemailer SMTP fallback
  */
-async function sendViaSmtp(to, subject, html) {
+async function sendViaSmtp(to, subject, html, text) {
   const { user, pass } = getSmtpCredentials();
   if (!user || !pass) return false;
 
-  const transporter = nodemailer.createTransport({
-    host: 'smtp.gmail.com',
-    port: 587,
-    secure: false,
-    requireTLS: true,
-    auth: { user, pass },
-    connectionTimeout: 8000
-  });
+  const transporter = getTransporter();
 
   try {
     const info = await transporter.sendMail({
-      from: `"Haggle Deals" <${user}>`,
+      // Use neutral transactional sender name (avoids "Deals" which triggers Spam/Promotions)
+      from: `"Haggle" <${user}>`,
+      replyTo: user,
       to,
       subject,
+      text: text || htmlToPlainText(html),
       html,
-      encoding: 'utf-8',
-      textEncoding: 'base64',
       headers: {
-        'Content-Type': 'text/html; charset=utf-8'
+        'Auto-Submitted': 'auto-generated',
+        'X-Auto-Response-Suppress': 'OOF, AutoReply',
+        'Importance': 'high',
+        'Priority': 'urgent'
       }
     });
-    console.info(`[mailer] ✓ Email delivered to ${to} via SMTP fallback — "${subject}" [msgId: ${info.messageId}]`);
+    console.info(`[mailer] ✓ Email delivered to ${to} via SMTP — "${subject}" [msgId: ${info.messageId}]`);
     return true;
   } catch (err) {
-    console.warn(`[mailer] SMTP fallback failed (${err.message})`);
+    console.warn(`[mailer] SMTP delivery failed (${err.message})`);
     return false;
   }
 }
@@ -122,22 +156,25 @@ async function sendViaSmtp(to, subject, html) {
  * @param {string} to
  * @param {string} subject
  * @param {string} html
+ * @param {string} [text]
  * @returns {Promise<boolean>}
  */
-export async function sendMail(to, subject, html) {
+export async function sendMail(to, subject, html, text = '') {
   if (!to || typeof to !== 'string' || !to.includes('@')) {
     console.warn('[mailer] Invalid recipient email:', to);
     return false;
   }
 
+  const plainText = text || htmlToPlainText(html);
+
   // 1. Try Google Apps Script HTTPS Webhook (Port 443 — always open) if configured
   if (getWebhookUrl()) {
-    const webhookSuccess = await sendViaWebhook(to, subject, html);
+    const webhookSuccess = await sendViaWebhook(to, subject, html, plainText);
     if (webhookSuccess) return true;
   }
 
   // 2. Fallback to direct SMTP (Port 587)
-  const smtpSuccess = await sendViaSmtp(to, subject, html);
+  const smtpSuccess = await sendViaSmtp(to, subject, html, plainText);
   if (smtpSuccess) return true;
 
   console.error(`[mailer] ✗ All email delivery channels failed for ${to} — "${subject}"`);
