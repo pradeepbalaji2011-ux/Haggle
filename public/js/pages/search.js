@@ -8,7 +8,7 @@
  */
 
 import { searchProducts } from '../api.js';
-import { renderProductCard, initGlassDashboardGrid, escapeHtml, buildProductHash } from '../product-card.js';
+import { renderProductCard, initGlassDashboardGrid, escapeHtml, buildDetailUrl } from '../product-card.js';
 import { renderRecentlyViewedStrip } from '../recently-viewed.js';
 import { proxyImg, IMG_FALLBACK } from '../img.js';
 import { formatPrice } from '../config.js';
@@ -315,7 +315,7 @@ export async function renderSearchPage(container, query) {
                     <div><span>Rating</span><strong>${p.rating != null ? `★ ${Number(p.rating).toFixed(1)}` : '—'}</strong></div>
                     <div><span>Stock</span><strong>${p.inStock === false ? 'Out' : 'In stock'}</strong></div>
                   </div>
-                  <a href="${escapeHtml(buildProductHash(p))}" class="compare-col-link">View All Stores ↗</a>
+                  <a href="${escapeHtml(buildDetailUrl(p))}" class="compare-col-link">View All Stores ↗</a>
                 </div>
               `;
             }).join('')}

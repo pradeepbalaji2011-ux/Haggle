@@ -64,7 +64,7 @@ export function decodeEntities(str = '') {
     .replace(/&#x27;/g, "'");
 }
 
-function buildDetailUrl(product, prodId) {
+export function buildDetailUrl(product, prodId = product?.id || product?.productId || product?.name || '') {
   return `#/product/${encodeURIComponent(prodId)}?title=${encodeURIComponent(product.name || '')}&image=${encodeURIComponent(product.image || '')}&price=${encodeURIComponent(product.price || '')}&store=${encodeURIComponent(product.store || '')}&brand=${encodeURIComponent(product.brand || '')}&rating=${encodeURIComponent(product.rating || '')}&pageToken=${encodeURIComponent(product.pageToken || '')}&buyUrl=${encodeURIComponent(product.buyUrl || '')}`;
 }
 
