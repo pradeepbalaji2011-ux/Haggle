@@ -435,46 +435,21 @@ async function renderProductContent(container, data, productId) {
             ${priceTableHtml}
           </div>
 
-          <!-- Integrated Price History & Trends Section -->
-          <section class="price-history-section integrated-history">
-            <div class="history-header compact-history-header">
-              <div class="history-title-group">
-                <h3>Real price history</h3>
-                <span class="history-sub-note">Built only from prices Haggle actually observed during live searches — never estimated.</span>
-              </div>
-
-              <!-- Days Filter Buttons: 30 / 90 / 180 / 365 days -->
-              <div class="days-toggle-group" role="group" aria-label="Historical time window">
-                <button type="button" class="days-btn ${selectedDays === 30 ? 'active' : ''}" data-days="30">30D</button>
-                <button type="button" class="days-btn ${selectedDays === 90 ? 'active' : ''}" data-days="90">90D</button>
-                <button type="button" class="days-btn ${selectedDays === 180 ? 'active' : ''}" data-days="180">180D</button>
-                <button type="button" class="days-btn ${selectedDays === 365 ? 'active' : ''}" data-days="365">1Y</button>
-              </div>
-            </div>
-
-            <!-- 3 Metric Cards: Highest, Lowest, Average Price -->
-            <div class="price-metrics-grid compact-metrics">
-              <div class="metric-card metric-lowest">
-                <span class="metric-label">Lowest Price</span>
-                <div class="metric-value">${formatPrice(lowestPrice)}</div>
-              </div>
-
-              <div class="metric-card metric-avg">
-                <span class="metric-label">Average Price</span>
-                <div class="metric-value">${formatPrice(avgPrice)}</div>
-              </div>
-
-              <div class="metric-card metric-highest">
-                <span class="metric-label">Highest Price</span>
-                <div class="metric-value">${formatPrice(highestPrice)}</div>
-              </div>
-            </div>
-
-            <!-- Price Chart Container -->
-            <div id="priceChartContainer" class="chart-svg-container compact-chart-container">
-              <!-- Rendered by renderChartJsOrSvg -->
-            </div>
-          </section>
+          <!-- Simple Price History Graph Trigger Button -->
+          <div class="price-history-trigger-wrap">
+            <button type="button" id="openPriceHistoryBtn" class="price-history-trigger-btn" aria-haspopup="dialog" aria-controls="priceHistoryModalBackdrop">
+              <span class="ph-trigger-left">
+                <span class="ph-trigger-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+                </span>
+                <span class="ph-trigger-text">
+                  <strong>Price History Graph</strong>
+                  <small>Open glass dashboard · ${lowestPrice != null ? `${formatPrice(lowestPrice)} low` : 'Live price trends'}</small>
+                </span>
+              </span>
+              <span class="ph-trigger-arrow" aria-hidden="true">↗</span>
+            </button>
+          </div>
 
           <!-- Similar & Recommended Products -->
           <section id="recommendedProductsSection" class="recommended-section" style="display:none;" aria-label="Recommended similar products">
@@ -487,6 +462,125 @@ async function renderProductContent(container, data, productId) {
 
           <!-- Recently Viewed Strip -->
           <section id="productRecentlyViewed" class="rv-host" style="display:none;" aria-label="Recently viewed products"></section>
+        </div>
+      </div>
+    </div>
+
+    <!-- Glassmorphism Price History Dashboard Modal (Reference Bento Glass Design) -->
+    <div id="priceHistoryModalBackdrop" class="ph-glass-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="phGlassTitle">
+      <div class="ph-glass-dashboard">
+        <!-- Top corner Back button + title + timeframe pills -->
+        <div class="ph-glass-topbar">
+          <button type="button" id="closePriceHistoryBtn" class="ph-glass-back-btn" aria-label="Back to product">
+            <span aria-hidden="true">←</span>
+            <span>Back</span>
+          </button>
+          <div class="ph-glass-title-wrap">
+            <h2 id="phGlassTitle">${escapeHtml(title)}</h2>
+            <p class="ph-glass-subtitle">Price History Glass Dashboard · Real observed prices</p>
+          </div>
+          <div class="ph-glass-pill-bar">
+            <div class="days-toggle-group ph-glass-days" role="group" aria-label="Historical time window">
+              <button type="button" class="days-btn ${selectedDays === 30 ? 'active' : ''}" data-days="30">30D</button>
+              <button type="button" class="days-btn ${selectedDays === 90 ? 'active' : ''}" data-days="90">90D</button>
+              <button type="button" class="days-btn ${selectedDays === 180 ? 'active' : ''}" data-days="180">180D</button>
+              <button type="button" class="days-btn ${selectedDays === 365 ? 'active' : ''}" data-days="365">1Y</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bento Glass Grid matching reference -->
+        <div class="ph-bento-grid">
+          <!-- Left Tall Card: Main Price History Graph -->
+          <div class="ph-bento-card ph-bento-main">
+            <div class="ph-card-head">
+              <span class="ph-card-title">Price History Trend</span>
+              <span class="ph-card-dots" aria-hidden="true">•••</span>
+            </div>
+            <div id="priceChartContainer" class="chart-svg-container ph-glass-chart-container">
+              <!-- Rendered when glass dashboard opens -->
+            </div>
+            <div class="ph-bar-footer">
+              ${stores.slice(0, 3).map(s => `
+                <div class="ph-legend-row">
+                  <span class="ph-legend-sq" style="background:${escapeHtml(s.badgeColor || '#38bdf8')};"></span>
+                  <span class="ph-legend-name">${escapeHtml(s.store)}</span>
+                  <span class="ph-legend-price">${formatPrice(s.price)}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- Center Column: Stacked Hero Price + Store Snapshot -->
+          <div class="ph-bento-col">
+            <div class="ph-bento-card ph-bento-hero">
+              <div class="ph-hero-value">${lowestPrice != null ? formatPrice(lowestPrice) : '—'}</div>
+              <div class="ph-hero-label">Lowest Observed Price</div>
+              ${(avgPrice && lowestPrice && lowestPrice < avgPrice)
+                ? `<div class="ph-hero-delta good">▼ ${Math.round(((avgPrice - lowestPrice) / avgPrice) * 100)}% below avg</div>`
+                : `<div class="ph-hero-delta neutral">● Tracked across ${stores.length} store${stores.length === 1 ? '' : 's'}</div>`}
+              <div class="ph-progress-track" title="Position between lowest and highest price">
+                <div class="ph-progress-fill" style="width:${(lowestPrice && highestPrice && highestPrice > lowestPrice) ? Math.max(12, Math.min(100, Math.round((lowestPrice / highestPrice) * 100))) : 100}%;"></div>
+              </div>
+            </div>
+
+            <div class="ph-bento-card ph-bento-list">
+              <div class="ph-card-title">Top Platform Offers</div>
+              <div class="ph-mini-list">
+                ${stores.slice(0, 3).map(s => `
+                  <div class="ph-mini-row">
+                    <span class="ph-mini-sq" style="background:${escapeHtml(s.badgeColor || '#60a5fa')};"></span>
+                    <span class="ph-mini-name">${escapeHtml(s.store)}</span>
+                    <span class="ph-mini-val">${formatPrice(s.price)}</span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Avg/High Metrics + Stock Donut -->
+          <div class="ph-bento-col">
+            <div class="ph-bento-card ph-bento-range">
+              <div class="ph-card-title">Price Spread</div>
+              <div class="ph-range-pair">
+                <div>
+                  <span class="ph-range-lbl">Average</span>
+                  <div class="ph-range-val">${formatPrice(avgPrice)}</div>
+                </div>
+                <div>
+                  <span class="ph-range-lbl">Highest</span>
+                  <div class="ph-range-val high">${formatPrice(highestPrice)}</div>
+                </div>
+              </div>
+              <div class="ph-spread-bar">
+                <span class="ph-spread-dot low"></span>
+                <span class="ph-spread-line"></span>
+                <span class="ph-spread-dot high"></span>
+              </div>
+              <div class="ph-spread-note">${maxSavings > 0 ? `Save up to ${formatPrice(maxSavings)} (${maxSavingsPct}%)` : 'Single price observed'}</div>
+            </div>
+
+            <div class="ph-bento-card ph-bento-donut-card">
+              <div class="ph-donut-legend">
+                <div class="ph-card-title">Availability</div>
+                <div class="ph-donut-item"><span class="ph-mini-sq" style="background:#0ea5e9;"></span><span>In Stock: <strong>${inStockCount}</strong></span></div>
+                <div class="ph-donut-item"><span class="ph-mini-sq" style="background:#93c5fd;"></span><span>Out: <strong>${outOfStockCount}</strong></span></div>
+                <div class="ph-donut-item"><span class="ph-mini-sq" style="background:#1d4ed8;"></span><span>Total: <strong>${stores.length}</strong></span></div>
+              </div>
+              ${(() => {
+                const total = Math.max(1, stores.length);
+                const r = 34;
+                const circ = 2 * Math.PI * r;
+                const inDash = (inStockCount / total) * circ;
+                return `
+                  <svg class="ph-donut-svg" viewBox="0 0 90 90" aria-label="Platform stock distribution">
+                    <circle cx="45" cy="45" r="${r}" fill="none" stroke="rgba(147,197,253,0.45)" stroke-width="14"/>
+                    <circle cx="45" cy="45" r="${r}" fill="none" stroke="#2563eb" stroke-width="14" stroke-dasharray="${inDash.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 45 45)" stroke-linecap="butt"/>
+                  </svg>
+                `;
+              })()}
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -704,6 +798,43 @@ async function renderProductContent(container, data, productId) {
         alertFeedback.style.display = 'block';
       }
       if (setAlertBtn) setAlertBtn.disabled = false;
+    }
+  });
+
+  // Glassmorphism Price History Dashboard Modal open/close
+  const phBackdrop = container.querySelector('#priceHistoryModalBackdrop');
+  const openPhBtn = container.querySelector('#openPriceHistoryBtn');
+  const closePhBtn = container.querySelector('#closePriceHistoryBtn');
+  const closePhModal = () => {
+    if (!phBackdrop) return;
+    phBackdrop.classList.remove('open');
+    phBackdrop.style.display = 'none';
+    document.body.style.overflow = '';
+  };
+  const onPhKeyDown = (e) => {
+    if (e.key === 'Escape' && phBackdrop && phBackdrop.style.display !== 'none') {
+      closePhModal();
+    }
+  };
+  openPhBtn?.addEventListener('click', () => {
+    if (!phBackdrop) return;
+    phBackdrop.style.display = 'flex';
+    requestAnimationFrame(() => phBackdrop.classList.add('open'));
+    document.body.style.overflow = 'hidden';
+    const chartBox = container.querySelector('#priceChartContainer');
+    if (chartBox) {
+      renderChartJsOrSvg(chartBox, data.priceHistory, selectedDays, stores, lowestPrice, highestPrice);
+    }
+    document.addEventListener('keydown', onPhKeyDown);
+  });
+  closePhBtn?.addEventListener('click', () => {
+    closePhModal();
+    document.removeEventListener('keydown', onPhKeyDown);
+  });
+  phBackdrop?.addEventListener('click', (e) => {
+    if (e.target === phBackdrop) {
+      closePhModal();
+      document.removeEventListener('keydown', onPhKeyDown);
     }
   });
 

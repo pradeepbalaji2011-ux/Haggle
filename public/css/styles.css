@@ -7691,3 +7691,455 @@ body.v4-body, body {
     bottom: 12px;
   }
 }
+
+/* ============================================================================
+ * GLASSMORPHISM PRICE HISTORY DASHBOARD MODAL (Reference Bento Glass Design)
+ * ============================================================================ */
+
+.price-history-trigger-wrap {
+  margin: 22px 0;
+}
+
+.price-history-trigger-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 20px;
+  border-radius: 16px;
+  border: 1px solid rgba(147, 197, 253, 0.45);
+  background: linear-gradient(135deg, rgba(186, 230, 253, 0.16), rgba(196, 181, 253, 0.14));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: inherit;
+  cursor: pointer;
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  text-align: left;
+}
+
+.price-history-trigger-btn:hover {
+  transform: translateY(-2px);
+  border-color: rgba(56, 189, 248, 0.8);
+  box-shadow: 0 12px 30px rgba(56, 189, 248, 0.2);
+}
+
+.ph-trigger-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.ph-trigger-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #38bdf8, #818cf8);
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.ph-trigger-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ph-trigger-text strong {
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.ph-trigger-text small {
+  font-size: 0.8rem;
+  opacity: 0.78;
+}
+
+.ph-trigger-arrow {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #38bdf8;
+}
+
+/* Full-screen frosted pastel-glass backdrop */
+.ph-glass-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background:
+    radial-gradient(circle at 12% 18%, rgba(186, 230, 253, 0.85), transparent 46%),
+    radial-gradient(circle at 86% 14%, rgba(221, 214, 254, 0.82), transparent 44%),
+    radial-gradient(circle at 50% 92%, rgba(165, 243, 252, 0.72), transparent 48%),
+    rgba(224, 242, 254, 0.65);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+
+.ph-glass-backdrop.open {
+  opacity: 1;
+}
+
+/* Outer Frosted Glass Dashboard Frame */
+.ph-glass-dashboard {
+  width: min(96vw, 1080px);
+  max-height: 90vh;
+  overflow-y: auto;
+  border-radius: 26px;
+  padding: 24px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.42), rgba(224, 242, 254, 0.26));
+  border: 1.5px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 28px 65px rgba(59, 130, 246, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(28px) saturate(165%);
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  color: #1e3a5f;
+  transform: translateY(14px) scale(0.985);
+  transition: transform 0.24s ease;
+}
+
+.ph-glass-backdrop.open .ph-glass-dashboard {
+  transform: translateY(0) scale(1);
+}
+
+/* Top bar with corner Back button */
+.ph-glass-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.ph-glass-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.85);
+  color: #1e3a8a;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(59, 130, 246, 0.12);
+  transition: transform 0.16s ease, background 0.16s ease;
+}
+
+.ph-glass-back-btn:hover {
+  transform: translateX(-2px);
+  background: #ffffff;
+}
+
+.ph-glass-title-wrap {
+  flex: 1;
+  min-width: 180px;
+}
+
+.ph-glass-title-wrap h2 {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: #0f2942;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ph-glass-subtitle {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  color: #47688a;
+}
+
+.ph-glass-pill-bar {
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  border-radius: 999px;
+  padding: 4px 6px;
+  box-shadow: 0 6px 18px rgba(59, 130, 246, 0.1);
+}
+
+.ph-glass-days {
+  display: flex;
+  gap: 4px;
+}
+
+.ph-glass-days .days-btn {
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #33557a;
+  background: transparent;
+  border: none;
+}
+
+.ph-glass-days .days-btn.active {
+  background: linear-gradient(135deg, #3b82f6, #0ea5e9);
+  color: #ffffff;
+}
+
+/* 3-Column Bento Grid matching reference */
+.ph-bento-grid {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr 1fr;
+  gap: 16px;
+  align-items: stretch;
+}
+
+.ph-bento-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ph-bento-card {
+  border-radius: 18px;
+  padding: 18px;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.66), rgba(224, 242, 254, 0.38));
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 10px 26px rgba(59, 130, 246, 0.08);
+}
+
+.ph-bento-main {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 360px;
+}
+
+.ph-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.ph-card-title {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #25486e;
+}
+
+.ph-card-dots {
+  color: #60a5fa;
+  letter-spacing: 2px;
+  font-size: 0.9rem;
+}
+
+.ph-glass-chart-container {
+  flex: 1;
+  min-height: 220px;
+  background: rgba(255, 255, 255, 0.48);
+  border-radius: 14px;
+  padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+}
+
+.ph-bar-footer {
+  margin-top: 12px;
+  display: grid;
+  gap: 6px;
+}
+
+.ph-legend-row,
+.ph-mini-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: #2c4e73;
+}
+
+.ph-legend-sq,
+.ph-mini-sq {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.ph-legend-name,
+.ph-mini-name {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ph-legend-price,
+.ph-mini-val {
+  font-weight: 700;
+  color: #0369a1;
+}
+
+/* Center Hero Card */
+.ph-bento-hero {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  flex: 1;
+}
+
+.ph-hero-value {
+  font-size: clamp(1.85rem, 3.2vw, 2.35rem);
+  font-weight: 800;
+  color: #2b90e8;
+  letter-spacing: -0.02em;
+}
+
+.ph-hero-label {
+  font-size: 0.84rem;
+  color: #47688a;
+  font-weight: 600;
+}
+
+.ph-hero-delta {
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.ph-hero-delta.good {
+  color: #16a34a;
+}
+
+.ph-hero-delta.neutral {
+  color: #2563eb;
+}
+
+.ph-progress-track {
+  margin-top: 8px;
+  height: 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.78);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+}
+
+.ph-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #60a5fa, #3b82f6);
+}
+
+.ph-bento-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ph-mini-list {
+  display: grid;
+  gap: 8px;
+}
+
+/* Right Spread Card */
+.ph-bento-range {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+}
+
+.ph-range-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.ph-range-lbl {
+  font-size: 0.74rem;
+  color: #5b7c9e;
+  font-weight: 600;
+}
+
+.ph-range-val {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #0284c7;
+}
+
+.ph-range-val.high {
+  color: #4f46e5;
+}
+
+.ph-spread-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ph-spread-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.ph-spread-dot.low { background: #0ea5e9; }
+.ph-spread-dot.high { background: #6366f1; }
+
+.ph-spread-line {
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #818cf8);
+}
+
+.ph-spread-note {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #059669;
+}
+
+/* Right Donut Card */
+.ph-bento-donut-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ph-donut-legend {
+  display: grid;
+  gap: 6px;
+}
+
+.ph-donut-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.78rem;
+  color: #2c4e73;
+}
+
+.ph-donut-svg {
+  width: 92px;
+  height: 92px;
+  flex-shrink: 0;
+}
+
+/* Mobile Responsive */
+@media (max-width: 900px) {
+  .ph-bento-grid {
+    grid-template-columns: 1fr;
+  }
+  .ph-bento-main {
+    min-height: 290px;
+  }
+  .ph-glass-dashboard {
+    padding: 16px;
+    border-radius: 20px;
+  }
+}
