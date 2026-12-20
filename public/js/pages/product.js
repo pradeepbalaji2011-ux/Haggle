@@ -21,6 +21,7 @@ import { PriceAlerts } from '../alerts.js';
 import { escapeHtml, decodeEntities, renderProductCard, initGlassDashboardGrid } from '../product-card.js';
 import { proxyImg, IMG_FALLBACK, IMG_PERF_ATTRS } from '../img.js';
 import { formatPrice } from '../config.js';
+import { recordRecentlyViewed, renderRecentlyViewedStrip } from '../recently-viewed.js';
 
 let selectedDays = 90;
 let currentChartInstance = null;
@@ -156,11 +157,30 @@ async function renderProductContent(container, data, productId) {
   const stores = Array.isArray(data.stores) ? data.stores : [];
   const comparedCount = data.comparedCount ?? stores.length;
   const totalPlatforms = data.totalPlatforms ?? stores.length;
+  const inStockCount = stores.filter(s => s.inStock !== false).length;
+  const outOfStockCount = Math.max(0, stores.length - inStockCount);
 
   const validPrices = stores.map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
   const lowestPrice = data.lowestPrice ?? (validPrices.length > 0 ? Math.min(...validPrices) : null);
   const highestPrice = data.highestPrice ?? (validPrices.length > 0 ? Math.max(...validPrices) : lowestPrice);
   const avgPrice = data.avgPrice ?? (validPrices.length > 0 ? Math.round(validPrices.reduce((a, b) => a + b, 0) / validPrices.length) : lowestPrice);
+  const maxSavings = (lowestPrice != null && highestPrice != null && highestPrice > lowestPrice)
+    ? (highestPrice - lowestPrice)
+    : 0;
+  const maxSavingsPct = (maxSavings > 0 && highestPrice > 0)
+    ? Math.round((maxSavings / highestPrice) * 100)
+    : 0;
+
+  // Record in Recently Viewed (localStorage)
+  recordRecentlyViewed({
+    id: productId,
+    title,
+    brand,
+    price: lowestPrice,
+    store: stores[0]?.store || '',
+    image: activeImage,
+    url: window.location.hash || `#/product/${encodeURIComponent(productId)}`
+  });
 
   // Determine top rated store
   let topRatedStore = null;
@@ -196,7 +216,52 @@ async function renderProductContent(container, data, productId) {
     compareSentence = avgPrice ? `Current price matches the average of recorded prices (${formatPrice(avgPrice)}).` : '';
   }
 
-  // Build Price Table rows (only available platforms with offers)
+  // Helper to build sorted price table rows HTML
+  const buildStoreRowsHtml = (list) => list.map(store => {
+    const isLowest = store.price != null && store.price === lowestPrice;
+    const isTopRated = store.store === topRatedStore && maxRating >= 4.0;
+    const buyUrl = resolveStoreBuyUrl(store, title);
+    const isOutOfStock = store.inStock === false;
+
+    let badgeHtml = '';
+    if (isLowest) {
+      badgeHtml += `<span class="store-badge-pill lowest">BEST PRICE</span>`;
+    }
+    if (isTopRated && !isLowest) {
+      badgeHtml += `<span class="store-badge-pill toprated">${ICONS.topRated}Top Rated</span>`;
+    }
+
+    const buyButton = `<a href="${escapeHtml(buyUrl)}" target="_blank" rel="noopener sponsored" class="buy-btn" title="${isOutOfStock ? `Visit ${escapeHtml(store.store)} (currently out of stock)` : `Buy at ${escapeHtml(store.store)}`}">
+           <span>Buy at ${escapeHtml(store.store)}</span>
+           ${ICONS.arrowBuy}
+         </a>`;
+
+    const stockLabel = isOutOfStock
+      ? '<span class="v4-stock oos">○ Out</span>'
+      : '<span class="v4-stock in">✓ In stock</span>';
+
+    return `
+      <tr class="store-price-row ${isLowest ? 'highlight-row' : ''} ${isOutOfStock ? 'out-of-stock-row' : ''}">
+        <td class="store-col">
+          <div class="store-identity">
+            <span class="platform-dot" style="background-color: ${escapeHtml(store.badgeColor || '#22D3EE')};"></span>
+            <span class="store-name">${escapeHtml(store.store)}</span>
+            ${badgeHtml}
+          </div>
+        </td>
+        <td class="price-col">
+          <div class="store-price-val ${isLowest ? 'is-best' : ''}">${formatPrice(store.price)}</div>
+        </td>
+        <td class="delivery-col"><span class="v4-delivery">${escapeHtml(store.delivery || 'As per platform')}</span></td>
+        <td class="stock-col">${stockLabel}</td>
+        <td class="action-col">
+          ${buyButton}
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  // Build Price Table rows (all platforms with active Buy button regardless of stock)
   let priceTableHtml = '';
   if (stores.length === 0) {
     priceTableHtml = `
@@ -209,51 +274,14 @@ async function renderProductContent(container, data, productId) {
       </div>
     `;
   } else {
-    const rows = stores.map(store => {
-      const isLowest = store.price != null && store.price === lowestPrice;
-      const isTopRated = store.store === topRatedStore && maxRating >= 4.0;
-      const buyUrl = resolveStoreBuyUrl(store, title);
-      const isOutOfStock = store.inStock === false;
-
-      let badgeHtml = '';
-      if (isLowest) {
-        badgeHtml += `<span class="store-badge-pill lowest">BEST PRICE</span>`;
-      }
-      if (isTopRated && !isLowest) {
-        badgeHtml += `<span class="store-badge-pill toprated">${ICONS.topRated}Top Rated</span>`;
-      }
-
-      const buyButton = `<a href="${escapeHtml(buyUrl)}" target="_blank" rel="noopener sponsored" class="buy-btn" title="${isOutOfStock ? `Visit ${escapeHtml(store.store)} (currently out of stock)` : `Buy at ${escapeHtml(store.store)}`}">
-             <span>Buy at ${escapeHtml(store.store)}</span>
-             ${ICONS.arrowBuy}
-           </a>`;
-
-      const stockLabel = isOutOfStock
-        ? '<span class="v4-stock oos">○ Out</span>'
-        : '<span class="v4-stock in">✓ In stock</span>';
-
-      return `
-        <tr class="store-price-row ${isLowest ? 'highlight-row' : ''} ${isOutOfStock ? 'out-of-stock-row' : ''}">
-          <td class="store-col">
-            <div class="store-identity">
-              <span class="platform-dot" style="background-color: ${escapeHtml(store.badgeColor || '#22D3EE')};"></span>
-              <span class="store-name">${escapeHtml(store.store)}</span>
-              ${badgeHtml}
-            </div>
-          </td>
-          <td class="price-col">
-            <div class="store-price-val ${isLowest ? 'is-best' : ''}">${formatPrice(store.price)}</div>
-          </td>
-          <td class="delivery-col"><span class="v4-delivery">${escapeHtml(store.delivery || 'As per platform')}</span></td>
-          <td class="stock-col">${stockLabel}</td>
-          <td class="action-col">
-            ${buyButton}
-          </td>
-        </tr>
-      `;
-    }).join('');
-
     priceTableHtml = `
+      <div class="store-sort-bar" role="group" aria-label="Sort store offers">
+        <button type="button" class="store-sort-pill active" data-store-sort="price_asc">Lowest Price</button>
+        <button type="button" class="store-sort-pill" data-store-sort="price_desc">Highest Price</button>
+        <button type="button" class="store-sort-pill" data-store-sort="in_stock">In Stock First</button>
+        <button type="button" class="store-sort-pill" data-store-sort="name_asc">Platform A–Z</button>
+        <span class="store-stock-summary">${inStockCount} in stock · ${outOfStockCount} out</span>
+      </div>
       <div class="price-table-wrapper">
         <table class="price-table" aria-label="Prices across available stores">
           <thead>
@@ -265,8 +293,8 @@ async function renderProductContent(container, data, productId) {
               <th scope="col">Buy</th>
             </tr>
           </thead>
-          <tbody>
-            ${rows}
+          <tbody id="storePriceTableBody">
+            ${buildStoreRowsHtml(stores)}
           </tbody>
         </table>
       </div>
@@ -370,6 +398,10 @@ async function renderProductContent(container, data, productId) {
               <span class="v4-pd-bestlabel">BEST PRICE ACROSS ${stores.length || totalPlatforms} STORES</span>
               <span class="v4-pd-price">${lowestPrice != null ? formatPrice(lowestPrice) : 'See price'}</span>
               ${compareSentence ? `<span class="v4-pd-compare">${escapeHtml(compareSentence)}</span>` : ''}
+              ${maxSavings > 0 ? `
+              <div class="deal-savings-banner">
+                <span>Save up to <strong>${formatPrice(maxSavings)}</strong> (${maxSavingsPct}%) by choosing the lowest platform vs highest (${formatPrice(highestPrice)})</span>
+              </div>` : ''}
             </div>
 
             <div class="v4-pd-actions">
@@ -384,7 +416,14 @@ async function renderProductContent(container, data, productId) {
               <button type="button" id="v4AlertBtn" class="v4-ghost-btn">
                 ${ICONS.bell}<span>Price alert</span>
               </button>
+              <button type="button" id="v4ShareBtn" class="v4-ghost-btn" title="Share this product comparison">
+                <span aria-hidden="true">↗</span><span>Share</span>
+              </button>
+              <button type="button" id="v4AskAiBtn" class="v4-ghost-btn v4-ai-btn" title="Ask Haggle Assistant about this product">
+                <span aria-hidden="true">✨</span><span>Ask AI</span>
+              </button>
             </div>
+            <div id="shareFeedbackMsg" class="share-feedback-msg" style="display:none;"></div>
           </div>
 
           <!-- Price Table Section -->
@@ -445,10 +484,91 @@ async function renderProductContent(container, data, productId) {
             </div>
             <div id="recommendedGrid" class="search-results-grid recommended-grid"></div>
           </section>
+
+          <!-- Recently Viewed Strip -->
+          <section id="productRecentlyViewed" class="rv-host" style="display:none;" aria-label="Recently viewed products"></section>
         </div>
       </div>
     </div>
   `;
+
+  // Render Recently Viewed (excluding current item)
+  renderRecentlyViewedStrip(container.querySelector('#productRecentlyViewed'), { excludeId: productId });
+
+  // Interactive Store Table Sorting
+  const storeTableBody = container.querySelector('#storePriceTableBody');
+  container.querySelectorAll('[data-store-sort]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!storeTableBody) return;
+      container.querySelectorAll('[data-store-sort]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const mode = btn.getAttribute('data-store-sort');
+      const sorted = [...stores];
+      if (mode === 'price_asc') {
+        sorted.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
+      } else if (mode === 'price_desc') {
+        sorted.sort((a, b) => (b.price ?? -Infinity) - (a.price ?? -Infinity));
+      } else if (mode === 'in_stock') {
+        sorted.sort((a, b) => {
+          const sa = a.inStock === false ? 1 : 0;
+          const sb = b.inStock === false ? 1 : 0;
+          if (sa !== sb) return sa - sb;
+          return (a.price ?? Infinity) - (b.price ?? Infinity);
+        });
+      } else if (mode === 'name_asc') {
+        sorted.sort((a, b) => String(a.store || '').localeCompare(String(b.store || '')));
+      }
+      storeTableBody.innerHTML = buildStoreRowsHtml(sorted);
+    });
+  });
+
+  // Share Deal button (native share on mobile, clipboard copy on desktop)
+  const shareBtn = container.querySelector('#v4ShareBtn');
+  const shareMsg = container.querySelector('#shareFeedbackMsg');
+  shareBtn?.addEventListener('click', async () => {
+    const shareUrl = window.location.href;
+    const shareText = lowestPrice != null
+      ? `Check out ${title} — lowest price ${formatPrice(lowestPrice)} across ${stores.length} platforms on Haggle`
+      : `Compare prices for ${title} across ${stores.length} platforms on Haggle`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title, text: shareText, url: shareUrl });
+        return;
+      }
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+        if (shareMsg) {
+          shareMsg.textContent = '✓ Product comparison link copied to clipboard!';
+          shareMsg.style.display = 'block';
+          setTimeout(() => { shareMsg.style.display = 'none'; }, 2800);
+        }
+      }
+    } catch {
+      // User dismissed share dialog or clipboard unavailable
+    }
+  });
+
+  // Ask Haggle AI button — opens assistant and submits contextual question
+  const askAiBtn = container.querySelector('#v4AskAiBtn');
+  askAiBtn?.addEventListener('click', () => {
+    const fab = document.querySelector('button[aria-label="Open Haggle Assistant"]');
+    const panel = document.querySelector('.chat-panel');
+    if (fab && panel && !panel.classList.contains('open')) {
+      fab.click();
+    }
+    setTimeout(() => {
+      const input = document.querySelector('#chatInput');
+      const sendBtn = document.querySelector('#chatSendBtn');
+      if (input && sendBtn) {
+        const prompt = lowestPrice != null
+          ? `Is ${title} a good buy at ${formatPrice(lowestPrice)}?`
+          : `Tell me about ${title} and its prices`;
+        input.value = prompt;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        sendBtn.click();
+      }
+    }, 180);
+  });
 
   // Initial Chart Render
   const chartContainer = container.querySelector('#priceChartContainer');

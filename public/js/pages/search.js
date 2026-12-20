@@ -8,7 +8,10 @@
  */
 
 import { searchProducts } from '../api.js';
-import { renderProductCard, initGlassDashboardGrid, escapeHtml } from '../product-card.js';
+import { renderProductCard, initGlassDashboardGrid, escapeHtml, buildProductHash } from '../product-card.js';
+import { renderRecentlyViewedStrip } from '../recently-viewed.js';
+import { proxyImg, IMG_FALLBACK } from '../img.js';
+import { formatPrice } from '../config.js';
 
 let latestSearchRequestId = 0;
 
@@ -58,8 +61,17 @@ export async function renderSearchPage(container, query) {
         <div class="skeleton-card"></div>
         <div class="skeleton-card"></div>
       </div>
+
+      <!-- Recently Viewed Strip -->
+      <section id="searchRecentlyViewed" class="rv-host" style="display:none;" aria-label="Recently viewed products"></section>
     </div>
+
+    <!-- Floating Quick Compare Tray -->
+    <div id="compareTray" class="compare-tray" style="display:none;" role="region" aria-label="Quick product comparison tray"></div>
+    <div id="compareModalBackdrop" class="compare-modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-label="Side-by-side product comparison"></div>
   `;
+
+  renderRecentlyViewedStrip(container.querySelector('#searchRecentlyViewed'));
 
   // Save & render recent searches
   const RECENT_KEY = 'haggle_recent_searches';
@@ -263,7 +275,135 @@ export async function renderSearchPage(container, query) {
       } else {
         gridContainer.innerHTML = filtered.map(renderProductCard).join('');
         initGlassDashboardGrid(gridContainer, { products: filtered });
+        attachQuickCompareButtons(gridContainer, filtered);
       }
+    }
+
+    // Quick Side-by-Side Compare Tray (select up to 3 products)
+    const selectedCompare = new Map();
+    const compareTray = container.querySelector('#compareTray');
+    const compareBackdrop = container.querySelector('#compareModalBackdrop');
+
+    function openCompareModal() {
+      const items = Array.from(selectedCompare.values());
+      if (items.length < 2 || !compareBackdrop) return;
+      const prices = items.map(p => Number(p.lowestPrice ?? p.price)).filter(n => Number.isFinite(n) && n > 0);
+      const minPrice = prices.length ? Math.min(...prices) : null;
+
+      compareBackdrop.innerHTML = `
+        <div class="compare-modal">
+          <div class="compare-modal-head">
+            <h3>Side-by-Side Comparison (${items.length} products)</h3>
+            <button type="button" class="compare-modal-close" id="closeCompareModalBtn" aria-label="Close comparison">✕</button>
+          </div>
+          <div class="compare-modal-grid">
+            ${items.map(p => {
+              const price = Number(p.lowestPrice ?? p.price);
+              const isCheapest = minPrice != null && Number.isFinite(price) && price === minPrice;
+              const storesCount = p.storeCount || p.stores?.length || 1;
+              return `
+                <div class="compare-col ${isCheapest ? 'is-winner' : ''}">
+                  ${isCheapest ? '<span class="compare-winner-badge">LOWEST PRICE</span>' : ''}
+                  <div class="compare-col-img">
+                    <img src="${escapeHtml(proxyImg(p.image || ''))}" alt="${escapeHtml(p.name || '')}" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />
+                  </div>
+                  <div class="compare-col-title">${escapeHtml(p.name || '')}</div>
+                  <div class="compare-col-price">${Number.isFinite(price) && price > 0 ? formatPrice(price) : 'Check price'}</div>
+                  <div class="compare-col-meta">
+                    <div><span>Store</span><strong>${escapeHtml(p.store || 'Multiple')}</strong></div>
+                    <div><span>Platforms</span><strong>${storesCount}</strong></div>
+                    <div><span>Rating</span><strong>${p.rating != null ? `★ ${Number(p.rating).toFixed(1)}` : '—'}</strong></div>
+                    <div><span>Stock</span><strong>${p.inStock === false ? 'Out' : 'In stock'}</strong></div>
+                  </div>
+                  <a href="${escapeHtml(buildProductHash(p))}" class="compare-col-link">View All Stores ↗</a>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+      compareBackdrop.style.display = 'flex';
+      compareBackdrop.querySelector('#closeCompareModalBtn')?.addEventListener('click', () => {
+        compareBackdrop.style.display = 'none';
+      });
+      compareBackdrop.addEventListener('click', (e) => {
+        if (e.target === compareBackdrop) compareBackdrop.style.display = 'none';
+      }, { once: true });
+    }
+
+    function renderCompareTray() {
+      if (!compareTray) return;
+      const items = Array.from(selectedCompare.values());
+      if (items.length === 0) {
+        compareTray.style.display = 'none';
+        compareTray.innerHTML = '';
+        return;
+      }
+      compareTray.style.display = 'flex';
+      compareTray.innerHTML = `
+        <div class="compare-tray-items">
+          ${items.map(p => `
+            <div class="compare-tray-chip">
+              <span class="compare-tray-name">${escapeHtml(String(p.name || '').slice(0, 26))}</span>
+              <button type="button" class="compare-tray-remove" data-remove-compare="${escapeHtml(String(p.id || p.productId || p.name))}" aria-label="Remove">×</button>
+            </div>
+          `).join('')}
+        </div>
+        <div class="compare-tray-actions">
+          <button type="button" class="compare-clear-btn" id="clearCompareTrayBtn">Clear</button>
+          <button type="button" class="compare-now-btn" id="openCompareNowBtn" ${items.length < 2 ? 'disabled' : ''}>Compare (${items.length})</button>
+        </div>
+      `;
+      compareTray.querySelectorAll('[data-remove-compare]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const key = btn.getAttribute('data-remove-compare');
+          selectedCompare.delete(key);
+          syncCompareButtonStates();
+          renderCompareTray();
+        });
+      });
+      compareTray.querySelector('#clearCompareTrayBtn')?.addEventListener('click', () => {
+        selectedCompare.clear();
+        syncCompareButtonStates();
+        renderCompareTray();
+      });
+      compareTray.querySelector('#openCompareNowBtn')?.addEventListener('click', openCompareModal);
+    }
+
+    function syncCompareButtonStates() {
+      gridContainer.querySelectorAll('[data-compare-key]').forEach(btn => {
+        const key = btn.getAttribute('data-compare-key');
+        const active = selectedCompare.has(key);
+        btn.classList.toggle('active', active);
+        btn.textContent = active ? '✓ Added' : '+ Compare';
+      });
+    }
+
+    function attachQuickCompareButtons(gridEl, list) {
+      const cards = gridEl.querySelectorAll('.product-card, .glass-dashboard-card');
+      cards.forEach((card, idx) => {
+        const item = list[idx];
+        if (!item || card.querySelector('.quick-compare-btn')) return;
+        const key = String(item.id || item.productId || item.name);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `quick-compare-btn ${selectedCompare.has(key) ? 'active' : ''}`;
+        btn.setAttribute('data-compare-key', key);
+        btn.textContent = selectedCompare.has(key) ? '✓ Added' : '+ Compare';
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (selectedCompare.has(key)) {
+            selectedCompare.delete(key);
+          } else if (selectedCompare.size < 3) {
+            selectedCompare.set(key, item);
+          }
+          syncCompareButtonStates();
+          renderCompareTray();
+        });
+        card.style.position = card.style.position || 'relative';
+        card.appendChild(btn);
+      });
     }
 
     // Attach filter event listeners
