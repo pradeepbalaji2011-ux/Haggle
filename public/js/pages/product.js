@@ -43,6 +43,52 @@ const ICONS = {
   chartFallback: `<svg class="icon-chart-empty" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>`
 };
 
+const PLATFORM_SEARCH_URLS = {
+  amazon: (q) => `https://www.amazon.in/s?k=${encodeURIComponent(q)}`,
+  flipkart: (q) => `https://www.flipkart.com/search?q=${encodeURIComponent(q)}`,
+  meesho: (q) => `https://www.meesho.com/search?q=${encodeURIComponent(q)}`,
+  shopsy: (q) => `https://www.shopsy.in/search?q=${encodeURIComponent(q)}`,
+  indiamart: (q) => `https://dir.indiamart.com/search.mp?ss=${encodeURIComponent(q)}`,
+  myntra: (q) => `https://www.myntra.com/${encodeURIComponent(q.toLowerCase().replace(/\s+/g, '-'))}`,
+  ajio: (q) => `https://www.ajio.com/search/?text=${encodeURIComponent(q)}`,
+  nykaa: (q) => `https://www.nykaa.com/search/result/?q=${encodeURIComponent(q)}`,
+  tatacliq: (q) => `https://www.tatacliq.com/search/?searchCategory=all&text=${encodeURIComponent(q)}`,
+  jiomart: (q) => `https://www.jiomart.com/search/${encodeURIComponent(q)}`,
+  firstcry: (q) => `https://www.firstcry.com/search?q=${encodeURIComponent(q)}`,
+  snapdeal: (q) => `https://www.snapdeal.com/search?keyword=${encodeURIComponent(q)}`
+};
+
+function resolveStoreBuyUrl(store, productTitle) {
+  const direct = typeof store?.buyUrl === 'string' ? store.buyUrl.trim() : '';
+  if (/^https?:\/\//i.test(direct)) return direct;
+
+  const query = String(store?.title || productTitle || '').trim();
+  const pid = String(store?.platformId || '').toLowerCase().trim();
+  const name = String(store?.store || '').trim();
+  const lower = name.toLowerCase();
+
+  if (pid && PLATFORM_SEARCH_URLS[pid]) {
+    return PLATFORM_SEARCH_URLS[pid](query);
+  }
+  if (lower.includes('amazon')) return PLATFORM_SEARCH_URLS.amazon(query);
+  if (lower.includes('flipkart')) return PLATFORM_SEARCH_URLS.flipkart(query);
+  if (lower.includes('meesho')) return PLATFORM_SEARCH_URLS.meesho(query);
+  if (lower.includes('shopsy')) return PLATFORM_SEARCH_URLS.shopsy(query);
+  if (lower.includes('indiamart')) return PLATFORM_SEARCH_URLS.indiamart(query);
+  if (lower.includes('myntra')) return PLATFORM_SEARCH_URLS.myntra(query);
+  if (lower.includes('ajio')) return PLATFORM_SEARCH_URLS.ajio(query);
+  if (lower.includes('nykaa')) return PLATFORM_SEARCH_URLS.nykaa(query);
+  if (lower.includes('tatacliq') || lower.includes('tata cliq')) return PLATFORM_SEARCH_URLS.tatacliq(query);
+  if (lower.includes('jiomart') || lower.includes('jio mart')) return PLATFORM_SEARCH_URLS.jiomart(query);
+  if (lower.includes('firstcry') || lower.includes('first cry')) return PLATFORM_SEARCH_URLS.firstcry(query);
+  if (lower.includes('snapdeal')) return PLATFORM_SEARCH_URLS.snapdeal(query);
+
+  if (/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(name)) {
+    return `https://www.google.com/search?q=${encodeURIComponent(`site:${name} ${query}`)}`;
+  }
+  return `https://www.google.com/search?q=${encodeURIComponent(`${query} ${name}`.trim())}`;
+}
+
 export async function renderProductPage(container, productId, queryParams = {}) {
   if (!container) return;
 
@@ -109,9 +155,9 @@ async function renderProductContent(container, data, productId) {
   const alertsList = await PriceAlerts.getAlerts();
   const existingAlert = alertsList.find(a => String(a.productId || a.id) === String(productId));
 
-  // Lowest store with a direct buy link (powers the primary "Buy on X" button)
-  const lowestStoreObj = stores.find(s => Number(s.price) === Number(lowestPrice) && s.buyUrl && typeof s.buyUrl === 'string' && s.buyUrl.startsWith('http'))
-    || stores.find(s => s.buyUrl && typeof s.buyUrl === 'string' && s.buyUrl.startsWith('http'));
+  // Lowest store (powers the primary "Buy on X" button)
+  const lowestStoreObj = stores.find(s => Number(s.price) === Number(lowestPrice)) || stores[0] || null;
+  const lowestStoreBuyUrl = lowestStoreObj ? resolveStoreBuyUrl(lowestStoreObj, title) : '';
 
   // Price verdict vs recorded average (real numbers only)
   let verdictHtml = '';
@@ -145,7 +191,7 @@ async function renderProductContent(container, data, productId) {
     const rows = stores.map(store => {
       const isLowest = store.price != null && store.price === lowestPrice;
       const isTopRated = store.store === topRatedStore && maxRating >= 4.0;
-      const isSafeUrl = typeof store.buyUrl === 'string' && /^https?:\/\//i.test(store.buyUrl.trim());
+      const buyUrl = resolveStoreBuyUrl(store, title);
       const isOutOfStock = store.inStock === false;
 
       let badgeHtml = '';
@@ -156,9 +202,7 @@ async function renderProductContent(container, data, productId) {
         badgeHtml += `<span class="store-badge-pill toprated">${ICONS.topRated}Top Rated</span>`;
       }
 
-      const buyButton = !isSafeUrl
-        ? `<button type="button" class="buy-btn disabled" disabled title="No direct product purchase link available for this store">Not available</button>`
-        : `<a href="${escapeHtml(store.buyUrl.trim())}" target="_blank" rel="noopener sponsored" class="buy-btn" title="${isOutOfStock ? `View on ${escapeHtml(store.store)} (currently out of stock)` : `Buy at ${escapeHtml(store.store)}`}">
+      const buyButton = `<a href="${escapeHtml(buyUrl)}" target="_blank" rel="noopener sponsored" class="buy-btn" title="${isOutOfStock ? `Visit ${escapeHtml(store.store)} (currently out of stock)` : `Buy at ${escapeHtml(store.store)}`}">
              <span>Buy at ${escapeHtml(store.store)}</span>
              ${ICONS.arrowBuy}
            </a>`;
@@ -309,7 +353,7 @@ async function renderProductContent(container, data, productId) {
 
             <div class="v4-pd-actions">
               ${lowestStoreObj ? `
-              <a id="v4BuyNowBtn" class="v4-buy-btn" href="${escapeHtml(String(lowestStoreObj.buyUrl).trim())}" target="_blank" rel="noopener sponsored">
+              <a id="v4BuyNowBtn" class="v4-buy-btn" href="${escapeHtml(lowestStoreBuyUrl)}" target="_blank" rel="noopener sponsored">
                 <span>Buy on ${escapeHtml(lowestStoreObj.store)}</span>
                 <span aria-hidden="true">↗</span>
               </a>` : ''}
