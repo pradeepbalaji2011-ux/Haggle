@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#050507">
+  <meta name="theme-color" content="#F8FAFC">
   <meta name="description" content="Haggle — One search across India's top 12 shopping platforms. Real listings, real prices, direct links. No dummy results, no made-up reviews.">
 
   <title>Haggle — Search anything. Compare everywhere.</title>
@@ -14,17 +14,17 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <!-- Prevent theme flash: immediate synchronous execution before CSS renders -->
+  <!-- Prevent theme flash: default to light theme unless user explicitly chose dark -->
   <script>
     (function () {
       try {
         var saved = localStorage.getItem('haggle-theme');
-        var theme = (saved === 'light') ? 'light' : 'dark';
+        var theme = (saved === 'dark') ? 'dark' : 'light';
         document.documentElement.dataset.theme = theme;
         document.documentElement.setAttribute('data-theme', theme);
       } catch (e) {
-        document.documentElement.dataset.theme = 'dark';
-        document.documentElement.setAttribute('data-theme', 'dark');
+        document.documentElement.dataset.theme = 'light';
+        document.documentElement.setAttribute('data-theme', 'light');
       }
     })();
   </script>
@@ -64,8 +64,8 @@
         <a href="#/deals" class="top-action-link" data-nav="deals"><span class="ta-icon ta-deals" aria-hidden="true">🔥</span>Deals</a>
         <a href="#/alerts" class="top-action-link" data-nav="alerts"><span class="ta-icon" aria-hidden="true">🔔</span>Alerts</a>
         <a href="#/wishlist" class="top-action-icon" aria-label="Your wishlist"><span class="ta-icon" aria-hidden="true">♡</span></a>
-        <button type="button" id="themeToggleBtn" class="theme-toggle-btn" aria-label="Switch theme">
-          <span id="themeIcon" aria-hidden="true">☀️</span>
+        <button type="button" id="themeToggleBtn" class="theme-toggle-btn" aria-label="Switch to dark mode">
+          <span id="themeIcon" aria-hidden="true">🌙</span>
         </button>
         <!-- Auth / Profile (single source of truth via /api/me) -->
         <div id="headerAuthContainer" class="header-auth-container"></div>

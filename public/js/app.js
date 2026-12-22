@@ -124,7 +124,7 @@ export async function router() {
 }
 
 /**
- * Reads saved theme preference with safe fallback to dark
+ * Reads saved theme preference with safe fallback to light
  * Key: "haggle-theme"
  */
 function getSavedTheme() {
@@ -136,7 +136,7 @@ function getSavedTheme() {
   } catch (e) {
     // Storage blocked in private mode / restricted environments
   }
-  return 'dark';
+  return 'light';
 }
 
 /**
@@ -154,9 +154,13 @@ function saveTheme(theme) {
  * Applies theme to DOM and updates toggle icon
  */
 function applyTheme(theme) {
-  const safeTheme = theme === 'light' ? 'light' : 'dark';
+  const safeTheme = theme === 'dark' ? 'dark' : 'light';
   document.documentElement.dataset.theme = safeTheme;
   document.documentElement.setAttribute('data-theme', safeTheme);
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', safeTheme === 'dark' ? '#050507' : '#F8FAFC');
+  }
   updateThemeIcon(safeTheme);
 }
 
