@@ -11,5 +11,18 @@
   },
   "vars": {
     "ORIGIN_URL": "https://haggle-2mki.onrender.com"
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "haggle-db",
+      "database_id": "e4db4ac8-0c1f-4bf6-b88f-9f75e3666d71"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "CACHE",
+      "id": "37a0c9c049bf4502962b0c3addf19f79"
+    }
+  ]
 }
