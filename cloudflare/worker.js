@@ -9,6 +9,8 @@
 
 const DEFAULT_ORIGIN = 'https://haggle-2mki.onrender.com';
 
+import { kvGetJson, kvPutJson } from './storage.js';
+
 const CACHE_TTL_BY_PATH = [
   { prefix: '/api/featured', ttl: 300 },
   { prefix: '/api/products/featured', ttl: 300 },
@@ -44,9 +46,26 @@ export default {
     const targetUrl = `${originBase}${url.pathname}${url.search}`;
     const colo = request.cf?.colo || '';
 
+    // Edge health / binding status endpoint (no secrets exposed)
+    if (url.pathname === '/api/edge/status') {
+      const statusHeaders = new Headers({ 'Content-Type': 'application/json; charset=utf-8' });
+      applySecurityHeaders(statusHeaders, 'BYPASS', colo);
+      return new Response(
+        JSON.stringify({
+          edge: 'cloudflare-worker',
+          origin: originBase,
+          colo: colo || null,
+          kvBound: Boolean(env?.CACHE),
+          d1Bound: Boolean(env?.DB)
+        }),
+        { status: 200, headers: statusHeaders }
+      );
+    }
+
     const cacheTtl = getCacheTtl(request, url);
     const cache = typeof caches !== 'undefined' ? caches.default : null;
     const cacheKey = cacheTtl > 0 ? new Request(targetUrl, { method: 'GET' }) : null;
+    const kvKey = cacheTtl > 0 ? `edge:${url.pathname}${url.search}` : null;
 
     if (cache && cacheKey) {
       const cached = await cache.match(cacheKey);
@@ -67,6 +86,18 @@ export default {
           statusText: cached.statusText,
           headers: hitHeaders
         });
+      }
+    }
+
+    // Secondary global KV cache check (when env.CACHE is bound)
+    if (kvKey && env?.CACHE && !url.pathname.startsWith('/api/img')) {
+      const kvHit = await kvGetJson(env, kvKey);
+      if (kvHit && kvHit.body != null) {
+        const kvHeaders = new Headers({
+          'Content-Type': kvHit.contentType || 'application/json; charset=utf-8'
+        });
+        applySecurityHeaders(kvHeaders, 'KV-HIT', colo);
+        return new Response(kvHit.body, { status: 200, headers: kvHeaders });
       }
     }
 
@@ -99,6 +130,14 @@ export default {
           headers: outHeaders
         });
         ctx.waitUntil(cache.put(cacheKey, responseToCache));
+
+        // Populate global KV cache for JSON API responses (when env.CACHE is bound)
+        const contentType = outHeaders.get('content-type') || '';
+        if (kvKey && env?.CACHE && contentType.includes('application/json')) {
+          ctx.waitUntil(
+            upstreamRes.clone().text().then(text => kvPutJson(env, kvKey, { contentType, body: text }, cacheTtl))
+          );
+        }
       }
 
       console.log(JSON.stringify({
