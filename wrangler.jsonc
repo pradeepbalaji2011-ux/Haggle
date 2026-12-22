@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "haggle-edge",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-12-22",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "vars": {
+    "ORIGIN_URL": "https://haggle-2mki.onrender.com"
+  }
+}
