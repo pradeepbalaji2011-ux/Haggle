@@ -217,6 +217,7 @@ const BASE_STYLE = `
 
 function emailWrapper(content) {
   const user = (process.env.EMAIL_USER || '').trim();
+  const safeUser = escapeEmailHtml(user);
   return `
 <!DOCTYPE html>
 <html lang="en">
@@ -247,7 +248,7 @@ function emailWrapper(content) {
           <td style="background:#f9fafb; padding:20px 32px; text-align:center; border-top:1px solid #e5e7eb;">
             ${user ? `<p style="margin:0 0 8px; font-size:0.8rem; color:#6b7280;">
               To make sure our emails reach your inbox, please add<br/>
-              <a href="mailto:${user}" style="color:#059669; font-weight:600;">${user}</a> to your contacts.
+              <a href="mailto:${safeUser}" style="color:#059669; font-weight:600;">${safeUser}</a> to your contacts.
             </p>` : ''}
             <p style="margin:0; font-size:0.75rem; color:#9ca3af;">
               This email was sent by Haggle &mdash; India's Smart Price Comparison Engine.<br/>
@@ -269,7 +270,11 @@ function emailWrapper(content) {
  */
 export function getWelcomeEmailHtml(name, siteUrl = SITE_URL) {
   const user = (process.env.EMAIL_USER || '').trim();
-  const firstName = (name || 'Shopper').split(' ')[0];
+  const safeUser = escapeEmailHtml(user);
+  const firstName = escapeEmailHtml(String(name || 'Shopper').trim().split(' ')[0].slice(0, 60));
+  const safeSiteUrl = (typeof siteUrl === 'string' && /^https?:\/\//i.test(siteUrl.trim()))
+    ? escapeEmailHtml(siteUrl.trim())
+    : escapeEmailHtml(SITE_URL);
   const content = `
     <h2 style="margin:0 0 8px; font-size:1.5rem; font-weight:800; color:#111827;">
       Welcome to Haggle, ${firstName}!
@@ -302,14 +307,14 @@ export function getWelcomeEmailHtml(name, siteUrl = SITE_URL) {
     </table>
 
     <div style="text-align:center; margin:28px 0;">
-      <a href="${siteUrl}" style="display:inline-block; background:linear-gradient(135deg,#059669,#047857); color:#ffffff; text-decoration:none; padding:14px 36px; border-radius:50px; font-size:1rem; font-weight:700; letter-spacing:0.3px; box-shadow:0 4px 12px rgba(5,150,105,0.35);">
+      <a href="${safeSiteUrl}" style="display:inline-block; background:linear-gradient(135deg,#059669,#047857); color:#ffffff; text-decoration:none; padding:14px 36px; border-radius:50px; font-size:1rem; font-weight:700; letter-spacing:0.3px; box-shadow:0 4px 12px rgba(5,150,105,0.35);">
         Start Shopping →
       </a>
     </div>
 
     ${user ? `<p style="margin:24px 0 0; font-size:0.9rem; color:#6b7280; text-align:center; line-height:1.5;">
       Questions? Reply to this email or reach us at<br/>
-      <a href="mailto:${user}" style="color:#059669;">${user}</a>
+      <a href="mailto:${safeUser}" style="color:#059669;">${safeUser}</a>
     </p>` : ''}
   `;
   return emailWrapper(content);
@@ -331,7 +336,7 @@ export function getOtpEmailHtml(otp) {
     <div style="text-align:center; margin:28px 0;">
       <div style="display:inline-block; background:#f0fdf4; border:2px dashed #059669; border-radius:14px; padding:24px 48px;">
         <p style="margin:0 0 4px; font-size:0.8rem; font-weight:700; text-transform:uppercase; color:#059669; letter-spacing:1px;">Your OTP Code</p>
-        <p style="margin:0; font-size:3rem; font-weight:900; color:#047857; letter-spacing:10px; font-family:'Courier New', monospace;">${otp}</p>
+        <p style="margin:0; font-size:3rem; font-weight:900; color:#047857; letter-spacing:10px; font-family:'Courier New', monospace;">${escapeEmailHtml(otp)}</p>
       </div>
     </div>
 
@@ -353,6 +358,10 @@ export function getOtpEmailHtml(otp) {
  */
 export function getPasswordChangedEmailHtml() {
   const user = (process.env.EMAIL_USER || '').trim();
+  const safeUser = escapeEmailHtml(user);
+  const safeSiteUrl = (typeof SITE_URL === 'string' && /^https?:\/\//i.test(SITE_URL.trim()))
+    ? escapeEmailHtml(SITE_URL.trim())
+    : '#';
   const content = `
     <h2 style="margin:0 0 8px; font-size:1.4rem; font-weight:800; color:#111827;">
       Password Changed Successfully
@@ -364,12 +373,12 @@ export function getPasswordChangedEmailHtml() {
     <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:10px; padding:14px 18px; margin-bottom:24px;">
       <p style="margin:0; font-size:0.9rem; color:#991b1b;">
         <strong>Did not request this change?</strong> Your account may be compromised.
-        ${user ? `Please contact us immediately at <a href="mailto:${user}" style="color:#dc2626;">${user}</a>` : 'Please contact us immediately.'}
+        ${user ? `Please contact us immediately at <a href="mailto:${safeUser}" style="color:#dc2626;">${safeUser}</a>` : 'Please contact us immediately.'}
       </p>
     </div>
 
     <div style="text-align:center; margin:20px 0;">
-      <a href="${SITE_URL}" style="display:inline-block; background:linear-gradient(135deg,#059669,#047857); color:#ffffff; text-decoration:none; padding:12px 32px; border-radius:50px; font-size:0.95rem; font-weight:700;">
+      <a href="${safeSiteUrl}" style="display:inline-block; background:linear-gradient(135deg,#059669,#047857); color:#ffffff; text-decoration:none; padding:12px 32px; border-radius:50px; font-size:0.95rem; font-weight:700;">
         Login to Haggle →
       </a>
     </div>

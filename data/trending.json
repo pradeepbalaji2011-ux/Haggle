@@ -1,122 +1,130 @@
 {
-  "updatedAt": "2026-10-29T10:01:47.892Z",
+  "updatedAt": "2026-12-24T13:25:14.771Z",
   "trending": [
     {
       "name": "iPhone 16"
     },
     {
-      "name": "Samsung Galaxy S24"
-    },
-    {
-      "name": "boAt Airdopes 141"
-    },
-    {
-      "name": "MacBook Air M2"
+      "name": "Samsung Galaxy S25"
     },
     {
       "name": "Sony WH-1000XM5"
     },
     {
-      "name": "OnePlus 12R"
-    },
-    {
-      "name": "Redmi Note 13"
+      "name": "MacBook Air M3"
     },
     {
       "name": "Smart TV 55 inch"
+    },
+    {
+      "name": "OnePlus 12"
+    },
+    {
+      "name": "boAt Airdopes 141"
+    },
+    {
+      "name": "Realme Narzo 70"
+    },
+    {
+      "name": "iPad Air M2"
+    },
+    {
+      "name": "Xiaomi 14 Civi"
     }
   ],
   "biggestDrops": [
     {
-      "name": "Men Sports Shoes With Mesh Upper",
-      "price": 199,
-      "oldPrice": 1120,
-      "drop": 921,
-      "dropPercent": 82,
-      "store": "AJIO"
-    },
-    {
-      "name": "jootiyapa trending casual shoes men running",
-      "price": 252,
-      "oldPrice": 500,
-      "drop": 248,
-      "dropPercent": 50,
+      "name": "Samsung Galaxy S24 5G (Amber Yellow, 256 GB)",
+      "price": 56998,
+      "oldPrice": 79999,
+      "drop": 23001,
+      "dropPercent": 29,
       "store": "Flipkart"
     },
     {
-      "name": "hotstyle trendy stylish running shoes men",
-      "price": 157,
-      "oldPrice": 260,
-      "drop": 103,
-      "dropPercent": 40,
-      "store": "Shopsy"
+      "name": "Redmi Note 5 (Rose Gold, 32 GB)",
+      "price": 7990,
+      "oldPrice": 10999,
+      "drop": 3009,
+      "dropPercent": 27,
+      "store": "Flipkart"
     },
     {
-      "name": "boAt 2026 Launch Airdopes Plus 222 with Immersive Spatial Audio, 60 Hrs Battery, 13mm Drivers, Hearables App Support, Multi Connect, Voice Assistant TWS Earbuds with mic (Carbon Black)",
-      "price": 799,
-      "oldPrice": 1099,
-      "drop": 300,
-      "dropPercent": 27,
+      "name": "Samsung Galaxy S24 Ultra 5G (Titanium Black, 256 GB)",
+      "price": 99999,
+      "oldPrice": 119999,
+      "drop": 20000,
+      "dropPercent": 17,
+      "store": "Flipkart"
+    },
+    {
+      "name": "TCL P6L 138 cm (55 inch) Ultra HD (4K) LED Smart Google TV 2026 Edition with MEMC Dolby Vision-Atmos A...",
+      "price": 32999,
+      "oldPrice": 39490,
+      "drop": 6491,
+      "dropPercent": 16,
+      "store": "Flipkart"
+    },
+    {
+      "name": "TCL T6D 138.71 cm (55 inch) QLED Ultra HD (4K) Smart Google TV 2026 Edition with HDR10+ Dolby Vision- ...",
+      "price": 35499,
+      "oldPrice": 41999,
+      "drop": 6500,
+      "dropPercent": 15,
+      "store": "Flipkart"
+    },
+    {
+      "name": "REDMI Note 13 5G (Prism Gold, 256 GB)",
+      "price": 14673,
+      "oldPrice": 16998,
+      "drop": 2325,
+      "dropPercent": 14,
+      "store": "Flipkart"
+    },
+    {
+      "name": "Men's DRIVO Running Shoes",
+      "price": 1249,
+      "oldPrice": 1449,
+      "drop": 200,
+      "dropPercent": 14,
       "store": "Amazon India"
     },
     {
-      "name": "boAt Airdopes Supreme w/ 4 Mics AI ENx Tech, 50 HRS Playback,Multi Point Connectivity Bluetooth",
-      "price": 1099,
-      "oldPrice": 1399,
-      "drop": 300,
-      "dropPercent": 21,
-      "store": "Shopsy"
+      "name": "campus mike n running shoes men",
+      "price": 1119,
+      "oldPrice": 1299,
+      "drop": 180,
+      "dropPercent": 14,
+      "store": "Flipkart"
     },
     {
-      "name": "Men Round-Toe Slip-On Sandals",
-      "price": 510,
-      "oldPrice": 639,
-      "drop": 129,
-      "dropPercent": 20,
-      "store": "AJIO"
+      "name": "Apple MacBook Air (M5, 2026) M5 - (24 GB/1 TB SSD/Tahoe) MDHK4HN/A",
+      "price": 187990,
+      "oldPrice": 209900,
+      "drop": 21910,
+      "dropPercent": 10,
+      "store": "Flipkart"
     },
     {
-      "name": "REDMI Note 13 Pro 5G (Arctic White, 256 GB)",
-      "price": 22677,
-      "oldPrice": 27999,
-      "drop": 5322,
-      "dropPercent": 19,
-      "store": "Shopsy"
-    },
-    {
-      "name": "PERFORMAX Low-Top Lace-Up Running Shoes",
-      "price": 622,
-      "oldPrice": 749,
-      "drop": 127,
-      "dropPercent": 17,
-      "store": "JioMart"
-    },
-    {
-      "name": "DUCKINS Black Men's Sports Running Shoes",
-      "price": 458,
-      "oldPrice": 552,
-      "drop": 94,
-      "dropPercent": 17,
-      "store": "Snapdeal"
-    },
-    {
-      "name": "REDMI Note 13 5G (Arctic White, 256 GB)",
-      "price": 15076,
-      "oldPrice": 17980,
-      "drop": 2904,
-      "dropPercent": 16,
+      "name": "MOTOROLA 140 cm (55 inch) QLED Ultra HD (4K) Smart Google TV 2026 Edition",
+      "price": 34499,
+      "oldPrice": 38249,
+      "drop": 3750,
+      "dropPercent": 10,
       "store": "Flipkart"
     }
   ],
   "mostWishlisted": [],
   "recentSearches": [
     "iPhone 16",
-    "Samsung Galaxy S24",
-    "boAt Airdopes 141",
-    "MacBook Air M2",
+    "Samsung Galaxy S25",
     "Sony WH-1000XM5",
-    "OnePlus 12R",
-    "Redmi Note 13",
-    "Smart TV 55 inch"
+    "MacBook Air M3",
+    "Smart TV 55 inch",
+    "OnePlus 12",
+    "boAt Airdopes 141",
+    "Realme Narzo 70",
+    "iPad Air M2",
+    "Xiaomi 14 Civi"
   ]
 }

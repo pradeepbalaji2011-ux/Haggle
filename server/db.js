@@ -22,10 +22,9 @@ import {
   removeWishlistItem
 } from './users.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : path.join(__dirname, '../data');
+import { resolveDataDir } from './data-dir.js';
+
+const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 const PRICES_FILE = path.join(DATA_DIR, 'price_history.json');
 
 function ensureDataFiles() {

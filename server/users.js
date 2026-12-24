@@ -10,10 +10,9 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, renam
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : path.join(__dirname, '../data');
+import { resolveDataDir } from './data-dir.js';
+
+const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 
 export function ensureDataDirectory() {
@@ -36,6 +35,30 @@ export function normalizeEmail(email = '') {
     .trim()
     .replace(/[\u200B-\u200D\uFEFF]/g, '') // remove zero-width spaces from autofill
     .toLowerCase();
+}
+
+const MAX_WISHLIST_ITEMS = 50;
+const MAX_PRICE_ALERTS = 50;
+
+export function sanitizeHttpUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+function clampString(value, maxLen, fallback = '') {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, maxLen) : fallback;
 }
 
 /**
@@ -134,9 +157,10 @@ export async function createNewUser({ name, email, passwordHash }) {
 
   const newUser = {
     id: `u_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-    name: cleanName,
+    name: clampString(cleanName, 100, cleanEmail.split('@')[0]),
     email: cleanEmail,
     passwordHash,
+    tokenVersion: 0,
     wishlist: [],
     welcomeEmailSent: false,
     createdAt: new Date().toISOString(),
@@ -150,6 +174,7 @@ export async function createNewUser({ name, email, passwordHash }) {
     id: newUser.id,
     name: newUser.name,
     email: newUser.email,
+    tokenVersion: newUser.tokenVersion,
     createdAt: newUser.createdAt
   };
 }
@@ -163,11 +188,12 @@ export async function updateProfile(id, updates = {}) {
   if (idx === -1) throw new Error('User not found');
 
   if (updates.name && typeof updates.name === 'string' && updates.name.trim()) {
-    users[idx].name = updates.name.trim();
+    users[idx].name = clampString(updates.name, 100, users[idx].name);
   }
 
   if (updates.passwordHash) {
     users[idx].passwordHash = updates.passwordHash;
+    users[idx].tokenVersion = (users[idx].tokenVersion || 0) + 1;
   }
 
   users[idx].updatedAt = new Date().toISOString();
@@ -177,6 +203,7 @@ export async function updateProfile(id, updates = {}) {
     id: users[idx].id,
     name: users[idx].name,
     email: users[idx].email,
+    tokenVersion: users[idx].tokenVersion || 0,
     createdAt: users[idx].createdAt
   };
 }
@@ -209,17 +236,18 @@ export async function addWishlistItem(userId, product) {
   if (idx === -1) throw new Error('User not found');
 
   const list = Array.isArray(users[idx].wishlist) ? users[idx].wishlist : [];
-  const prodId = String(product.id || product.productId || product.product_id);
+  const prodId = clampString(String(product.id || product.productId || product.product_id), 160);
+  if (!prodId) throw new Error('Invalid product ID');
 
   const formatted = {
     id: prodId,
     productId: prodId,
-    name: product.name || product.title || 'Product',
+    name: clampString(product.name || product.title, 240, 'Product'),
     price: product.price != null ? product.price : '',
     addedPrice: product.addedPrice != null ? product.addedPrice : (product.price != null ? product.price : ''),
-    store: product.store || 'Retailer',
-    image: product.image || '',
-    buyUrl: product.buyUrl || product.buy_url || '',
+    store: clampString(product.store, 80, 'Retailer'),
+    image: sanitizeHttpUrl(product.image),
+    buyUrl: sanitizeHttpUrl(product.buyUrl || product.buy_url),
     savedAt: new Date().toISOString()
   };
 
@@ -231,6 +259,7 @@ export async function addWishlistItem(userId, product) {
     };
   } else {
     list.unshift(formatted);
+    if (list.length > MAX_WISHLIST_ITEMS) list.length = MAX_WISHLIST_ITEMS;
   }
 
   users[idx].wishlist = list;
@@ -283,7 +312,8 @@ export async function setPriceAlert(userId, alertData) {
   const idx = users.findIndex(u => String(u.id) === String(userId));
   if (idx === -1) throw new Error('User not found');
 
-  const prodId = String(alertData.productId || alertData.id);
+  const prodId = clampString(String(alertData.productId || alertData.id), 160);
+  if (!prodId) throw new Error('Invalid product ID');
   const targetPrice = Number(alertData.targetPrice);
   if (!Number.isFinite(targetPrice) || targetPrice <= 0) {
     throw new Error('Please enter a valid target price.');
@@ -293,12 +323,12 @@ export async function setPriceAlert(userId, alertData) {
   const entry = {
     id: prodId,
     productId: prodId,
-    name: alertData.name || alertData.title || 'Product',
-    currentPrice: alertData.currentPrice != null ? Number(alertData.currentPrice) : null,
+    name: clampString(alertData.name || alertData.title, 240, 'Product'),
+    currentPrice: alertData.currentPrice != null && Number.isFinite(Number(alertData.currentPrice)) ? Number(alertData.currentPrice) : null,
     targetPrice,
-    store: alertData.store || 'Retailer',
-    image: alertData.image || '',
-    buyUrl: alertData.buyUrl || '',
+    store: clampString(alertData.store, 80, 'Retailer'),
+    image: sanitizeHttpUrl(alertData.image),
+    buyUrl: sanitizeHttpUrl(alertData.buyUrl),
     createdAt: new Date().toISOString()
   };
 
@@ -307,6 +337,7 @@ export async function setPriceAlert(userId, alertData) {
     alerts[existingIdx] = entry;
   } else {
     alerts.unshift(entry);
+    if (alerts.length > MAX_PRICE_ALERTS) alerts.length = MAX_PRICE_ALERTS;
   }
 
   users[idx].priceAlerts = alerts;
@@ -410,6 +441,7 @@ export function applyPasswordReset(resetToken, newPasswordHash) {
   if (idx === -1) return null;
   const email = users[idx].email;
   users[idx].passwordHash = newPasswordHash;
+  users[idx].tokenVersion = (users[idx].tokenVersion || 0) + 1;
   users[idx].resetToken = null;
   users[idx].resetTokenExpiry = null;
   users[idx].otpHash = null;

@@ -244,7 +244,7 @@ async function renderProductContent(container, data, productId) {
       <tr class="store-price-row ${isLowest ? 'highlight-row' : ''} ${isOutOfStock ? 'out-of-stock-row' : ''}">
         <td class="store-col">
           <div class="store-identity">
-            <span class="platform-dot" style="background-color: ${escapeHtml(store.badgeColor || '#22D3EE')};"></span>
+            <span class="platform-dot" style="background-color: ${escapeHtml(store.badgeColor || '#0F52BA')};"></span>
             <span class="store-name">${escapeHtml(store.store)}</span>
             ${badgeHtml}
           </div>
@@ -477,7 +477,7 @@ async function renderProductContent(container, data, productId) {
           </button>
           <div class="ph-glass-title-wrap">
             <h2 id="phGlassTitle">${escapeHtml(title)}</h2>
-            <p class="ph-glass-subtitle">Price History Glass Dashboard · Real observed prices</p>
+            <p class="ph-glass-subtitle">Price History · Real observed prices</p>
           </div>
           <div class="ph-glass-pill-bar">
             <div class="days-toggle-group ph-glass-days" role="group" aria-label="Historical time window">
@@ -503,7 +503,7 @@ async function renderProductContent(container, data, productId) {
             <div class="ph-bar-footer">
               ${stores.slice(0, 3).map(s => `
                 <div class="ph-legend-row">
-                  <span class="ph-legend-sq" style="background:${escapeHtml(s.badgeColor || '#38bdf8')};"></span>
+                  <span class="ph-legend-sq" style="background:${escapeHtml(s.badgeColor || '#0F52BA')};"></span>
                   <span class="ph-legend-name">${escapeHtml(s.store)}</span>
                   <span class="ph-legend-price">${formatPrice(s.price)}</span>
                 </div>
@@ -529,7 +529,7 @@ async function renderProductContent(container, data, productId) {
               <div class="ph-mini-list">
                 ${stores.slice(0, 3).map(s => `
                   <div class="ph-mini-row">
-                    <span class="ph-mini-sq" style="background:${escapeHtml(s.badgeColor || '#60a5fa')};"></span>
+                    <span class="ph-mini-sq" style="background:${escapeHtml(s.badgeColor || '#0F52BA')};"></span>
                     <span class="ph-mini-name">${escapeHtml(s.store)}</span>
                     <span class="ph-mini-val">${formatPrice(s.price)}</span>
                   </div>
@@ -563,9 +563,9 @@ async function renderProductContent(container, data, productId) {
             <div class="ph-bento-card ph-bento-donut-card">
               <div class="ph-donut-legend">
                 <div class="ph-card-title">Availability</div>
-                <div class="ph-donut-item"><span class="ph-mini-sq" style="background:#0ea5e9;"></span><span>In Stock: <strong>${inStockCount}</strong></span></div>
-                <div class="ph-donut-item"><span class="ph-mini-sq" style="background:#93c5fd;"></span><span>Out: <strong>${outOfStockCount}</strong></span></div>
-                <div class="ph-donut-item"><span class="ph-mini-sq" style="background:#1d4ed8;"></span><span>Total: <strong>${stores.length}</strong></span></div>
+                <div class="ph-donut-item"><span class="ph-mini-sq" style="background:#047857;"></span><span>In Stock: <strong>${inStockCount}</strong></span></div>
+                <div class="ph-donut-item"><span class="ph-mini-sq" style="background:#CBD5E1;"></span><span>Out: <strong>${outOfStockCount}</strong></span></div>
+                <div class="ph-donut-item"><span class="ph-mini-sq" style="background:#0F52BA;"></span><span>Total: <strong>${stores.length}</strong></span></div>
               </div>
               ${(() => {
                 const total = Math.max(1, stores.length);
@@ -574,8 +574,8 @@ async function renderProductContent(container, data, productId) {
                 const inDash = (inStockCount / total) * circ;
                 return `
                   <svg class="ph-donut-svg" viewBox="0 0 90 90" aria-label="Platform stock distribution">
-                    <circle cx="45" cy="45" r="${r}" fill="none" stroke="rgba(147,197,253,0.45)" stroke-width="14"/>
-                    <circle cx="45" cy="45" r="${r}" fill="none" stroke="#2563eb" stroke-width="14" stroke-dasharray="${inDash.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 45 45)" stroke-linecap="butt"/>
+                    <circle cx="45" cy="45" r="${r}" fill="none" stroke="currentColor" stroke-opacity="0.16" stroke-width="14"/>
+                    <circle cx="45" cy="45" r="${r}" fill="none" stroke="#047857" stroke-width="14" stroke-dasharray="${inDash.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 45 45)" stroke-linecap="butt"/>
                   </svg>
                 `;
               })()}
@@ -909,7 +909,7 @@ function generateStorePriceChartSvg(priceHistory = [], daysLimit = 90, stores = 
   const maxP = allPrices.length > 0 ? Math.max(...allPrices) * 1.05 : 10000;
   const priceRange = maxP - minP || 1;
 
-  const STORE_COLORS = ['#2BB8EA', '#FF2D95', '#A78BFA', '#FBBF24', '#2DD4BF'];
+  const STORE_COLORS = ['#0F52BA', '#047857', '#B45309', '#475569', '#6D28D9'];
 
   let storeIndex = 0;
   let pathsHtml = '';
@@ -1057,7 +1057,7 @@ export function renderChartJsOrSvg(chartContainer, priceHistory = [], daysLimit 
         'Today'
       ];
 
-      const STORE_COLORS = ['#2BB8EA', '#FF2D95', '#A78BFA', '#FBBF24', '#2DD4BF'];
+      const STORE_COLORS = ['#0F52BA', '#047857', '#B45309', '#475569', '#6D28D9'];
       let colorIdx = 0;
       const datasets = [];
 

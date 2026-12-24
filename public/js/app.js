@@ -157,15 +157,13 @@ function applyTheme(theme) {
   const safeTheme = theme === 'dark' ? 'dark' : 'light';
   document.documentElement.dataset.theme = safeTheme;
   document.documentElement.setAttribute('data-theme', safeTheme);
-  const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) {
-    metaTheme.setAttribute('content', safeTheme === 'dark' ? '#050507' : '#F8FAFC');
-  }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', safeTheme === 'dark' ? '#0F1115' : '#FFFFFF');
   updateThemeIcon(safeTheme);
 }
 
 /**
- * Initializes Dark Mode theme toggle
+ * Initializes Light/Dark theme toggle
  */
 function initTheme() {
   const toggleBtn = document.getElementById('themeToggleBtn');
@@ -173,17 +171,22 @@ function initTheme() {
   applyTheme(currentTheme);
 
   toggleBtn?.addEventListener('click', () => {
-    const current = document.documentElement.dataset.theme || document.documentElement.getAttribute('data-theme') || 'dark';
+    const current = document.documentElement.dataset.theme || document.documentElement.getAttribute('data-theme') || 'light';
     const next = current === 'dark' ? 'light' : 'dark';
     applyTheme(next);
     saveTheme(next);
   });
 }
 
+const SUN_ICON_SVG = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+const MOON_ICON_SVG = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+const MENU_ICON_SVG = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+const CLOSE_ICON_SVG = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>';
+
 function updateThemeIcon(theme) {
   const iconSpan = document.getElementById('themeIcon');
   if (iconSpan) {
-    iconSpan.textContent = theme === 'dark' ? '☀️' : '🌙';
+    iconSpan.innerHTML = theme === 'dark' ? SUN_ICON_SVG : MOON_ICON_SVG;
   }
   const toggleBtn = document.getElementById('themeToggleBtn');
   if (toggleBtn) {
@@ -210,14 +213,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   const mobileNav = document.getElementById('mobileNav');
   if (menuToggle && mobileNav) {
     menuToggle.addEventListener('click', () => {
-      mobileNav.classList.toggle('open');
-      menuToggle.textContent = mobileNav.classList.contains('open') ? '✕' : '☰';
+      const isOpen = mobileNav.classList.toggle('open');
+      menuToggle.setAttribute('aria-expanded', String(isOpen));
+      menuToggle.innerHTML = isOpen ? CLOSE_ICON_SVG : MENU_ICON_SVG;
     });
     // Close nav on link click
     mobileNav.querySelectorAll('.nav-link').forEach(link => {
       link.addEventListener('click', () => {
         mobileNav.classList.remove('open');
-        menuToggle.textContent = '☰';
+        menuToggle.setAttribute('aria-expanded', 'false');
+        menuToggle.innerHTML = MENU_ICON_SVG;
       });
     });
   }

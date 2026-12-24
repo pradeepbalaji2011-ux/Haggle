@@ -1,31 +1,17 @@
 /**
- * public/js/pages/home.js — Haggle 3D Showcase & Live Price Comparison Home Page
+ * public/js/pages/home.js — Haggle Price Comparison Homepage
  *
- * Combines the dark-space 3D perspective card ring & browser mockup hero
- * with Haggle's live search bar, trending pills, /api/featured live deals,
- * 12 verified Indian platforms launcher, and dark/light theme support.
+ * Clean, retail-first homepage: authoritative hero search, quiet popular links,
+ * subtle trust strip, live featured deals grid (/api/featured), SVG category
+ * directory, and 12 verified Indian retailers index.
  */
 
 import { fetchFeaturedProducts } from '../api.js';
 import { escapeHtml } from '../product-card.js';
 import { formatPrice } from '../config.js';
 
-let rotationTimer = null;
-let ringRafId = null;
-let resizeCleanup = null;
-let isPaused = false;
 let currentProducts = [];
-let currentIndex = 0;
-
-// Clean Haggle platform/feature cards shown in the 3D ring before/when live deals load
-const HAGGLE_RING_FEATURES = [
-  { v: 'platforms', title: '12 PLATFORMS', sub: 'Amazon \u00b7 Flipkart \u00b7 AJIO \u00b7 Myntra', tag: 'LIVE' },
-  { v: 'history', title: 'PRICE HISTORY', sub: '30 / 90 / 180 / 365 day charts', tag: 'TRACK' },
-  { v: 'alerts', title: 'DROP ALERTS', sub: 'Instant email when target hits', tag: '24/7' },
-  { v: 'links', title: 'DIRECT LINKS', sub: 'Official retailer pages only', tag: 'SAFE' },
-  { v: 'inr', title: 'VERIFIED \u20B9 INR', sub: 'Real-time scraped prices', tag: 'ZERO FAKE' },
-  { v: 'compare', title: 'SMART DEDUPE', sub: 'Same product merged across stores', tag: 'CLEAN' }
-];
+let currentPage = 0;
 
 function sanitizeImageUrl(url) {
   if (!url || typeof url !== 'string') return '';
@@ -41,253 +27,221 @@ function buildProductDetailUrl(p) {
   return `#/product/${encodeURIComponent(prodId)}?title=${encodeURIComponent(p.name || '')}&image=${encodeURIComponent(p.image || '')}&price=${encodeURIComponent(p.price || '')}&store=${encodeURIComponent(p.store || '')}&brand=${encodeURIComponent(p.brand || '')}&rating=${encodeURIComponent(p.rating || '')}`;
 }
 
+const CATEGORY_ITEMS = [
+  {
+    label: 'Mobiles',
+    href: '#/search/smartphone%205G',
+    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 18h.01"/></svg>'
+  },
+  {
+    label: 'Laptops',
+    href: '#/search/laptop',
+    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>'
+  },
+  {
+    label: 'Audio',
+    href: '#/search/wireless%20headphones',
+    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>'
+  },
+  {
+    label: 'Watches',
+    href: '#/search/smartwatch',
+    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="6"/><polyline points="12 10 12 12 13.5 13.5"/><path d="M9 2h6M9 22h6"/></svg>'
+  },
+  {
+    label: 'TV & Appliances',
+    href: '#/search/smart%20tv',
+    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>'
+  },
+  {
+    label: 'Fashion & Shoes',
+    href: '#/search/running%20shoes',
+    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M20.38 3.46L16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/></svg>'
+  },
+  {
+    label: 'Cameras',
+    href: '#/search/camera',
+    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>'
+  },
+  {
+    label: 'Beauty',
+    href: '#/search/beauty',
+    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l1 7H8L9 3z"/><path d="M7 10h10v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9z"/></svg>'
+  }
+];
+
+const RETAILER_ITEMS = [
+  { name: 'Amazon India', query: 'Amazon', color: '#FF9900' },
+  { name: 'Flipkart', query: 'Flipkart', color: '#2874F0' },
+  { name: 'Myntra', query: 'Myntra', color: '#FF3F6C' },
+  { name: 'AJIO', query: 'AJIO', color: '#2C4152' },
+  { name: 'Tata CLiQ', query: 'Tata CLiQ', color: '#0F172A' },
+  { name: 'JioMart', query: 'JioMart', color: '#0078AD' },
+  { name: 'Nykaa', query: 'Nykaa', color: '#FC2779' },
+  { name: 'Meesho', query: 'Meesho', color: '#9F2089' },
+  { name: 'Shopsy', query: 'Shopsy', color: '#7C3AED' },
+  { name: 'Snapdeal', query: 'Snapdeal', color: '#E40046' },
+  { name: 'FirstCry', query: 'FirstCry', color: '#FF6F61' },
+  { name: 'IndiaMART', query: 'IndiaMART', color: '#00A699' }
+];
+
+const POPULAR_QUERIES = [
+  { label: 'iPhone 16', query: 'iPhone 16' },
+  { label: 'Sony WH-1000XM5', query: 'Sony WH-1000XM5' },
+  { label: 'Samsung S25', query: 'Samsung Galaxy S25' },
+  { label: 'MacBook Air M3', query: 'MacBook Air M3' },
+  { label: '55" Smart TV', query: 'Smart TV 55 Inch' }
+];
+
+function getPageSize() {
+  if (typeof window !== 'undefined' && window.innerWidth < 640) return 2;
+  return 4;
+}
+
 export async function renderHomePage(container) {
   if (!container) return;
 
-  // Clean up any previous timers, RAF loops, or listeners
-  if (rotationTimer) {
-    clearInterval(rotationTimer);
-    rotationTimer = null;
-  }
-  if (ringRafId) {
-    cancelAnimationFrame(ringRafId);
-    ringRafId = null;
-  }
-  if (resizeCleanup) {
-    resizeCleanup();
-    resizeCleanup = null;
-  }
+  currentPage = 0;
 
   container.innerHTML = `
-    <div class="home-page">
-      <!-- 3D Space Hero Showcase -->
-      <section class="vx-hero-stage" aria-label="Haggle Price Comparison Showcase">
-        <div class="vx-bg" aria-hidden="true"></div>
-        <div class="vx-stars vx-stars-a" id="vxStA" aria-hidden="true"></div>
-        <div class="vx-stars vx-stars-b" id="vxStB" aria-hidden="true"></div>
+    <div class="home-page hg-home">
+      <!-- 1. Hero Search Band -->
+      <section class="hg-hero" aria-label="Search and compare prices across India">
+        <div class="hg-container hg-hero-inner">
+          <h1 class="hg-hero-title">Compare real prices across 12 Indian stores</h1>
+          <p class="hg-hero-subtitle">One search returns live retailer prices, price history, and direct links — no fabricated deals or sponsored clutter.</p>
 
-        <div class="vx-hero-inner">
-          <div class="vx-badge">
-            <span class="vx-badge-icon" aria-hidden="true">
-              <svg width="13" height="15" viewBox="5 1 14 22" fill="rgba(16,112,152,.72)" stroke="rgba(190,236,255,.85)" stroke-width="1.6" stroke-linejoin="round">
-                <path d="M13.9 1.6 5.5 13.6a.7.7 0 0 0 .6 1.1h4.2l-1 7.7a.7.7 0 0 0 1.25.55l8.3-12.1a.7.7 0 0 0-.6-1.1h-4.2l1-7.7a.7.7 0 0 0-1.25-.55Z"/>
-              </svg>
-            </span>
-            <span class="vx-badge-text">Live across 12 Indian platforms</span>
-          </div>
-
-          <h1 class="vx-title">
-            <span class="vx-title-line1">Compare real-time</span>
-            <span class="vx-title-line2 gradient-text">Prices across India</span>
-          </h1>
-
-          <p class="vx-sub">
-            <strong>12 verified Indian stores / <span class="nb">Zero fake deals</span></strong> orchestrated with live price tracking, history charts, and instant drop alerts.
-          </p>
-
-          <!-- Haggle Main Search Box -->
-          <form id="homeSearchForm" class="home-search-bar vx-search-bar" role="search">
-            <div class="search-input-container">
-              <span class="search-glass-icon" aria-hidden="true">\u2315</span>
+          <form id="homeSearchForm" class="hg-search-form" role="search">
+            <div class="hg-search-field">
+              <span class="hg-search-icon" aria-hidden="true">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+              </span>
               <input
                 id="homeSearchInput"
                 type="search"
-                class="home-search-input"
-                placeholder="Search iPhone 16, headphones, smart TV, sneakers..."
+                class="hg-search-input"
+                placeholder="Search a product, brand, or model (e.g. iPhone 16, Sony XM5)"
                 autocomplete="off"
                 required
                 aria-label="Search products"
               />
-              <button type="button" id="homeSearchClear" class="search-clear-btn" aria-label="Clear search" style="display: none;">\u2715</button>
+              <button type="button" id="homeSearchClear" class="hg-search-clear" aria-label="Clear search" style="display:none;">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+              </button>
             </div>
-            <button type="submit" class="home-search-submit">
-              <span>Compare</span>
-              <span aria-hidden="true">\u2192</span>
-            </button>
+            <button type="submit" class="hg-search-submit">Compare prices</button>
           </form>
 
-          <!-- Popular Searches Bar + Signature Glow CTA -->
-          <div class="vx-actions-row">
-            <div class="home-trending-strip">
-              <span class="trending-title">Popular:</span>
-              <div class="trending-pills">
-                <button type="button" class="trend-pill" data-query="iPhone 16">iPhone 16</button>
-                <button type="button" class="trend-pill" data-query="iPhone 16 case">iPhone 16 Case</button>
-                <button type="button" class="trend-pill" data-query="Sony WH-1000XM5">Sony Headphones</button>
-                <button type="button" class="trend-pill" data-query="Samsung Galaxy S25">Samsung S25</button>
-                <button type="button" class="trend-pill" data-query="MacBook Air M3">MacBook Air M3</button>
-                <button type="button" class="trend-pill" data-query="Smart TV 55 Inch">55" Smart TV</button>
-              </div>
-            </div>
-            <button type="button" id="vxExploreDealsBtn" class="vx-glow-btn">
-              <span>See live deals</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- 3D Perspective Ring + Floating Browser Mockup -->
-        <div class="vx-showcase" id="vxShowcase">
-          <div class="vx-ring-wrap">
-            <div class="vx-ring" id="vxRing" aria-hidden="true"></div>
+          <div class="hg-popular-row" aria-label="Popular searches">
+            <span class="hg-popular-label">Popular:</span>
+            ${POPULAR_QUERIES.map((item, idx) => `
+              ${idx > 0 ? '<span class="hg-meta-dot" aria-hidden="true">\u00b7</span>' : ''}
+              <button type="button" class="trend-pill hg-popular-link" data-query="${escapeHtml(item.query)}">${escapeHtml(item.label)}</button>
+            `).join('')}
           </div>
 
-          <div class="vx-browser">
-            <div class="vx-bar">
-              <div class="vx-dots" aria-hidden="true"><i></i><i></i><i></i></div>
-              <div class="vx-omni">
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2.4"/>
-                  <path d="M20 20l-3.8-3.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
-                </svg>
-                <span>haggle.in \u2014 Live Price Comparison</span>
-              </div>
-              <div class="vx-tools" aria-hidden="true">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-                  <path d="M12 5v14M5 12h14"/>
-                </svg>
-              </div>
+          <div class="hg-trust-row">
+            <div class="hg-trust-item">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <span>Direct official retailer links</span>
             </div>
-
-            <div class="vx-page">
-              <div class="vx-ann">
-                <span>Direct links to 12 verified Indian retailers \u00b7 Real-time \u20B9 INR tracking</span>
-              </div>
-              <div class="vx-shoplogo">
-                <em>HAGGLE</em>
-                <i>INDIA PRICE ENGINE</i>
-              </div>
-              <div class="vx-pagebody">
-                <div class="vx-pgsec">
-                  <b>Live Featured Deals</b>
-                  <a href="#/search/smartphone%205G" class="vx-pgsec-link">Explore all \u2192</a>
-                </div>
-                <div class="vx-pggrid" id="vxBrowserGrid">
-                  <div class="vx-pgcard vx-pgcard-skeleton"></div>
-                  <div class="vx-pgcard vx-pgcard-skeleton"></div>
-                  <div class="vx-pgcard vx-pgcard-skeleton"></div>
-                  <div class="vx-pgcard vx-pgcard-skeleton"></div>
-                </div>
-                <div class="vx-pgstrip">
-                  <span>12 Verified Platforms</span>
-                  <span>Price History Charts</span>
-                  <span>24/7 Drop Alerts</span>
-                  <span>Direct Retailer Links</span>
-                </div>
-              </div>
+            <div class="hg-trust-item">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              <span>Real observed price history</span>
+            </div>
+            <div class="hg-trust-item">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              <span>Target price drop alerts</span>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- Unified Dual-Panel Dashboard -->
-      <div class="home-hub-grid" id="homeLiveDeals">
-        <!-- Left: Live Trending Product Deals -->
-        <section class="home-shuffle-panel" aria-label="Live Featured Products">
-          <div class="shuffle-header-row">
-            <div class="shuffle-label">
-              <span class="pulse-indicator" aria-hidden="true"></span>
-              <h3>Live Trending Deals</h3>
-              <span class="shuffle-note">(Autoplays \u00b7 hover to pause)</span>
+      <!-- 2. Live Featured Deals Grid -->
+      <section class="hg-section" id="homeLiveDeals" aria-label="Live featured deals">
+        <div class="hg-container">
+          <div class="hg-section-head">
+            <div>
+              <h2 class="hg-section-title">Live featured deals</h2>
+              <p class="hg-section-sub">Current lowest prices verified across connected retailers.</p>
             </div>
-            <div class="shuffle-controls">
-              <button type="button" id="shufflePrevBtn" class="shuffle-nav-btn" aria-label="Previous product">\u2190</button>
-              <button type="button" id="shuffleNextBtn" class="shuffle-nav-btn" aria-label="Next product">\u2192</button>
-            </div>
-          </div>
-
-          <div id="homeShuffleViewport" class="shuffle-viewport" tabindex="0">
-            <div class="shuffle-loading-skeleton">
-              <div class="skeleton-card"></div>
-              <div class="skeleton-card"></div>
-            </div>
-          </div>
-        </section>
-
-        <!-- Right: Popular Categories & Top 12 Stores Launcher -->
-        <section class="home-launcher-panel" aria-label="Categories and Stores">
-          <!-- Categories Block -->
-          <div class="launcher-block">
-            <div class="launcher-header">
-              <h3>Popular Categories</h3>
-              <span class="launcher-note">Browse lowest prices</span>
-            </div>
-            <div class="categories-grid-compact">
-              <a href="#/search/smartphone%205G" class="category-card-compact"><span class="cat-icon" aria-hidden="true">\uD83D\uDCF1</span><span>Mobiles</span></a>
-              <a href="#/search/laptop" class="category-card-compact"><span class="cat-icon" aria-hidden="true">\uD83D\uDCBB</span><span>Laptops</span></a>
-              <a href="#/search/wireless%20headphones" class="category-card-compact"><span class="cat-icon" aria-hidden="true">\uD83C\uDFA7</span><span>Audio</span></a>
-              <a href="#/search/smartwatch" class="category-card-compact"><span class="cat-icon" aria-hidden="true">\u231A</span><span>Watches</span></a>
-              <a href="#/search/smart%20tv" class="category-card-compact"><span class="cat-icon" aria-hidden="true">\uD83D\uDCFA</span><span>Appliances</span></a>
-              <a href="#/search/running%20shoes" class="category-card-compact"><span class="cat-icon" aria-hidden="true">\uD83D\uDC5F</span><span>Fashion</span></a>
-              <a href="#/search/camera" class="category-card-compact"><span class="cat-icon" aria-hidden="true">\uD83D\uDCF7</span><span>Cameras</span></a>
-              <a href="#/search/beauty" class="category-card-compact"><span class="cat-icon" aria-hidden="true">\uD83D\uDC84</span><span>Beauty</span></a>
+            <div class="hg-section-actions">
+              <a href="#/deals" class="hg-text-link">View all deals</a>
+              <div class="hg-pager">
+                <button type="button" id="shufflePrevBtn" class="hg-pager-btn" aria-label="Previous deals">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                </button>
+                <button type="button" id="shuffleNextBtn" class="hg-pager-btn" aria-label="Next deals">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                </button>
+              </div>
             </div>
           </div>
 
-          <!-- Top 12 Stores Block -->
-          <div class="launcher-block">
-            <div class="launcher-header">
-              <h3>Top Stores We Compare</h3>
-              <span class="launcher-note">12 Authorized Retailers</span>
-            </div>
-            <div class="stores-grid-compact">
-              <a href="#/search/AJIO" class="store-chip-compact"><span class="store-dot" style="background-color: #2C4152;"></span>AJIO</a>
-              <a href="#/search/Amazon" class="store-chip-compact"><span class="store-dot" style="background-color: #FF9900;"></span>Amazon India</a>
-              <a href="#/search/Flipkart" class="store-chip-compact"><span class="store-dot" style="background-color: #2874F0;"></span>Flipkart</a>
-              <a href="#/search/JioMart" class="store-chip-compact"><span class="store-dot" style="background-color: #0078AD;"></span>JioMart</a>
-              <a href="#/search/Shopsy" class="store-chip-compact"><span class="store-dot" style="background-color: #7C3AED;"></span>Shopsy</a>
-              <a href="#/search/FirstCry" class="store-chip-compact"><span class="store-dot" style="background-color: #FF6F61;"></span>FirstCry</a>
-              <a href="#/search/Nykaa" class="store-chip-compact"><span class="store-dot" style="background-color: #FC2779;"></span>Nykaa</a>
-              <a href="#/search/Meesho" class="store-chip-compact"><span class="store-dot" style="background-color: #E91E63;"></span>Meesho</a>
-              <a href="#/search/Tata%20CLiQ" class="store-chip-compact"><span class="store-dot" style="background-color: #0F172A;"></span>Tata CLiQ</a>
-              <a href="#/search/IndiaMART" class="store-chip-compact"><span class="store-dot" style="background-color: #00A699;"></span>IndiaMART</a>
-              <a href="#/search/Myntra" class="store-chip-compact"><span class="store-dot" style="background-color: #FF3F6C;"></span>Myntra</a>
-              <a href="#/search/Snapdeal" class="store-chip-compact"><span class="store-dot" style="background-color: #E40046;"></span>Snapdeal</a>
+          <div id="homeShuffleViewport" class="hg-deals-viewport" tabindex="0">
+            <div class="hg-deals-grid">
+              <div class="hg-deal-skeleton"></div>
+              <div class="hg-deal-skeleton"></div>
+              <div class="hg-deal-skeleton"></div>
+              <div class="hg-deal-skeleton"></div>
             </div>
           </div>
-        </section>
-      </div>
-
-      <!-- Trust Badges Bar -->
-      <section class="home-trust-bar">
-        <div class="trust-bar-item">
-          <span class="trust-bar-icon" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
-          </span>
-          <span>Direct official retailer links only</span>
         </div>
-        <div class="trust-bar-item">
-          <span class="trust-bar-icon" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          </span>
-          <span>Zero accessories or fake spam</span>
+      </section>
+
+      <!-- 3. Browse by Category -->
+      <section class="hg-section hg-section-muted" aria-label="Browse by category">
+        <div class="hg-container">
+          <div class="hg-section-head">
+            <div>
+              <h2 class="hg-section-title">Browse by category</h2>
+              <p class="hg-section-sub">Jump directly into price comparisons for popular categories.</p>
+            </div>
+          </div>
+
+          <div class="hg-category-grid">
+            ${CATEGORY_ITEMS.map(cat => `
+              <a href="${cat.href}" class="hg-category-tile">
+                <span class="hg-category-icon" aria-hidden="true">${cat.icon}</span>
+                <span class="hg-category-name">${escapeHtml(cat.label)}</span>
+                <svg class="hg-category-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+              </a>
+            `).join('')}
+          </div>
         </div>
-        <div class="trust-bar-item">
-          <span class="trust-bar-icon" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-          </span>
-          <span>24/7 price drop tracking &amp; alerts</span>
+      </section>
+
+      <!-- 4. Connected Retailers Directory -->
+      <section class="hg-section" aria-label="Connected retailers">
+        <div class="hg-container">
+          <div class="hg-section-head">
+            <div>
+              <h2 class="hg-section-title">12 connected Indian retailers</h2>
+              <p class="hg-section-sub">Every search checks real public listings directly from these stores.</p>
+            </div>
+          </div>
+
+          <div class="hg-retailer-grid">
+            ${RETAILER_ITEMS.map(store => `
+              <a href="#/search/${encodeURIComponent(store.query)}" class="hg-retailer-tile">
+                <span class="hg-retailer-dot" style="background-color:${store.color};" aria-hidden="true"></span>
+                <span class="hg-retailer-name">${escapeHtml(store.name)}</span>
+              </a>
+            `).join('')}
+          </div>
         </div>
       </section>
     </div>
   `;
 
-  // Initialize starfield & 3D ring
-  initStarfield(container);
-  initPerspectiveRing(container, []);
-
-  // Explore deals button smooth scroll
-  container.querySelector('#vxExploreDealsBtn')?.addEventListener('click', () => {
-    container.querySelector('#homeLiveDeals')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  });
-
-  // Search form submission handler
+  // Search form handlers
   const form = container.querySelector('#homeSearchForm');
   const input = container.querySelector('#homeSearchInput');
   const clearBtn = container.querySelector('#homeSearchClear');
 
   if (input && clearBtn) {
     input.addEventListener('input', () => {
-      clearBtn.style.display = input.value.trim() ? 'flex' : 'none';
+      clearBtn.style.display = input.value.trim() ? 'inline-flex' : 'none';
     });
     clearBtn.addEventListener('click', () => {
       input.value = '';
@@ -304,7 +258,6 @@ export async function renderHomePage(container) {
     }
   });
 
-  // Trending pills click handlers
   container.querySelectorAll('.trend-pill').forEach(btn => {
     btn.addEventListener('click', () => {
       const q = btn.getAttribute('data-query');
@@ -314,304 +267,102 @@ export async function renderHomePage(container) {
     });
   });
 
-  // Fetch real cached featured products from /api/featured
+  // Load real cached featured deals
   const viewport = container.querySelector('#homeShuffleViewport');
-  const browserGrid = container.querySelector('#vxBrowserGrid');
+  const prevBtn = container.querySelector('#shufflePrevBtn');
+  const nextBtn = container.querySelector('#shuffleNextBtn');
 
   try {
     const data = await fetchFeaturedProducts();
     currentProducts = Array.isArray(data.products) && data.products.length > 0 ? data.products : [];
 
-    // Populate Browser Mock Grid + Upgrade 3D Ring Cards with real live deals
-    renderBrowserMockGrid(browserGrid, currentProducts);
-    if (currentProducts.length > 0) {
-      initPerspectiveRing(container, currentProducts);
-    }
-
     if (!viewport) return;
 
     if (currentProducts.length === 0) {
       viewport.innerHTML = `
-        <div class="shuffle-empty-state">
-          <p>Live prices are temporarily unavailable, please try again shortly.</p>
+        <div class="hg-empty-state">
+          <p>Live prices are temporarily unavailable. Use the search bar above to fetch real-time offers across stores.</p>
         </div>
       `;
+      if (prevBtn) prevBtn.disabled = true;
+      if (nextBtn) nextBtn.disabled = true;
       return;
     }
 
-    renderShuffleCards(viewport);
-    startRotationTimer(viewport);
+    renderDealsGrid(viewport);
 
-    // Prev / Next buttons (reset auto-rotation timer so it doesn't race with clicks)
-    container.querySelector('#shufflePrevBtn')?.addEventListener('click', () => {
-      currentIndex = (currentIndex - 1 + currentProducts.length) % currentProducts.length;
-      renderShuffleCards(viewport);
-      startRotationTimer(viewport);
+    const totalPages = () => Math.max(1, Math.ceil(currentProducts.length / getPageSize()));
+    const updatePagerState = () => {
+      const multi = totalPages() > 1;
+      if (prevBtn) prevBtn.disabled = !multi;
+      if (nextBtn) nextBtn.disabled = !multi;
+    };
+    updatePagerState();
+
+    prevBtn?.addEventListener('click', () => {
+      const pages = totalPages();
+      currentPage = (currentPage - 1 + pages) % pages;
+      renderDealsGrid(viewport);
     });
 
-    container.querySelector('#shuffleNextBtn')?.addEventListener('click', () => {
-      currentIndex = (currentIndex + 1) % currentProducts.length;
-      renderShuffleCards(viewport);
-      startRotationTimer(viewport);
+    nextBtn?.addEventListener('click', () => {
+      const pages = totalPages();
+      currentPage = (currentPage + 1) % pages;
+      renderDealsGrid(viewport);
     });
-
-    // Pause on hover or touch
-    viewport.addEventListener('mouseenter', () => { isPaused = true; });
-    viewport.addEventListener('mouseleave', () => { isPaused = false; });
-    viewport.addEventListener('touchstart', () => { isPaused = true; }, { passive: true });
-    viewport.addEventListener('touchend', () => { isPaused = false; }, { passive: true });
-
-  } catch (err) {
-    renderBrowserMockGrid(browserGrid, []);
+  } catch {
     if (viewport) {
       viewport.innerHTML = `
-        <div class="shuffle-empty-state">
-          <p>Live prices are temporarily unavailable, please try again shortly.</p>
+        <div class="hg-empty-state">
+          <p>Live prices are temporarily unavailable. Please try again shortly.</p>
         </div>
       `;
     }
+    if (prevBtn) prevBtn.disabled = true;
+    if (nextBtn) nextBtn.disabled = true;
   }
 }
 
-function initStarfield(container) {
-  const makeStars = (el, count, blur, aMin, aMax) => {
-    if (!el) return;
-    const s = [];
-    for (let i = 0; i < count; i++) {
-      const alpha = (aMin + Math.random() * (aMax - aMin)).toFixed(3);
-      s.push(`${(Math.random() * 100).toFixed(2)}% ${(Math.random() * 100).toFixed(2)}% ${blur}px 0 rgba(255,255,255,${alpha})`);
-    }
-    el.style.boxShadow = s.join(',');
-  };
-  makeStars(container.querySelector('#vxStA'), 110, 0, 0.06, 0.32);
-  makeStars(container.querySelector('#vxStB'), 16, 1.2, 0.35, 0.72);
-}
+function renderDealsGrid(viewport) {
+  if (!viewport || currentProducts.length === 0) return;
 
-function renderBrowserMockGrid(gridEl, products) {
-  if (!gridEl) return;
-  if (!products || products.length === 0) {
-    gridEl.innerHTML = `
-      <div class="vx-pgempty">
-        Live prices are temporarily unavailable, please try again shortly.
-      </div>
-    `;
-    return;
+  const pageSize = getPageSize();
+  const totalPages = Math.max(1, Math.ceil(currentProducts.length / pageSize));
+  const safePage = currentPage % totalPages;
+  const start = safePage * pageSize;
+  const slice = [];
+
+  for (let i = 0; i < Math.min(pageSize, currentProducts.length); i++) {
+    slice.push(currentProducts[(start + i) % currentProducts.length]);
   }
 
-  gridEl.innerHTML = products.slice(0, 4).map(p => {
+  const cardsHtml = slice.map(p => {
+    const detailUrl = buildProductDetailUrl(p);
     const safeImg = sanitizeImageUrl(p.image);
     const title = escapeHtml(p.name || 'Product');
     const store = escapeHtml(p.store || 'Verified Store');
     const price = formatPrice(p.lowestPrice ?? p.price);
-    const detailUrl = buildProductDetailUrl(p);
+    const savingsText = p.savings > 0 ? `Save ${formatPrice(p.savings)}` : '';
 
     return `
-      <a href="${detailUrl}" class="vx-pgcard">
-        <div class="vx-pgph">
+      <a href="${detailUrl}" class="hg-deal-card">
+        <div class="hg-deal-media">
           ${safeImg
             ? `<img src="${escapeHtml(safeImg)}" alt="${title}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none';">`
-            : ''}
-          <span class="vx-pgtag">${store}</span>
+            : '<span class="hg-deal-noimg">No image</span>'}
         </div>
-        <b>${title}</b>
-        <i>${store}</i>
-        <s>${price}</s>
+        <div class="hg-deal-body">
+          <div class="hg-deal-store">${store}</div>
+          <h3 class="hg-deal-title" title="${title}">${title}</h3>
+          <div class="hg-deal-price-row">
+            <span class="hg-deal-price">${price}</span>
+            ${savingsText ? `<span class="hg-deal-savings">${escapeHtml(savingsText)}</span>` : ''}
+          </div>
+          <span class="hg-deal-cta">Compare offers</span>
+        </div>
       </a>
     `;
   }).join('');
-}
 
-function buildRingCardInner(item, idx) {
-  if (item && item.name) {
-    const safeImg = sanitizeImageUrl(item.image);
-    const title = escapeHtml(item.name);
-    const store = escapeHtml(item.store || 'Verified Store');
-    const price = formatPrice(item.lowestPrice ?? item.price);
-    const palette = idx % 2 === 0
-      ? 'linear-gradient(168deg,#0a2a4a,#0d3a63 55%,#08192b)'
-      : 'linear-gradient(168deg,#1a1026,#2d123a 55%,#0c1322)';
-
-    return `
-      <div class="vx-card-fill" style="background:${palette}">
-        <div class="vx-card-ph">
-          ${safeImg ? `<img src="${escapeHtml(safeImg)}" alt="" loading="eager" referrerpolicy="no-referrer" onerror="this.style.display='none';">` : ''}
-          <div class="vx-card-scrim"></div>
-        </div>
-        <div class="vx-card-meta">
-          <span class="vx-card-tag">${store}</span>
-          <div class="vx-card-title">${title}</div>
-          <div class="vx-card-price">${price}</div>
-        </div>
-      </div>
-      <div class="vx-card-edge"></div>
-    `;
-  }
-
-  const f = HAGGLE_RING_FEATURES[idx % HAGGLE_RING_FEATURES.length];
-  const gradients = [
-    'linear-gradient(168deg,#0a2a4a,#0d3a63 55%,#08192b)',
-    'linear-gradient(158deg,#4a0c80 0%,#7a16a6 45%,#22103c 100%)',
-    'linear-gradient(168deg,#061c2e,#007BA7 70%,#04121f)',
-    'linear-gradient(168deg,#2a0922,#6e1142 65%,#120816)',
-    'linear-gradient(168deg,#111827,#1e293b 60%,#0a0f1d)',
-    'linear-gradient(168deg,#0c2438,#164e63 65%,#081624)'
-  ];
-  return `
-    <div class="vx-card-fill" style="background:${gradients[idx % gradients.length]}">
-      <div class="vx-card-feature">
-        <span class="vx-card-tag">${escapeHtml(f.tag)}</span>
-        <div class="vx-card-big">${escapeHtml(f.title)}</div>
-        <div class="vx-card-sub">${escapeHtml(f.sub)}</div>
-      </div>
-    </div>
-    <div class="vx-card-edge"></div>
-  `;
-}
-
-function initPerspectiveRing(container, products) {
-  const ring = container.querySelector('#vxRing');
-  const showcase = container.querySelector('#vxShowcase');
-  if (!ring || !showcase) return;
-
-  if (ringRafId) {
-    cancelAnimationFrame(ringRafId);
-    ringRafId = null;
-  }
-  if (resizeCleanup) {
-    resizeCleanup();
-    resizeCleanup = null;
-  }
-
-  ring.innerHTML = '';
-
-  const N = 37;
-  const R = 891;
-  const STEP = 360 / N;
-  const CULL = 42;
-  const SPEED = 1.9;
-  const mqReduce = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
-
-  const cards = [];
-  const sourceList = products && products.length > 0 ? products : HAGGLE_RING_FEATURES;
-
-  for (let i = 0; i < N; i++) {
-    const item = sourceList[i % sourceList.length];
-    const cardEl = document.createElement('div');
-    cardEl.className = 'vx-card';
-    if (item && item.name) {
-      const detailHref = buildProductDetailUrl(item);
-      cardEl.dataset.href = detailHref;
-      cardEl.setAttribute('role', 'link');
-      cardEl.setAttribute('tabindex', '0');
-      cardEl.setAttribute('aria-label', `${item.name} — ${formatPrice(item.lowestPrice ?? item.price)}`);
-      cardEl.addEventListener('click', () => {
-        window.location.hash = detailHref;
-      });
-    }
-    cardEl.innerHTML = buildRingCardInner(item, i);
-    ring.appendChild(cardEl);
-    cards.push(cardEl);
-  }
-
-  let phase = -2;
-  let last = performance.now();
-
-  const updateScale = () => {
-    const vw = showcase.clientWidth || window.innerWidth;
-    // Scale larger on mobile so 3D ring product cards and prices remain clearly readable
-    const scale = vw < 768
-      ? Math.min(1, Math.max(0.66, vw / 500))
-      : Math.min(1, vw / 1172);
-    showcase.style.setProperty('--vx-k', scale.toFixed(4));
-  };
-
-  const placeCards = () => {
-    for (let i = 0; i < cards.length; i++) {
-      const el = cards[i];
-      const a = ((i * STEP + phase) % 360 + 540) % 360 - 180;
-      if (Math.abs(a) > CULL) {
-        el.style.visibility = 'hidden';
-        continue;
-      }
-      el.style.visibility = 'visible';
-      const r = a * Math.PI / 180;
-      const co = Math.cos(r);
-      el.style.transform = `translate3d(${(R * Math.sin(r)).toFixed(3)}px,0,${(R * (1 - co)).toFixed(3)}px) rotateY(${(-a).toFixed(2)}deg)`;
-      el.style.filter = `brightness(${(0.84 + 0.5 * (1 / co - 1)).toFixed(4)})`;
-    }
-  };
-
-  const tick = (t) => {
-    if (!document.body.contains(ring)) {
-      ringRafId = null;
-      return;
-    }
-    const dt = Math.min((t - last) / 1000, 0.1);
-    last = t;
-    if (!mqReduce.matches) {
-      phase -= SPEED * dt;
-    }
-    placeCards();
-    ringRafId = requestAnimationFrame(tick);
-  };
-
-  const onVisChange = () => { last = performance.now(); };
-  window.addEventListener('resize', updateScale);
-  document.addEventListener('visibilitychange', onVisChange);
-  resizeCleanup = () => {
-    window.removeEventListener('resize', updateScale);
-    document.removeEventListener('visibilitychange', onVisChange);
-  };
-
-  updateScale();
-  placeCards();
-  ringRafId = requestAnimationFrame(tick);
-}
-
-function renderShuffleCards(viewport) {
-  if (!viewport || currentProducts.length === 0) return;
-
-  const visibleCount = 1;
-  const cardsToDisplay = [];
-
-  for (let i = 0; i < visibleCount; i++) {
-    const item = currentProducts[(currentIndex + i) % currentProducts.length];
-    cardsToDisplay.push(item);
-  }
-
-  const cardsHtml = cardsToDisplay.map((p, idx) => {
-    const detailUrl = buildProductDetailUrl(p);
-    const safeImg = sanitizeImageUrl(p.image);
-
-    return `
-      <div class="shuffle-product-card ${idx === 0 ? 'slide-active' : ''}">
-        <a href="${detailUrl}" class="shuffle-card-link">
-          <div class="shuffle-img-wrap">
-            <img src="${escapeHtml(safeImg)}" alt="${escapeHtml(p.name)}" class="shuffle-img" loading="eager" onerror="this.onerror=null; this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%22200%22 height=%22200%22 viewBox=%220 0 200 200%22><rect fill=%22%231A1A20%22 width=%22200%22 height=%22200%22/><text fill=%22%239A9AA8%22 font-family=%22sans-serif%22 font-size=%2214%22 dy=%2210.5%22 font-weight=%22bold%22 x=%2250%25%22 y=%2250%25%22 text-anchor=%22middle%22>Product</text></svg>';" />
-            <span class="shuffle-store-tag">${escapeHtml(p.store || 'Verified Store')}</span>
-          </div>
-          <div class="shuffle-card-body">
-            <h4 class="shuffle-card-title" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</h4>
-            <div class="shuffle-price-row">
-              <span class="shuffle-price">${formatPrice(p.lowestPrice ?? p.price)}</span>
-              ${p.savings > 0 ? `<span class="shuffle-savings">Save ${formatPrice(p.savings)}</span>` : ''}
-            </div>
-            <span class="shuffle-action-btn">Compare Stores \u2197</span>
-          </div>
-        </a>
-      </div>
-    `;
-  }).join('');
-
-  viewport.innerHTML = `<div class="shuffle-cards-track">${cardsHtml}</div>`;
-}
-
-function startRotationTimer(viewport) {
-  if (rotationTimer) clearInterval(rotationTimer);
-  rotationTimer = setInterval(() => {
-    if (!isPaused && currentProducts.length > 1) {
-      currentIndex = (currentIndex + 1) % currentProducts.length;
-      renderShuffleCards(viewport);
-    }
-  }, 4000);
+  viewport.innerHTML = `<div class="hg-deals-grid">${cardsHtml}</div>`;
 }

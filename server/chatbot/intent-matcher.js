@@ -9,10 +9,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { searchHaggleCatalog, formatProductReply } from './catalog-lookup.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : path.join(__dirname, '../../data');
+import { resolveDataDir } from '../data-dir.js';
+
+const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 const trendingPath = path.join(DATA_DIR, 'trending.json');
 
 function getTrending() {

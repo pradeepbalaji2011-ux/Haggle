@@ -16,7 +16,7 @@ import express from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import {
   normalizeEmail,
   getAllUsers,
@@ -154,7 +154,7 @@ export function verifySessionToken(token) {
 /**
  * Express middleware to authenticate session
  */
-export function requireAuth(req, res, next) {
+export async function requireAuth(req, res, next) {
   const authHeader = req.headers['authorization'] || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
 
@@ -167,8 +167,19 @@ export function requireAuth(req, res, next) {
     return res.status(401).json({ error: 'Session expired or invalid. Please log in again.' });
   }
 
-  req.userId = decoded.id;
-  next();
+  try {
+    const user = await getUserById(decoded.id);
+    if (!user) {
+      return res.status(401).json({ error: 'Session expired or invalid. Please log in again.' });
+    }
+    if ((decoded.tv || 0) !== (user.tokenVersion || 0)) {
+      return res.status(401).json({ error: 'Session expired due to a password change. Please log in again.' });
+    }
+    req.userId = user.id;
+    next();
+  } catch {
+    return res.status(500).json({ error: 'Authentication check failed.' });
+  }
 }
 
 // ─── Auth Routes ───────────────────────────────────────────────────────────────
@@ -188,12 +199,12 @@ router.post('/register', async (req, res) => {
     }
 
     const cleanEmail = normalizeEmail(email);
-    if (!cleanEmail || !cleanEmail.includes('@')) {
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.length > 254) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
 
-    if (password.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+    if (password.length < 6 || password.length > 128) {
+      return res.status(400).json({ error: 'Password must be between 6 and 128 characters long.' });
     }
 
     const existingUser = await getUserByEmail(cleanEmail);
@@ -210,7 +221,7 @@ router.post('/register', async (req, res) => {
       passwordHash
     });
 
-    const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
+    const token = jwt.sign({ id: user.id, email: user.email, tv: user.tokenVersion || 0 }, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
 
     res.json({
       success: true,
@@ -250,13 +261,22 @@ router.post('/login', async (req, res) => {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
 
+    if (password.length > 128) {
+      return res.status(400).json({ error: 'Email and password are required.' });
+    }
+
     const cleanEmail = normalizeEmail(email);
     const rateLimitKey = `${cleanEmail}|${ip}`;
+    const emailRateKey = `acct|${cleanEmail}`;
 
-    // 1. Check Rate Limiting
+    // 1. Check Rate Limiting (per email+IP and looser per-account guard against IP rotation)
     const rateCheck = checkLoginRateLimit(rateLimitKey);
     if (!rateCheck.allowed) {
       return res.status(429).json({ error: rateCheck.error });
+    }
+    const acctRecord = loginAttempts.get(emailRateKey);
+    if (acctRecord && Date.now() < acctRecord.resetAt && acctRecord.count >= 15) {
+      return res.status(429).json({ error: 'Too many failed login attempts for this account. Please try again later.' });
     }
 
     // 2. Lookup user by normalized email
@@ -269,13 +289,15 @@ router.post('/login', async (req, res) => {
 
     if (!user || !passwordMatch) {
       recordFailedLogin(rateLimitKey);
+      recordFailedLogin(emailRateKey);
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
     // Reset rate limiter on successful authentication
     resetLoginAttempts(rateLimitKey);
+    resetLoginAttempts(emailRateKey);
 
-    const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
+    const token = jwt.sign({ id: user.id, email: user.email, tv: user.tokenVersion || 0 }, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
     const wishlist = await getWishlist(user.id);
 
     res.json({
@@ -326,6 +348,9 @@ export async function handleMeEndpoint(req, res) {
     if (!user) {
       return res.status(404).json({ error: 'User account not found' });
     }
+    if ((decoded.tv || 0) !== (user.tokenVersion || 0)) {
+      return res.status(401).json({ error: 'Session expired due to a password change. Please log in again.' });
+    }
 
     const wishlist = await getWishlist(user.id);
 
@@ -364,16 +389,19 @@ router.put('/profile', requireAuth, async (req, res) => {
       updates.name = name.trim();
     }
 
-    if (newPassword) {
-      if (!currentPassword) {
+    if (newPassword !== undefined && newPassword !== '') {
+      if (typeof newPassword !== 'string' || typeof currentPassword !== 'string' || !currentPassword) {
         return res.status(400).json({ error: 'Current password is required to set a new password.' });
+      }
+      if (currentPassword.length > 128) {
+        return res.status(400).json({ error: 'Wrong password' });
       }
       const match = await bcrypt.compare(currentPassword, user.passwordHash || user.password || '');
       if (!match) {
         return res.status(400).json({ error: 'Wrong password' });
       }
-      if (newPassword.length < 8) {
-        return res.status(400).json({ error: 'New password must be at least 8 characters long.' });
+      if (newPassword.length < 8 || newPassword.length > 128) {
+        return res.status(400).json({ error: 'New password must be between 8 and 128 characters long.' });
       }
       if (!/[a-zA-Z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
         return res.status(400).json({ error: 'New password must contain at least one letter and one number.' });
@@ -419,6 +447,20 @@ router.post('/logout', (_req, res) => {
 // In-memory OTP cooldown tracker (email → timestamp of last OTP send)
 const otpCooldowns = new Map();
 const OTP_COOLDOWN_MS = 60 * 1000; // 60 seconds
+const MAX_TRACKED_COOLDOWNS = 2000;
+
+function recordOtpCooldown(emailKey, timestamp) {
+  if (otpCooldowns.size >= MAX_TRACKED_COOLDOWNS) {
+    for (const [k, t] of otpCooldowns.entries()) {
+      if (timestamp - t >= OTP_COOLDOWN_MS) otpCooldowns.delete(k);
+    }
+    if (otpCooldowns.size >= MAX_TRACKED_COOLDOWNS) {
+      const oldest = otpCooldowns.keys().next().value;
+      if (oldest !== undefined) otpCooldowns.delete(oldest);
+    }
+  }
+  otpCooldowns.set(emailKey, timestamp);
+}
 
 /**
  * POST /api/auth/forgot-password
@@ -436,21 +478,32 @@ router.post('/forgot-password', otpRateLimiter, async (req, res) => {
     }
 
     const cleanEmail = normalizeEmail(email);
-    if (!cleanEmail || !cleanEmail.includes('@')) {
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return res.json(GENERIC_RESPONSE);
     }
 
-    // Check cooldown (60 seconds between resend requests)
+    // Track cooldown uniformly for both registered and unregistered emails to prevent enumeration
     const lastSent = otpCooldowns.get(cleanEmail);
     const now = Date.now();
     if (lastSent && now - lastSent < OTP_COOLDOWN_MS) {
       const waitSecs = Math.ceil((OTP_COOLDOWN_MS - (now - lastSent)) / 1000);
       return res.status(429).json({ error: `Please wait ${waitSecs} seconds before requesting another OTP.` });
     }
+    recordOtpCooldown(cleanEmail, now);
+
+    // If email service is not configured globally, return 503 before user lookup (no enumeration)
+    if (!isMailerConfigured()) {
+      console.error('[auth] Cannot send OTP email: neither GMAIL_WEBHOOK_URL nor EMAIL_USER/EMAIL_PASS is configured.');
+      return res.status(503).json({
+        success: false,
+        emailConfigured: false,
+        error: 'Email service is not configured yet on the server. Please contact support.'
+      });
+    }
 
     const user = await getUserByEmail(cleanEmail);
     if (!user) {
-      // Still return generic response — don't reveal if email exists
+      // Return generic response — don't reveal if email exists
       return res.json(GENERIC_RESPONSE);
     }
 
@@ -458,31 +511,21 @@ router.post('/forgot-password', otpRateLimiter, async (req, res) => {
     const otp = String(crypto.randomInt(100000, 999999));
 
     // Hash the OTP — never store plaintext
-    const otpHash = await bcrypt.hash(otp, 8); // lower rounds = faster for OTP
+    const otpHash = await bcrypt.hash(otp, 8);
     const expiresAt = new Date(now + 10 * 60 * 1000).toISOString(); // 10 minutes
 
     storeOtpForUser(cleanEmail, otpHash, expiresAt);
-    otpCooldowns.set(cleanEmail, now);
 
-    // Send OTP email and log clearly if delivery fails
-    if (!isMailerConfigured()) {
-      console.error(`[auth] Cannot send OTP email to ${cleanEmail}: neither GMAIL_WEBHOOK_URL nor EMAIL_USER/EMAIL_PASS is configured.`);
-      return res.status(503).json({
-        success: false,
-        emailConfigured: false,
-        error: 'Email service is not configured yet on the server. Please try WhatsApp verification or contact support.'
+    // Dispatch email without leaking delivery status to prevent account enumeration
+    sendMail(cleanEmail, 'Your Haggle password reset code', getOtpEmailHtml(otp))
+      .then(delivered => {
+        if (!delivered) {
+          console.error('[auth] OTP email delivery failed. Check Gmail App Password / GMAIL_WEBHOOK_URL.');
+        }
+      })
+      .catch(() => {
+        console.error('[auth] OTP email delivery error.');
       });
-    }
-
-    const delivered = await sendMail(cleanEmail, 'Your Haggle password reset code', getOtpEmailHtml(otp));
-    if (!delivered) {
-      console.error(`[auth] OTP email delivery failed for ${cleanEmail}. Check Gmail App Password / GMAIL_WEBHOOK_URL.`);
-      return res.status(502).json({
-        success: false,
-        emailConfigured: true,
-        error: 'Could not deliver the OTP email right now. Please try again, use another email, or try WhatsApp verification.'
-      });
-    }
 
     return res.json(GENERIC_RESPONSE);
   } catch (err) {
@@ -507,7 +550,8 @@ async function sendWhatsAppOtp(phoneDigits, otp) {
   const waPhoneId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
   const waTemplateName = (process.env.WHATSAPP_TEMPLATE_NAME || '').trim();
   const waTemplateLang = (process.env.WHATSAPP_TEMPLATE_LANG || 'en_US').trim();
-  const waApiVersion = (process.env.WHATSAPP_API_VERSION || 'v20.0').trim();
+  const rawVersion = (process.env.WHATSAPP_API_VERSION || 'v20.0').trim();
+  const waApiVersion = /^v\d{1,2}\.\d$/.test(rawVersion) ? rawVersion : 'v20.0';
 
   if (waToken && waPhoneId) {
     const endpoint = `https://graph.facebook.com/${waApiVersion}/${waPhoneId}/messages`;
@@ -603,9 +647,16 @@ router.get('/whatsapp-status', (_req, res) => {
 
 /**
  * POST /api/auth/forgot-password-whatsapp
- * Sends a 6-digit password reset OTP to the user's WhatsApp number.
+ * Sends a 6-digit password reset OTP ONLY to the verified phone number linked to the user's account.
+ * Never sends an account's reset OTP to an arbitrary user-supplied phone number.
  */
 router.post('/forgot-password-whatsapp', otpRateLimiter, async (req, res) => {
+  const GENERIC_WA_RESPONSE = {
+    success: true,
+    channel: 'whatsapp',
+    message: 'If this email has a matching verified WhatsApp number on file, an OTP has been sent.'
+  };
+
   try {
     const { email, phone } = req.body || {};
     const digits = String(phone || '').replace(/\D/g, '');
@@ -613,38 +664,45 @@ router.post('/forgot-password-whatsapp', otpRateLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Please enter a valid mobile number with country code (e.g. 919876543210).' });
     }
 
-    const cleanEmail = email ? normalizeEmail(email) : '';
+    const hasMeta = Boolean((process.env.WHATSAPP_TOKEN || '').trim() && (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim());
+    const hasCallMeBot = Boolean((process.env.CALLMEBOT_APIKEY || '').trim());
+    if (!hasMeta && !hasCallMeBot) {
+      return res.status(503).json({
+        success: false,
+        whatsappConfigured: false,
+        error: 'WhatsApp OTP gateway is not configured on the server yet.'
+      });
+    }
+
+    const cleanEmail = (typeof email === 'string' && email) ? normalizeEmail(email) : '';
     const user = cleanEmail ? await getUserByEmail(cleanEmail) : null;
 
-    if (!user) {
-      return res.status(404).json({ error: 'Please enter the registered email address linked to your account first.' });
+    // Require an exact match against a verified phone number saved on the user's account
+    const registeredDigits = user && user.phone && user.phoneVerified === true
+      ? String(user.phone).replace(/\D/g, '')
+      : '';
+    const bufA = Buffer.from(digits);
+    const bufB = Buffer.from(registeredDigits);
+    const phonesMatch = registeredDigits.length >= 10 &&
+      bufA.length === bufB.length &&
+      crypto.timingSafeEqual(bufA, bufB);
+
+    if (!user || !phonesMatch) {
+      return res.json(GENERIC_WA_RESPONSE);
     }
 
     const otp = String(crypto.randomInt(100000, 999999));
     const otpHash = await bcrypt.hash(otp, 8);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
-    const waResult = await sendWhatsAppOtp(digits, otp);
-    if (!waResult.ok) {
-      if (!waResult.configured) {
-        return res.status(503).json({
-          success: false,
-          whatsappConfigured: false,
-          error: 'WhatsApp OTP gateway is not configured on the server yet. Set WHATSAPP_TOKEN + WHATSAPP_PHONE_NUMBER_ID (Meta Cloud API) or CALLMEBOT_APIKEY in your environment variables.'
-        });
-      }
-      return res.status(502).json({
-        success: false,
-        error: 'Could not send WhatsApp OTP right now. Please try again or use email verification.'
-      });
+    const waResult = await sendWhatsAppOtp(registeredDigits, otp);
+    if (waResult.ok) {
+      storeOtpForUser(cleanEmail, otpHash, expiresAt);
+    } else {
+      console.warn('[whatsapp] OTP delivery failed for verified account.');
     }
 
-    storeOtpForUser(cleanEmail, otpHash, expiresAt);
-    return res.json({
-      success: true,
-      channel: 'whatsapp',
-      message: `A 6-digit OTP has been sent to WhatsApp (+${digits}).`
-    });
+    return res.json(GENERIC_WA_RESPONSE);
   } catch (err) {
     console.error('WhatsApp OTP error:', err);
     return res.status(500).json({ error: 'Could not send WhatsApp OTP. Please try again.' });
@@ -712,18 +770,18 @@ router.post('/reset-password', otpRateLimiter, async (req, res) => {
   try {
     const { resetToken, newPassword, confirmPassword } = req.body || {};
 
-    if (!resetToken || !newPassword) {
+    if (!resetToken || typeof resetToken !== 'string' || !newPassword || typeof newPassword !== 'string') {
       return res.status(400).json({ error: 'Reset token and new password are required.' });
     }
 
     // Validate password
-    if (newPassword.length < 8) {
-      return res.status(400).json({ error: 'Password must be at least 8 characters long.' });
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      return res.status(400).json({ error: 'Password must be between 8 and 128 characters long.' });
     }
     if (!/[a-zA-Z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
       return res.status(400).json({ error: 'Password must contain at least one letter and one number.' });
     }
-    if (confirmPassword && newPassword !== confirmPassword) {
+    if (confirmPassword !== undefined && newPassword !== confirmPassword) {
       return res.status(400).json({ error: 'Passwords do not match.' });
     }
 
@@ -750,6 +808,11 @@ const diagnosticAttempts = new Map();
 function checkDiagnosticRateLimit(key) {
   const now = Date.now();
   const windowMs = 10 * 60 * 1000;
+  if (diagnosticAttempts.size > 500) {
+    for (const [k, v] of diagnosticAttempts.entries()) {
+      if (now > v.resetAt) diagnosticAttempts.delete(k);
+    }
+  }
   const existing = diagnosticAttempts.get(key);
   if (!existing || now > existing.resetAt) {
     diagnosticAttempts.set(key, { count: 1, resetAt: now + windowMs });
@@ -800,7 +863,8 @@ router.post('/diagnostic-email', async (req, res) => {
       return res.status(500).json({ ok: false, error: 'Email delivery failed across all channels.' });
     }
   } catch (err) {
-    return res.status(500).json({ ok: false, error: err.message });
+    console.error('[auth] Diagnostic email error:', err);
+    return res.status(500).json({ ok: false, error: 'Diagnostic email failed.' });
   }
 });
 

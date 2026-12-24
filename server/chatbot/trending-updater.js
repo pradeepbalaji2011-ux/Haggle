@@ -8,10 +8,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : path.join(__dirname, '../../data');
+import { resolveDataDir } from '../data-dir.js';
+
+const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 const trendingPath = path.join(DATA_DIR, 'trending.json');
 const priceHistoryPath = path.join(DATA_DIR, 'price_history.json');
 
@@ -25,30 +24,42 @@ const POPULAR_SEARCHES = [
 function readPriceHistory() {
   try {
     const raw = fs.readFileSync(priceHistoryPath, 'utf8');
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return {};
+    return [];
   }
 }
 
 function computeBiggestDrops(history) {
+  if (!Array.isArray(history) || history.length === 0) return [];
+  const grouped = new Map();
+  for (const rec of history) {
+    if (!rec || !rec.name || !Number.isFinite(Number(rec.price))) continue;
+    const key = String(rec.name).toLowerCase().trim();
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(rec);
+  }
+
   const drops = [];
-  for (const [productKey, records] of Object.entries(history)) {
-    if (!Array.isArray(records) || records.length < 2) continue;
-    const sorted = [...records].sort((a, b) => new Date(b.date) - new Date(a.date));
+  for (const [productKey, records] of grouped.entries()) {
+    if (records.length < 2) continue;
+    const sorted = [...records].sort(
+      (a, b) => new Date(b.recorded_at || b.date) - new Date(a.recorded_at || a.date)
+    );
     const latest = sorted[0];
-    const weekAgo = sorted.find(r => {
-      const d = new Date(r.date);
-      return (Date.now() - d.getTime()) > 5 * 24 * 60 * 60 * 1000;
-    });
-    if (latest && weekAgo && weekAgo.price > latest.price) {
-      const drop = weekAgo.price - latest.price;
-      const pct = Math.round((drop / weekAgo.price) * 100);
+    const earlier = sorted.find(r => {
+      const ts = new Date(r.recorded_at || r.date).getTime();
+      return Number.isFinite(ts) && (Date.now() - ts) > 24 * 60 * 60 * 1000;
+    }) || sorted[sorted.length - 1];
+    if (latest && earlier && Number(earlier.price) > Number(latest.price)) {
+      const drop = Number(earlier.price) - Number(latest.price);
+      const pct = Math.round((drop / Number(earlier.price)) * 100);
       if (pct >= 3) {
         drops.push({
           name: latest.name || productKey,
-          price: latest.price,
-          oldPrice: weekAgo.price,
+          price: Number(latest.price),
+          oldPrice: Number(earlier.price),
           drop,
           dropPercent: pct,
           store: latest.store || 'Various'

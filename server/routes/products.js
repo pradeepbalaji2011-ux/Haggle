@@ -143,32 +143,35 @@ router.get('/search', async (req, res) => {
  * Product detail page data: stores, price table, price history, specs
  */
 router.get('/detail', async (req, res) => {
-  const productId = String(req.query.productId || '').trim();
+  const productId = String(req.query.productId || '').trim().slice(0, 160);
   if (!productId) {
     return res.status(400).json({ error: 'A valid product ID is required.' });
   }
 
-  const detailCacheKey = `${productId}::${String(req.query.title || '').trim().toLowerCase()}`;
+  const cleanTitle = String(req.query.title || '').trim().slice(0, 240);
+  const detailCacheKey = `${productId}::${cleanTitle.toLowerCase()}`;
   const cached = detailCache.get(detailCacheKey);
   if (cached && Date.now() - cached.time < ttlSeconds() * 1000) {
     return res.json({ ...cached.data, cached: true });
   }
 
   try {
-    const rawBuyUrl = typeof req.query.buyUrl === 'string' ? req.query.buyUrl.trim() : '';
+    const rawBuyUrl = typeof req.query.buyUrl === 'string' ? req.query.buyUrl.trim().slice(0, 2048) : '';
     const cleanBuyUrl = /^https?:\/\//i.test(rawBuyUrl) ? rawBuyUrl : '';
+    const rawImage = typeof req.query.image === 'string' ? req.query.image.trim().slice(0, 2048) : '';
+    const cleanImage = /^https?:\/\//i.test(rawImage) ? rawImage : '';
 
     const data = await getProductDetail(productId, {
-      title: req.query.title,
-      image: req.query.image,
+      title: cleanTitle,
+      image: cleanImage,
       rating: req.query.rating,
       reviews: req.query.reviews,
       price: req.query.price,
-      store: req.query.store,
+      store: String(req.query.store || '').trim().slice(0, 80),
       buyUrl: cleanBuyUrl,
-      brand: req.query.brand,
-      delivery: req.query.delivery,
-      pageToken: req.query.pageToken
+      brand: String(req.query.brand || '').trim().slice(0, 80),
+      delivery: String(req.query.delivery || '').trim().slice(0, 120),
+      pageToken: String(req.query.pageToken || '').trim().slice(0, 512)
     });
 
     // Record prices in background

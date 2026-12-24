@@ -36,7 +36,10 @@ const handleSetAlert = async (req, res) => {
     res.json({ success: true, alerts: updated });
   } catch (err) {
     console.error('Error setting price alert:', err);
-    res.status(400).json({ error: err.message || 'Failed to set price alert' });
+    const msg = (err.message === 'Invalid product ID' || err.message === 'Please enter a valid target price.')
+      ? err.message
+      : 'Failed to set price alert';
+    res.status(400).json({ error: msg });
   }
 };
 

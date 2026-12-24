@@ -323,6 +323,18 @@ function showAlert(box, msg) {
   box.style.display = 'block';
 }
 
+function safeExternalUrl(url) {
+  if (typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
 function buildWishlistMarkup(wishlist) {
   if (!wishlist || wishlist.length === 0) {
     return `
@@ -367,8 +379,9 @@ function buildWishlistMarkup(wishlist) {
       }
     }
 
-    const buyBtn = item.buyUrl
-      ? `<a href="${escapeHtml(item.buyUrl)}" target="_blank" rel="noopener sponsored" class="wishlist-buy-link">
+    const safeBuyUrl = safeExternalUrl(item.buyUrl);
+    const buyBtn = safeBuyUrl
+      ? `<a href="${escapeHtml(safeBuyUrl)}" target="_blank" rel="noopener sponsored" class="wishlist-buy-link">
            <span>Buy at ${escapeHtml(item.store || 'Retailer')}</span>
            <span aria-hidden="true">↗</span>
          </a>`
@@ -433,7 +446,7 @@ function buildAlertsMarkup(alerts) {
           </div>
         </div>
         <div class="alert-item-actions">
-          ${a.buyUrl ? `<a href="${escapeHtml(a.buyUrl)}" target="_blank" rel="noopener sponsored" class="alert-buy-btn">Buy at Store ↗</a>` : ''}
+          ${safeExternalUrl(a.buyUrl) ? `<a href="${escapeHtml(safeExternalUrl(a.buyUrl))}" target="_blank" rel="noopener sponsored" class="alert-buy-btn">Buy at Store ↗</a>` : ''}
           <button type="button" class="remove-alert-btn" data-id="${escapeHtml(prodId)}">Remove Alert</button>
         </div>
       </div>

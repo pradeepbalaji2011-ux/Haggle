@@ -31,21 +31,33 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, readdirSync, statSync } from 'node:fs';
+import { rateLimit } from 'express-rate-limit';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, '../../data');
+import { resolveDataDir } from '../data-dir.js';
+
+const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 const CACHE_DIR = path.join(DATA_DIR, 'img-cache');
 
 const router = express.Router();
 
 // ─── Tunables ──────────────────────────────────────────────────────────────────
 const MAX_BYTES = 5 * 1024 * 1024;          // 5 MB hard cap per image
-const FETCH_TIMEOUT_MS = 8000;              // 8s remote fetch timeout
+const FETCH_TIMEOUT_MS = 8000;              // 8s remote fetch timeout (headers + body)
 const MAX_REDIRECTS = 2;
 const MEM_CACHE_MAX = 400;                  // hot-image memory LRU
+const DISK_MAX_ENTRIES = 500;               // cap disk cache growth
 const DISK_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // evict disk entries after 30d
 const SEND_MAX_AGE = 'public, max-age=2592000, immutable'; // 30d browser cache
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif']);
+
+const imgRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 180,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many image requests.' }
+});
 
 // ─── Memory cache (LRU by insertion-order eviction) ────────────────────────────
 /** @type {Map<string, {buf: Buffer, contentType: string, etag: string, fetchedAt: number}>} */
@@ -106,9 +118,22 @@ function validateUrl(rawUrl) {
   return { ok: true, url };
 }
 
+function isBlockedIpv4(ip) {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  if (a === 10 || a === 127 || a === 0) return true;                       // private / loopback / this-network
+  if (a === 169 && b === 254) return true;                                 // link-local (cloud metadata)
+  if (a === 172 && b >= 16 && b <= 31) return true;                        // private
+  if (a === 192 && b === 168) return true;                                 // private
+  if (a === 100 && b >= 64 && b <= 127) return true;                       // CGNAT
+  if (a >= 224) return true;                                               // multicast / reserved
+  return false;
+}
+
 /**
  * Resolves hostname and ensures it is NOT a private/reserved IP.
- * Defends against DNS rebinding to internal ranges.
+ * Defends against DNS rebinding, IPv4-mapped IPv6 (dotted & hex), and NAT64 bypasses.
  */
 async function isPublicDnsHost(hostname) {
   try {
@@ -117,23 +142,31 @@ async function isPublicDnsHost(hostname) {
     for (const rec of records) {
       const ip = rec.address;
       if (net.isIPv4(ip)) {
-        const [a, b] = ip.split('.').map(Number);
-        if (a === 10 || a === 127 || a === 0) return false;                       // private / loopback / this-network
-        if (a === 169 && b === 254) return false;                                 // link-local (cloud metadata)
-        if (a === 172 && b >= 16 && b <= 31) return false;                        // private
-        if (a === 192 && b === 168) return false;                                 // private
-        if (a === 100 && b >= 64 && b <= 127) return false;                       // CGNAT
-        if (a >= 224) return false;                                               // multicast / reserved
+        if (isBlockedIpv4(ip)) return false;
       } else if (net.isIPv6(ip)) {
         const low = ip.toLowerCase();
         if (low === '::1' || low === '::') return false;                          // loopback / unspecified
         if (low.startsWith('fe80') || low.startsWith('fc') || low.startsWith('fd')) return false; // link-local / ULA
+        if (low.startsWith('64:ff9b:')) return false;                             // NAT64 embedded IPv4
         if (low.startsWith('::ffff:')) {
-          // IPv4-mapped — re-check the embedded IPv4
-          const v4 = low.split(':').pop();
-          if (net.isIPv4(v4)) {
-            const [a, b] = v4.split('.').map(Number);
-            if (a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return false;
+          const tail = low.slice(7);
+          if (net.isIPv4(tail)) {
+            if (isBlockedIpv4(tail)) return false;
+          } else {
+            // Hex IPv4-mapped form e.g. ::ffff:a9fe:a9fe or ::ffff:7f00:1
+            const segs = tail.split(':');
+            if (segs.length === 2) {
+              const hi = parseInt(segs[0], 16);
+              const lo = parseInt(segs[1], 16);
+              if (!Number.isNaN(hi) && !Number.isNaN(lo)) {
+                const v4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+                if (isBlockedIpv4(v4)) return false;
+              } else {
+                return false;
+              }
+            } else {
+              return false;
+            }
           }
         }
       }
@@ -156,36 +189,42 @@ function sniffImageType(buf) {
   if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) return 'image/png';
   if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) return 'image/gif';
   if (buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) return 'image/webp';
-  const head = buf.slice(0, 200).toString('utf8').toLowerCase();
-  if (head.includes('<svg')) return 'image/svg+xml';
   return null;
 }
 
-/** Fetch with hard timeout, returns the Response */
-async function timedFetch(url, refererOrigin, redirectMode) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  try {
-    return await fetch(url, {
-      method: 'GET',
-      redirect: redirectMode,
-      signal: controller.signal,
-      headers: {
-        // Spoof the retailer's own site as referer so hotlink protection passes
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
-        'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
-        'Accept-Language': 'en-IN,en;q=0.9',
-        ...(refererOrigin ? { 'Referer': refererOrigin } : {})
-      }
-    });
-  } finally {
-    clearTimeout(timer);
+/** Reads a Fetch Response body with a hard streaming byte cap */
+async function readBoundedBody(res, maxBytes) {
+  const declaredLen = Number(res.headers.get('content-length') || 0);
+  if (declaredLen > maxBytes) {
+    res.body?.cancel?.().catch(() => {});
+    throw new Error('too-large');
   }
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const ab = await res.arrayBuffer();
+    if (ab.byteLength === 0) throw new Error('empty-body');
+    if (ab.byteLength > maxBytes) throw new Error('too-large');
+    return Buffer.from(ab);
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      reader.cancel().catch(() => {});
+      throw new Error('too-large');
+    }
+    chunks.push(Buffer.from(value));
+  }
+  if (total === 0) throw new Error('empty-body');
+  return Buffer.concat(chunks, total);
 }
 
 /**
  * Downloads the image following up to MAX_REDIRECTS hops,
- * re-validating SSRF safety on every redirect.
+ * re-validating SSRF safety on every redirect and capping body size under one timeout.
  */
 async function fetchImageWithRedirects(rawUrl, depth = 0) {
   const check = validateUrl(rawUrl);
@@ -193,29 +232,51 @@ async function fetchImageWithRedirects(rawUrl, depth = 0) {
 
   if (!(await isPublicDnsHost(check.url.hostname))) throw new Error('blocked:private-dns');
 
-  const res = await timedFetch(check.url.toString(), check.url.origin + '/', depth === MAX_REDIRECTS ? 'error' : 'manual');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const res = await fetch(check.url.toString(), {
+      method: 'GET',
+      redirect: depth === MAX_REDIRECTS ? 'error' : 'manual',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+        'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+        'Accept-Language': 'en-IN,en;q=0.9',
+        'Referer': check.url.origin + '/'
+      }
+    });
 
-  if ([301, 302, 303, 307, 308].includes(res.status)) {
-    if (depth >= MAX_REDIRECTS) throw new Error('too-many-redirects');
-    const loc = res.headers.get('location');
-    if (!loc) throw new Error('redirect-no-location');
-    res.body?.cancel?.().catch(() => {});
-    const nextUrl = new URL(loc, check.url).toString();
-    return fetchImageWithRedirects(nextUrl, depth + 1);
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      if (depth >= MAX_REDIRECTS) throw new Error('too-many-redirects');
+      const loc = res.headers.get('location');
+      if (!loc) throw new Error('redirect-no-location');
+      res.body?.cancel?.().catch(() => {});
+      clearTimeout(timer);
+      const nextUrl = new URL(loc, check.url).toString();
+      return fetchImageWithRedirects(nextUrl, depth + 1);
+    }
+
+    if (!res.ok) {
+      res.body?.cancel?.().catch(() => {});
+      throw new Error(`upstream-${res.status}`);
+    }
+
+    const rawContentType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (rawContentType === 'image/svg+xml') {
+      res.body?.cancel?.().catch(() => {});
+      throw new Error('blocked:svg');
+    }
+
+    const buf = await readBoundedBody(res, MAX_BYTES);
+    const sniffed = sniffImageType(buf);
+    const effectiveType = sniffed || (ALLOWED_IMAGE_TYPES.has(rawContentType) ? rawContentType : null);
+    if (!effectiveType || !ALLOWED_IMAGE_TYPES.has(effectiveType)) throw new Error('not-an-image');
+
+    return { buf, contentType: effectiveType };
+  } finally {
+    clearTimeout(timer);
   }
-
-  if (!res.ok) throw new Error(`upstream-${res.status}`);
-
-  const contentType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-  const arrayBuf = await res.arrayBuffer();
-  if (arrayBuf.byteLength === 0) throw new Error('empty-body');
-  if (arrayBuf.byteLength > MAX_BYTES) throw new Error('too-large');
-
-  const buf = Buffer.from(arrayBuf);
-  const effectiveType = contentType.startsWith('image/') ? contentType : sniffImageType(buf);
-  if (!effectiveType || !effectiveType.startsWith('image/')) throw new Error('not-an-image');
-
-  return { buf, contentType: effectiveType };
 }
 
 // ─── Disk cache ────────────────────────────────────────────────────────────────
@@ -249,12 +310,30 @@ function readDiskCache(key) {
   }
 }
 
+function pruneDiskCacheIfNeeded() {
+  try {
+    const metas = readdirSync(CACHE_DIR).filter(f => f.endsWith('.meta.json'));
+    if (metas.length <= DISK_MAX_ENTRIES) return;
+    const dated = metas.map(m => {
+      const p = path.join(CACHE_DIR, m);
+      try { return { m, p, t: statSync(p).mtimeMs }; } catch { return null; }
+    }).filter(Boolean).sort((a, b) => a.t - b.t);
+    const excess = dated.length - DISK_MAX_ENTRIES;
+    for (let i = 0; i < excess; i++) {
+      const base = dated[i].p.replace(/\.meta\.json$/, '');
+      try { unlinkSync(dated[i].p); } catch {}
+      try { unlinkSync(base); } catch {}
+    }
+  } catch { /* best effort */ }
+}
+
 function writeDiskCache(key, buf, contentType) {
   ensureCacheDir();
   const file = path.join(CACHE_DIR, key);
   const metaFile = `${file}.meta.json`;
   const tmpFile = `${file}.${process.pid}.${Date.now()}.tmp`;
   try {
+    pruneDiskCacheIfNeeded();
     writeFileSync(tmpFile, buf);
     try { renameSync(tmpFile, file); } catch {
       // Windows lock fallback
@@ -334,10 +413,10 @@ const PLACEHOLDER_SVG = Buffer.from(
 
 // ─── Routes ────────────────────────────────────────────────────────────────────
 
-router.get('/', async (req, res) => {
+router.get('/', imgRateLimiter, async (req, res) => {
   const rawUrl = String(req.query.u || '').trim();
 
-  if (!rawUrl) {
+  if (!rawUrl || rawUrl.length > 2048) {
     return sendPlaceholder(res, 'missing-url');
   }
 
@@ -348,12 +427,15 @@ router.get('/', async (req, res) => {
 
   try {
     const entry = await resolveImage(rawUrl);
-    if (!entry) return sendPlaceholder(res, 'fetch-failed');
+    if (!entry || !ALLOWED_IMAGE_TYPES.has(entry.contentType)) {
+      return sendPlaceholder(res, 'fetch-failed');
+    }
 
     res.setHeader('Content-Type', entry.contentType);
     res.setHeader('Cache-Control', SEND_MAX_AGE);
     res.setHeader('ETag', `"${entry.etag}"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', 'sandbox');
     res.setHeader('Timing-Allow-Origin', '*');
 
     // Conditional request support

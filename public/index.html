@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#F8FAFC">
+  <meta name="theme-color" content="#FFFFFF">
   <meta name="description" content="Haggle — One search across India's top 12 shopping platforms. Real listings, real prices, direct links. No dummy results, no made-up reviews.">
 
   <title>Haggle — Search anything. Compare everywhere.</title>
   <link rel="icon" type="image/jpeg" href="/images/haggle-logo.jpg">
 
-  <!-- Google Fonts -->
+  <!-- Google Fonts: Plus Jakarta Sans (Display), DM Sans (Body), IBM Plex Mono (Prices/Data) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
 
-  <!-- Prevent theme flash: default to light theme unless user explicitly chose dark -->
+  <!-- Prevent theme flash: immediate synchronous execution before CSS renders -->
   <script>
     (function () {
       try {
@@ -22,6 +22,8 @@
         var theme = (saved === 'dark') ? 'dark' : 'light';
         document.documentElement.dataset.theme = theme;
         document.documentElement.setAttribute('data-theme', theme);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', theme === 'dark' ? '#0F1115' : '#FFFFFF');
       } catch (e) {
         document.documentElement.dataset.theme = 'light';
         document.documentElement.setAttribute('data-theme', 'light');
@@ -35,46 +37,54 @@
 </head>
 
 <body>
-  <!-- ================= HEADER (demo design) ================= -->
+  <!-- ================= HEADER ================= -->
   <header class="topbar">
     <div class="topbar-inner">
       <!-- Brand Logo -->
       <a href="#/" class="logo" aria-label="Haggle homepage">
-        <img src="/images/haggle-logo.jpg" alt="" class="logo-badge logo-badge-img" width="34" height="34" />
+        <img src="/images/haggle-logo.jpg" alt="" class="logo-badge logo-badge-img" width="32" height="32" />
         <span class="logo-text v4-logo-text">Haggle</span>
       </a>
 
       <!-- Center Header Search -->
       <form id="headerSearchForm" class="header-search" role="search">
-        <span class="header-search-icon" aria-hidden="true">⌕</span>
+        <span class="header-search-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        </span>
         <input
           id="headerSearchInput"
           type="search"
           class="header-search-input"
-          placeholder="Search any product — iPhone, TV, sneakers..."
+          placeholder="Search phones, laptops, TVs, shoes..."
           autocomplete="off"
           aria-label="Search any product"
         />
-        <button type="submit" class="header-search-submit">Haggle</button>
+        <button type="submit" class="header-search-submit">Search</button>
       </form>
 
       <!-- Right Header Actions -->
       <nav class="topbar-actions" aria-label="Main Navigation">
-        <a href="#/" class="top-action-link" data-nav="home"><span class="ta-icon" aria-hidden="true">⌂</span>Home</a>
-        <a href="#/deals" class="top-action-link" data-nav="deals"><span class="ta-icon ta-deals" aria-hidden="true">🔥</span>Deals</a>
-        <a href="#/alerts" class="top-action-link" data-nav="alerts"><span class="ta-icon" aria-hidden="true">🔔</span>Alerts</a>
-        <a href="#/wishlist" class="top-action-icon" aria-label="Your wishlist"><span class="ta-icon" aria-hidden="true">♡</span></a>
-        <button type="button" id="themeToggleBtn" class="theme-toggle-btn" aria-label="Switch to dark mode">
-          <span id="themeIcon" aria-hidden="true">🌙</span>
+        <a href="#/" class="top-action-link" data-nav="home">Home</a>
+        <a href="#/deals" class="top-action-link" data-nav="deals">Deals</a>
+        <a href="#/alerts" class="top-action-link" data-nav="alerts">Alerts</a>
+        <a href="#/wishlist" class="top-action-icon" aria-label="Your wishlist" title="Wishlist">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+        </a>
+        <button type="button" id="themeToggleBtn" class="theme-toggle-btn" aria-label="Switch to dark mode" title="Switch to dark mode">
+          <span id="themeIcon" aria-hidden="true">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </span>
         </button>
         <!-- Auth / Profile (single source of truth via /api/me) -->
         <div id="headerAuthContainer" class="header-auth-container"></div>
         <!-- Hamburger button (mobile only) -->
-        <button id="menuToggle" class="menu-toggle-btn" aria-label="Open navigation menu" aria-expanded="false" aria-controls="mobileNav">☰</button>
+        <button id="menuToggle" class="menu-toggle-btn" aria-label="Open navigation menu" aria-expanded="false" aria-controls="mobileNav">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
       </nav>
     </div>
 
-    <!-- Category strip (all pages, like the demo) -->
+    <!-- Category strip -->
     <nav id="categoryStrip" class="category-strip" aria-label="Browse categories">
       <div class="category-strip-inner">
         <a href="#/" class="strip-link" data-strip="all">All</a>
@@ -91,11 +101,11 @@
 
     <!-- Mobile Nav Dropdown -->
     <nav id="mobileNav" class="mobile-nav-dropdown" aria-label="Mobile Navigation">
-      <a href="#/" class="nav-link">⌂ Home</a>
-      <a href="#/deals" class="nav-link">🔥 Deals</a>
-      <a href="#/alerts" class="nav-link">🔔 Alerts</a>
-      <a href="#/wishlist" class="nav-link">♡ Wishlist</a>
-      <a href="#/contact" class="nav-link">✉ Contact</a>
+      <a href="#/" class="nav-link">Home</a>
+      <a href="#/deals" class="nav-link">Deals</a>
+      <a href="#/alerts" class="nav-link">Alerts</a>
+      <a href="#/wishlist" class="nav-link">Wishlist</a>
+      <a href="#/contact" class="nav-link">Contact</a>
     </nav>
   </header>
 
@@ -104,18 +114,18 @@
     <!-- Pages rendered here: Home, Search, Product, Profile -->
   </main>
 
-  <!-- ================= FOOTER (demo design) ================= -->
+  <!-- ================= FOOTER ================= -->
   <footer class="site-footer v4-footer">
     <div class="v4-footer-inner">
       <div class="v4-footer-brand">
         <a href="#/" class="logo footer-logo">
-          <img src="/images/haggle-logo.jpg" alt="" class="logo-badge logo-badge-img" width="34" height="34" />
+          <img src="/images/haggle-logo.jpg" alt="" class="logo-badge logo-badge-img" width="32" height="32" />
           <span class="logo-text v4-logo-text">Haggle</span>
         </a>
         <p class="v4-footer-tagline" id="footerTagline">
           One search across 12 major Indian platforms. Compare real offers, build genuine price history, and buy at the right moment.
         </p>
-        <a href="mailto:haggledeals26@gmail.com" class="v4-footer-support">✉ haggledeals26@gmail.com</a>
+        <a href="mailto:haggledeals26@gmail.com" class="v4-footer-support">haggledeals26@gmail.com</a>
       </div>
       <div class="v4-footer-platforms">
         <h4>CONNECTED PLATFORMS</h4>

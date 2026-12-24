@@ -6,13 +6,25 @@ import { proxyImg } from '../img.js';
  */
 
 const CHAT_CHIPS = [
-  { label: '🔥 Trending today', msg: "What's trending today?" },
-  { label: '💰 Best deals', msg: "What are the best deals right now?" },
-  { label: '✨ Phones under ₹20k', msg: 'Best smartphones under 20000' },
-  { label: '📈 Track a product', msg: "How do I track a product's price?" },
-  { label: '🤔 Should I buy now?', msg: "Should I buy now or wait?" },
-  { label: '🛍️ How to use Haggle', msg: 'How do I use Haggle?' }
+  { label: 'Trending today', msg: "What's trending today?" },
+  { label: 'Best deals', msg: "What are the best deals right now?" },
+  { label: 'Phones under \u20B920k', msg: 'Best smartphones under 20000' },
+  { label: 'Track a product', msg: "How do I track a product's price?" },
+  { label: 'Should I buy now?', msg: "Should I buy now or wait?" },
+  { label: 'How to use Haggle', msg: 'How do I use Haggle?' }
 ];
+
+const CHAT_ICONS = {
+  chat: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  close: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>',
+  bot: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>',
+  user: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
+  trash: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>',
+  volOn: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>',
+  volOff: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>',
+  mic: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>',
+  send: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>'
+};
 
 function escapeHtml(str) {
   if (str == null) return '';
@@ -60,7 +72,7 @@ class HaggleAssistant {
     this.fab = document.createElement('button');
     this.fab.className = 'chat-fab';
     this.fab.setAttribute('aria-label', 'Open Haggle Assistant');
-    this.fab.innerHTML = '<span class="chat-fab-icon">💬</span>';
+    this.fab.innerHTML = `<span class="chat-fab-icon">${CHAT_ICONS.chat}</span>`;
     this.fab.addEventListener('click', () => this.togglePanel());
     document.body.appendChild(this.fab);
 
@@ -72,16 +84,16 @@ class HaggleAssistant {
     this.panel.innerHTML = `
       <div class="chat-header">
         <div class="chat-header-left">
-          <div class="chat-avatar">🛒</div>
+          <div class="chat-avatar" aria-hidden="true">${CHAT_ICONS.bot}</div>
           <div class="chat-header-info">
             <h4>Haggle Assistant</h4>
             <span id="chatStatus">Your shopping guide</span>
           </div>
         </div>
         <div class="chat-header-actions">
-          <button class="chat-header-btn" id="chatClearBtn" title="Clear chat">🗑️</button>
-          <button class="chat-header-btn chat-speaker-btn ${this.isMuted ? 'muted' : ''}" id="chatSpeakerBtn" title="${this.isMuted ? 'Unmute voice' : 'Mute voice'}">${this.isMuted ? '🔇' : '🔊'}</button>
-          <button class="chat-header-btn" id="chatCloseBtn" title="Close chat">✕</button>
+          <button class="chat-header-btn" id="chatClearBtn" title="Clear chat" aria-label="Clear chat">${CHAT_ICONS.trash}</button>
+          <button class="chat-header-btn chat-speaker-btn ${this.isMuted ? 'muted' : ''}" id="chatSpeakerBtn" title="${this.isMuted ? 'Unmute voice' : 'Mute voice'}" aria-label="${this.isMuted ? 'Unmute voice' : 'Mute voice'}">${this.isMuted ? CHAT_ICONS.volOff : CHAT_ICONS.volOn}</button>
+          <button class="chat-header-btn" id="chatCloseBtn" title="Close chat" aria-label="Close chat">${CHAT_ICONS.close}</button>
         </div>
       </div>
       <div class="chat-messages" id="chatMessages"></div>
@@ -97,8 +109,8 @@ class HaggleAssistant {
       </div>
       <div class="chat-input-bar">
         <input class="chat-input" id="chatInput" type="text" placeholder="Ask about prices, deals..." maxlength="500" autocomplete="off" />
-        <button class="chat-action-btn chat-mic-btn" id="chatMicBtn" title="Voice input">🎤</button>
-        <button class="chat-action-btn chat-send-btn" id="chatSendBtn" title="Send">➤</button>
+        <button class="chat-action-btn chat-mic-btn" id="chatMicBtn" title="Voice input" aria-label="Voice input">${CHAT_ICONS.mic}</button>
+        <button class="chat-action-btn chat-send-btn" id="chatSendBtn" title="Send" aria-label="Send message">${CHAT_ICONS.send}</button>
       </div>
     `;
     document.body.appendChild(this.panel);
@@ -122,7 +134,7 @@ class HaggleAssistant {
     // Show welcome message after a brief delay
     setTimeout(() => {
       if (this.messages.length === 0) {
-        this.addBotMessage("Namaste! 👋 I'm Haggle Assistant. I can help you find the best prices across 12 verified Indian platforms.\n\nAsk me anything about products, deals or price trends!");
+        this.addBotMessage("Welcome to Haggle Assistant. I can help you compare prices across 12 verified Indian platforms.\n\nAsk about products, deals, or recent price trends.");
       }
     }, 500);
   }
@@ -131,7 +143,7 @@ class HaggleAssistant {
     this.messages = [];
     const messagesEl = this.panel.querySelector('#chatMessages');
     if (messagesEl) messagesEl.innerHTML = '';
-    this.addBotMessage("Chat cleared! 👋 Ask me for live prices, deals, or product recommendations.");
+    this.addBotMessage("Chat cleared. Ask me for live prices, deals, or product comparisons.");
   }
 
   togglePanel() {
@@ -143,7 +155,7 @@ class HaggleAssistant {
     this.isOpen = true;
     this.panel.classList.add('open');
     this.fab.classList.add('open');
-    this.fab.innerHTML = '<span class="chat-fab-icon">✕</span>';
+    this.fab.innerHTML = `<span class="chat-fab-icon">${CHAT_ICONS.close}</span>`;
     setTimeout(() => this.panel.querySelector('#chatInput')?.focus(), 300);
     this.scrollToBottom();
   }
@@ -152,7 +164,7 @@ class HaggleAssistant {
     this.isOpen = false;
     this.panel.classList.remove('open');
     this.fab.classList.remove('open');
-    this.fab.innerHTML = '<span class="chat-fab-icon">💬</span>';
+    this.fab.innerHTML = `<span class="chat-fab-icon">${CHAT_ICONS.chat}</span>`;
   }
 
   addMessage(role, content) {
@@ -168,11 +180,11 @@ class HaggleAssistant {
     msgEl.className = `chat-msg ${role}`;
     msgEl.dataset.id = msgId;
 
-    const avatar = role === 'bot' ? '🛒' : '👤';
+    const avatar = role === 'bot' ? CHAT_ICONS.bot : CHAT_ICONS.user;
     const formatted = this.formatContent(content);
 
     msgEl.innerHTML = `
-      <div class="msg-avatar">${avatar}</div>
+      <div class="msg-avatar" aria-hidden="true">${avatar}</div>
       <div class="msg-bubble">${formatted}</div>
     `;
     messagesEl.appendChild(msgEl);
@@ -254,7 +266,7 @@ class HaggleAssistant {
       const messagesEl = this.panel.querySelector('#chatMessages');
       const streamEl = document.createElement('div');
       streamEl.className = 'chat-msg bot';
-      streamEl.innerHTML = `<div class="msg-avatar">🛒</div><div class="msg-bubble"></div>`;
+      streamEl.innerHTML = `<div class="msg-avatar" aria-hidden="true">${CHAT_ICONS.bot}</div><div class="msg-bubble"></div>`;
       messagesEl.appendChild(streamEl);
       const bubble = streamEl.querySelector('.msg-bubble');
 
@@ -377,7 +389,7 @@ class HaggleAssistant {
 
     chartBox.innerHTML = `
       <div class="chat-chart-header">
-        <span class="chat-chart-title">📈 Price Trend</span>
+        <span class="chat-chart-title">Price Trend</span>
         <span class="chat-chart-badge">${formatPrice(minP)} \u2013 ${formatPrice(maxP)}</span>
       </div>
       <div class="chat-svg-wrapper">
@@ -493,7 +505,7 @@ class HaggleAssistant {
     localStorage.setItem('haggle_chat_muted', String(this.isMuted));
     const btn = this.panel.querySelector('#chatSpeakerBtn');
     if (btn) {
-      btn.textContent = this.isMuted ? '🔇' : '🔊';
+      btn.innerHTML = this.isMuted ? CHAT_ICONS.volOff : CHAT_ICONS.volOn;
       btn.classList.toggle('muted', this.isMuted);
       btn.title = this.isMuted ? 'Unmute voice' : 'Mute voice';
     }
@@ -511,7 +523,7 @@ class HaggleAssistant {
   startMic() {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      this.addBotMessage('Speech recognition is not supported in your browser. Please use Chrome or Edge for voice input. 🎤');
+      this.addBotMessage('Speech recognition is not supported in your browser. Please use Chrome or Edge for voice input.');
       return;
     }
 

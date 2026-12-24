@@ -17,6 +17,8 @@ import { TOP_PLATFORMS } from './platforms.js';
 import { ensureDataDirectory } from './users.js';
 import { startTrendingUpdater } from './chatbot/trending-updater.js';
 import { startPriceScheduler } from './chatbot/scheduler.js';
+import { isMailerConfigured } from './mailer.js';
+import { resolveDataDir } from './data-dir.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -87,7 +89,7 @@ app.get('/api/stats', (_req, res) => {
     if (statsCache.data && (now - statsCache.timestamp) < 5 * 60 * 1000) {
       return res.json(statsCache.data);
     }
-    const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, '../data');
+    const dataDir = resolveDataDir(process.env.DATA_DIR);
     let pricePoints = [];
     try {
       const parsed = JSON.parse(readFileSync(path.join(dataDir, 'price_history.json'), 'utf8'));
@@ -129,7 +131,7 @@ app.get('/api/health', (_req, res) => {
     engine: 'haggle-modular',
     provider: providerStatus.mode,
     providerStatus,
-    emailConfigured: !!process.env.EMAIL_PASS,
+    emailConfigured: isMailerConfigured(),
     scrapers,
     notice: blocked.length > 0
       ? `Some stores are temporarily unavailable (${blocked.join(', ')}). Responding stores: ${responding.join(', ') || 'none'}`
@@ -169,6 +171,16 @@ app.use(express.static(path.join(__dirname, '../public'), {
 app.get('*', (_req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.sendFile(path.join(__dirname, '../public/index.html'));
+});
+
+// Global error handler (prevents leaking stack traces on malformed JSON or unexpected errors)
+app.use((err, _req, res, _next) => {
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Invalid JSON request body.' });
+  }
+  console.error('[server] Unhandled error:', err?.message || err);
+  if (res.headersSent) return;
+  res.status(500).json({ error: 'Internal server error' });
 });
 
 const port = Number(process.env.PORT || 3000);

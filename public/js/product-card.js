@@ -51,7 +51,7 @@ export function storeColor(storeName = '') {
   for (const [re, color] of STORE_COLORS) {
     if (re.test(storeName)) return color;
   }
-  return '#22D3EE';
+  return '#0F52BA';
 }
 
 export function decodeEntities(str = '') {

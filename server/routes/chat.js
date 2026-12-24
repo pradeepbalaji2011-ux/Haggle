@@ -19,10 +19,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { resolveDataDir } from '../data-dir.js';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : path.join(__dirname, '../../data');
+const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 const router = express.Router();
 
 // Load config with safe defaults
@@ -40,10 +40,17 @@ try {
 
 // In-memory rate limiter
 const rateLimitMap = new Map();
+const MAX_RATE_ENTRIES = 2000;
 function checkRateLimit(ip) {
   const now = Date.now();
   const window = 60 * 1000;
-  if (!rateLimitMap.has(ip)) rateLimitMap.set(ip, []);
+  if (!rateLimitMap.has(ip)) {
+    if (rateLimitMap.size >= MAX_RATE_ENTRIES) {
+      const oldest = rateLimitMap.keys().next().value;
+      if (oldest !== undefined) rateLimitMap.delete(oldest);
+    }
+    rateLimitMap.set(ip, []);
+  }
   const requests = rateLimitMap.get(ip).filter(t => now - t < window);
   requests.push(now);
   rateLimitMap.set(ip, requests);
@@ -74,11 +81,11 @@ router.post('/', async (req, res) => {
   }
 
   const lastMsg = messages[messages.length - 1];
-  if (!lastMsg || !lastMsg.content) {
+  if (!lastMsg || typeof lastMsg.content !== 'string' || !lastMsg.content.trim()) {
     return res.status(400).json({ error: 'No message content' });
   }
 
-  const userQuery = String(lastMsg.content).trim();
+  const userQuery = lastMsg.content.trim();
   if (userQuery.length > (config.rateLimit?.maxMessageLength || 500)) {
     return res.status(400).json({ error: 'Message too long (max 500 characters)' });
   }
@@ -232,10 +239,11 @@ router.post('/', async (req, res) => {
 
 // Ollama & Assistant Health Check
 router.get('/status', async (req, res) => {
+  let timeoutId;
   try {
     const ollamaBase = process.env.OLLAMA_URL || config.ollama.baseUrl || 'http://localhost:11434';
     const controller = new AbortController();
-    setTimeout(() => controller.abort(), 3000);
+    timeoutId = setTimeout(() => controller.abort(), 3000);
     const response = await fetch(`${ollamaBase}/api/tags`, { signal: controller.signal });
     const data = await response.json();
     const models = (data.models || []).map(m => m.name);
@@ -255,6 +263,8 @@ router.get('/status', async (req, res) => {
       fallback: 'deterministic_verified_catalog',
       engine: 'verified_anti_hallucination_v2'
     });
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 });
 

@@ -10,10 +10,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : path.join(__dirname, '../../data');
+import { resolveDataDir } from '../data-dir.js';
+
+const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 const priceHistoryPath = path.join(DATA_DIR, 'price_history.json');
 
 const STOP_WORDS = new Set([
