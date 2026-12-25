@@ -1,0 +1,71 @@
+{
+  "manifest_version": 3,
+  "name": "Haggle Companion — Price Sync",
+  "version": "1.0.0",
+  "description": "Reads real product prices from 12 major Indian retailers as you browse and syncs them directly to your Haggle verified catalog.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Haggle Companion",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "https://*.amazon.in/*",
+    "https://*.flipkart.com/*",
+    "https://*.myntra.com/*",
+    "https://*.ajio.com/*",
+    "https://*.tatacliq.com/*",
+    "https://*.jiomart.com/*",
+    "https://*.nykaa.com/*",
+    "https://*.nykaaman.com/*",
+    "https://*.meesho.com/*",
+    "https://*.shopsy.in/*",
+    "https://*.snapdeal.com/*",
+    "https://*.firstcry.com/*",
+    "https://*.indiamart.com/*",
+    "http://localhost:3000/*",
+    "https://*.run.app/*",
+    "https://*.onrender.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.amazon.in/*",
+        "https://*.flipkart.com/*",
+        "https://*.myntra.com/*",
+        "https://*.ajio.com/*",
+        "https://*.tatacliq.com/*",
+        "https://*.jiomart.com/*",
+        "https://*.nykaa.com/*",
+        "https://*.nykaaman.com/*",
+        "https://*.meesho.com/*",
+        "https://*.shopsy.in/*",
+        "https://*.snapdeal.com/*",
+        "https://*.firstcry.com/*",
+        "https://*.indiamart.com/*"
+      ],
+      "js": ["extractor.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

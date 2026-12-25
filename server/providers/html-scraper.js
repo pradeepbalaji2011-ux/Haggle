@@ -28,6 +28,7 @@
 
 import { matchPlatform } from '../platforms.js';
 import { validateAndCleanBuyUrl } from '../links.js';
+import { filterRelevantProducts } from '../relevance.js';
 import { getPriceHistory, recordPrices, getFormattedPriceHistory } from '../db.js';
 
 // ─── Per-scraper health tracking ─────────────────────────────────────────────
@@ -1113,6 +1114,84 @@ export async function scrapeFirstCry(query) {
       }
     }
 
+    // Fallback: parse FirstCry's real SSR product grid (.list_block) when JSON-LD ItemList is absent or lacks prices
+    const hasPricedJsonLd = products.some(p => Number(p.price) > 0);
+    if (!hasPricedJsonLd && html && html.includes('list_block')) {
+      const ssrProducts = [];
+      const blocks = html.split(/<div[^>]*class="[^"]*\blist_block\b[^"]*"[^>]*>/i).slice(1);
+      const seenUrls = new Set();
+      for (const block of blocks) {
+        if (ssrProducts.length >= MAX_PER_STORE) break;
+
+        const urlMatch = block.match(/href=['"](\/\/www\.firstcry\.com\/[^'"]+\/product-detail|https?:\/\/www\.firstcry\.com\/[^'"]+\/product-detail)['"]/i);
+        if (!urlMatch) continue;
+        const rawHref = urlMatch[1].startsWith('//') ? `https:${urlMatch[1]}` : urlMatch[1];
+        if (seenUrls.has(rawHref)) continue;
+
+        const linkCheck = validateAndCleanBuyUrl(rawHref, 'FirstCry');
+        if (!linkCheck.valid || !linkCheck.cleanUrl) continue;
+
+        const titleMatch = block.match(/class="li_txt1[^"]*"[\s\S]*?title="([^"]+)"/i)
+          || block.match(/aria-label="([^"]{6,})"/i);
+        const title = titleMatch
+          ? titleMatch[1]
+              .replace(/&amp;/g, '&')
+              .replace(/&quot;/g, '"')
+              .replace(/&#39;|&apos;/g, "'")
+              .replace(/&lt;/g, '<')
+              .replace(/&gt;/g, '>')
+              .replace(/\s+/g, ' ')
+              .trim()
+          : '';
+        if (!title) continue;
+
+        const priceMatch = block.match(/aria-label="Sale price RS\s*([\d,]+(?:\.\d+)?)"/i)
+          || block.match(/aria-label="Regular price RS\s*([\d,]+(?:\.\d+)?)"/i)
+          || block.match(/class="rupee[^"]*"[\s\S]*?<span[^>]*data-icon='[^']*'[^>]*><\/span>\s*([\d,]+(?:\.\d+)?)/i);
+        const itemPrice = priceMatch ? parseINR(priceMatch[1]) : null;
+        if (!itemPrice || itemPrice <= 0) continue;
+
+        const imgMatch = block.match(/<img[^>]+src="((?:https?:)?\/\/cdn\.fcglcdn\.com\/[^"]+)"/i)
+          || block.match(/<img[^>]+data-src="((?:https?:)?\/\/cdn\.fcglcdn\.com\/[^"]+)"/i);
+        const rawImg = imgMatch ? imgMatch[1] : null;
+        const image = rawImg ? (rawImg.startsWith('//') ? `https:${rawImg}` : rawImg) : null;
+
+        const rateMatch = block.match(/data-rate="([\d.]+)"/i);
+        const rating = rateMatch && Number.isFinite(Number(rateMatch[1])) && Number(rateMatch[1]) > 0
+          ? Number(Number(rateMatch[1]).toFixed(2))
+          : null;
+        const revMatch = block.match(/\((\d[\d,]*)\s*Ratings?\)/i);
+        const reviews = revMatch ? parseInt(revMatch[1].replace(/,/g, ''), 10) : null;
+
+        const pidMatch = rawHref.match(/\/(\d+)\/product-detail/i);
+        seenUrls.add(rawHref);
+
+        ssrProducts.push({
+          id: `fc-${pidMatch ? pidMatch[1] : Math.random().toString(36).slice(2, 10)}`,
+          productId: pidMatch ? pidMatch[1] : title,
+          pageToken: null,
+          name: title,
+          brand: detectBrand(title),
+          image,
+          price: itemPrice,
+          currency: 'INR',
+          store: 'FirstCry',
+          platformId: 'firstcry',
+          badgeColor: '#FF6F61',
+          buyUrl: linkCheck.cleanUrl,
+          rating,
+          reviews,
+          delivery: 'FirstCry Guaranteed Genuine / Fast Delivery',
+          inStock: true,
+          lowestPrice: itemPrice,
+          highestPrice: itemPrice,
+          storeCount: 1,
+          stores: []
+        });
+      }
+      if (ssrProducts.length > 0) return ssrProducts;
+    }
+
     return products;
   } catch (err) {
     console.warn('[html-scraper] FirstCry query failed:', err.message);
@@ -1246,26 +1325,35 @@ export async function getProductDetail(productId, options = {}) {
     const linkCheck = validateAndCleanBuyUrl(options.buyUrl, options.store);
     const numPrice = options.price ? Number(String(options.price).replace(/[^\d.]/g, '')) : null;
 
-    stores.push({
-      id: `${cleanId}-card`,
-      store: linkCheck.valid ? linkCheck.storeName : options.store,
-      platformId: linkCheck.valid ? linkCheck.platform?.id : null,
-      badgeColor: linkCheck.valid ? linkCheck.badgeColor : '#059669',
-      title: searchTitle,
-      price: Number.isFinite(numPrice) ? numPrice : null,
-      currency: 'INR',
-      buyUrl: linkCheck.valid ? linkCheck.cleanUrl : options.buyUrl,
-      delivery: options.delivery || 'Official retailer dispatch',
-      rating: options.rating != null ? Number(options.rating) : null,
-      reviews: options.reviews != null ? Number(options.reviews) : null,
-      inStock: true
-    });
+    if (linkCheck.valid && linkCheck.cleanUrl) {
+      stores.push({
+        id: `${cleanId}-card`,
+        store: linkCheck.storeName,
+        platformId: linkCheck.platform?.id || null,
+        badgeColor: linkCheck.badgeColor || '#059669',
+        title: searchTitle,
+        price: Number.isFinite(numPrice) && numPrice > 0 ? numPrice : null,
+        currency: 'INR',
+        buyUrl: linkCheck.cleanUrl,
+        delivery: options.delivery || 'Official retailer dispatch',
+        rating: options.rating != null && Number.isFinite(Number(options.rating)) ? Number(options.rating) : null,
+        reviews: options.reviews != null && Number.isFinite(Number(options.reviews)) ? Number(options.reviews) : null,
+        inStock: true
+      });
+    }
   }
 
   // 2. Search across all supported platforms to gather comparison offers
   if (searchTitle) {
     try {
-      const shortQuery = searchTitle.slice(0, 60);
+      const cleaned = String(searchTitle)
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(/\[[^\]]*\]/g, ' ')
+        .replace(/\b(with camera control|camera control|built for apple intelligence|5g mobile phone|mobile phone|smartphone|only on flipkart|no cost emi|official store)\b/gi, ' ')
+        .replace(/[|:,;–—]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const shortQuery = cleaned.split(' ').filter(Boolean).slice(0, 6).join(' ') || searchTitle.slice(0, 60);
       const scraped = await searchShopping(shortQuery);
       const candidates = filterRelevantProducts(scraped?.products || [], shortQuery);
       const seenStores = new Set(stores.map(s => String(s.store || '').toLowerCase()));
@@ -1302,9 +1390,10 @@ export async function getProductDetail(productId, options = {}) {
   });
 
   const validPrices = stores.map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
+  const fallbackOptPrice = options.price ? Number(String(options.price).replace(/[^\d.]/g, '')) : NaN;
   const lowestPrice = validPrices.length > 0
     ? Math.min(...validPrices)
-    : (options.price ? Number(String(options.price).replace(/[^\d.]/g, '')) : null);
+    : (Number.isFinite(fallbackOptPrice) && fallbackOptPrice > 0 ? fallbackOptPrice : null);
   const highestPrice = validPrices.length > 0 ? Math.max(...validPrices) : lowestPrice;
   const avgPrice = validPrices.length > 0
     ? Math.round(validPrices.reduce((sum, p) => sum + p, 0) / validPrices.length)
@@ -1312,7 +1401,9 @@ export async function getProductDetail(productId, options = {}) {
   const savings = (lowestPrice && highestPrice && highestPrice > lowestPrice) ? (highestPrice - lowestPrice) : 0;
 
   const brand = detectBrand(searchTitle, options.brand);
-  const thumbnails = options.image ? [options.image] : [];
+  const thumbnails = (typeof options.image === 'string' && /^https?:\/\//i.test(options.image.trim()))
+    ? [options.image.trim()]
+    : [];
   const comparedCount = new Set(stores.map(s => s.store)).size;
 
   // Build price history from real recorded data via unified engine

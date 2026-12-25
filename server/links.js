@@ -39,8 +39,8 @@ const BARE_NON_PRODUCT_PATHS = [
 /**
  * Recursively unwrap Google and ad-service redirects to reach destination URL
  */
-export function unwrapTrackingUrl(rawUrl) {
-  if (!rawUrl || typeof rawUrl !== 'string') return null;
+export function unwrapTrackingUrl(rawUrl, depth = 0) {
+  if (!rawUrl || typeof rawUrl !== 'string' || depth > 5) return null;
 
   try {
     const parsed = new URL(rawUrl.trim());
@@ -60,8 +60,8 @@ export function unwrapTrackingUrl(rawUrl) {
         if (parsed.searchParams.has(param)) {
           const target = parsed.searchParams.get(param);
           if (target && (target.startsWith('http://') || target.startsWith('https://'))) {
-            // Recursively unwrap nested redirects
-            return unwrapTrackingUrl(target);
+            // Recursively unwrap nested redirects with bounded depth
+            return unwrapTrackingUrl(target, depth + 1);
           }
         }
       }
@@ -189,7 +189,7 @@ export function validateAndCleanBuyUrl(rawUrl, storeName = '') {
   let parsed;
   try {
     parsed = new URL(unwrapped);
-    if (!['http:', 'https:'].includes(parsed.protocol)) {
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
       return { valid: false, cleanUrl: null, platform: null, reason: 'INVALID_PROTOCOL' };
     }
   } catch {

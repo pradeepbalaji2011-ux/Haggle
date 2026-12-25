@@ -9,8 +9,8 @@
  */
 
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { getAllUsers, saveAllUsers } from '../users.js';
 import { retrieveProductData } from './retrieval.js';
 import { sendMail, getPriceDropEmailHtml } from '../mailer.js';
@@ -118,7 +118,14 @@ export function refreshTrendingData() {
       recentSearches: POPULAR_TRACK_LIST
     };
 
-    fs.writeFileSync(trendingPath, JSON.stringify(trendingPayload, null, 2), 'utf8');
+    const tmpFile = `${trendingPath}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(trendingPayload, null, 2), 'utf8');
+    try {
+      fs.renameSync(tmpFile, trendingPath);
+    } catch {
+      fs.copyFileSync(tmpFile, trendingPath);
+      try { fs.unlinkSync(tmpFile); } catch {}
+    }
     console.log(`[scheduler] Trending data refreshed — ${biggestDrops.length} drops, ${uniqueWishlist.length} wishlisted items`);
   } catch (err) {
     console.warn('[scheduler] Trending refresh error:', err.message);
@@ -134,7 +141,7 @@ export async function checkAndSendPriceAlerts(fetchProductFn = retrieveProductDa
   const now = Date.now();
   const COOLDOWN_MS = 24 * 60 * 60 * 1000;
   const queryCache = new Map();
-  let updatedUsers = false;
+  const notifications = []; // { userId, alertId, notifiedAt, notifiedPrice }
   let sentCount = 0;
 
   for (const user of users) {
@@ -173,20 +180,39 @@ export async function checkAndSendPriceAlerts(fetchProductFn = retrieveProductDa
       }
 
       if (bestOffer && bestOffer.price <= targetPrice) {
-        const html = getPriceDropEmailHtml(alert.name, bestOffer.price, targetPrice, bestOffer.store, bestOffer.buyUrl);
-        const ok = await sendMailFn(user.email, `Price Drop: ${alert.name} is now ₹${bestOffer.price.toLocaleString('en-IN')}`, html);
+        const safeAlertName = String(alert.name || '').replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 120);
+        const html = getPriceDropEmailHtml(safeAlertName, bestOffer.price, targetPrice, bestOffer.store, bestOffer.buyUrl);
+        const ok = await sendMailFn(user.email, `Price Drop: ${safeAlertName} is now ₹${bestOffer.price.toLocaleString('en-IN')}`, html);
         if (ok) {
-          alert.lastNotifiedAt = new Date(now).toISOString();
-          alert.lastNotifiedPrice = bestOffer.price;
-          updatedUsers = true;
+          notifications.push({
+            userId: String(user.id),
+            alertId: String(alert.id || alert.productId),
+            notifiedAt: new Date(now).toISOString(),
+            notifiedPrice: bestOffer.price
+          });
           sentCount++;
         }
       }
     }
   }
 
-  if (updatedUsers) {
-    saveAllUsers(users);
+  // Re-read latest users snapshot so concurrent registrations/profile/wishlist edits are never overwritten
+  if (notifications.length > 0) {
+    const freshUsers = getAllUsers() || [];
+    let dirty = false;
+    for (const note of notifications) {
+      const targetUser = freshUsers.find(u => String(u.id) === note.userId);
+      if (!targetUser || !Array.isArray(targetUser.priceAlerts)) continue;
+      const targetAlert = targetUser.priceAlerts.find(a => String(a.id || a.productId) === note.alertId);
+      if (targetAlert) {
+        targetAlert.lastNotifiedAt = note.notifiedAt;
+        targetAlert.lastNotifiedPrice = note.notifiedPrice;
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      saveAllUsers(freshUsers);
+    }
   }
   return sentCount;
 }
@@ -194,7 +220,11 @@ export async function checkAndSendPriceAlerts(fetchProductFn = retrieveProductDa
 /**
  * Background polling cycle that re-checks products and appends to price history
  */
+let isCycleRunning = false;
+
 export async function runPriceTrackerCycle() {
+  if (isCycleRunning) return;
+  isCycleRunning = true;
   try {
     const users = getAllUsers() || [];
     const targets = new Set(POPULAR_TRACK_LIST.slice(0, 4));
@@ -221,6 +251,8 @@ export async function runPriceTrackerCycle() {
     refreshTrendingData();
   } catch (err) {
     console.warn('[scheduler] Price tracker cycle error:', err.message);
+  } finally {
+    isCycleRunning = false;
   }
 }
 
@@ -230,14 +262,16 @@ export async function runPriceTrackerCycle() {
  */
 export function startPriceScheduler(intervalMs = 30 * 60 * 1000) {
   // Run once shortly after startup (after 5 seconds)
-  setTimeout(() => {
+  const startupTimer = setTimeout(() => {
     runPriceTrackerCycle();
   }, 5000);
+  if (startupTimer.unref) startupTimer.unref();
 
   // Set recurring timer
   const timer = setInterval(() => {
     runPriceTrackerCycle();
   }, intervalMs);
+  if (timer.unref) timer.unref();
 
   console.log('[scheduler] Price history background scheduler started (30m interval)');
   return timer;

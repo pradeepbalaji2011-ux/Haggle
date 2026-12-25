@@ -140,9 +140,10 @@ export async function renderSearchPage(container, query) {
       return;
     }
 
-    if (statusText) {
-      statusText.textContent = `Found ${products.length} product${products.length === 1 ? '' : 's'} across top Indian platforms`;
-    }
+    const TOP_12_NAMES = new Set([
+      'Amazon India', 'Flipkart', 'Meesho', 'Shopsy', 'IndiaMART', 'Myntra',
+      'AJIO', 'Nykaa', 'Tata CLiQ', 'JioMart', 'FirstCry', 'Snapdeal'
+    ]);
 
     // Extract unique stores from current products
     const storeSet = new Set();
@@ -153,6 +154,34 @@ export async function renderSearchPage(container, query) {
       }
     });
     const storeOptions = Array.from(storeSet).sort();
+    const top12Stores = storeOptions.filter(s => TOP_12_NAMES.has(s));
+    const otherStores = storeOptions.filter(s => !TOP_12_NAMES.has(s));
+    const matchedTop12Count = data.top12Coverage?.matchedCount ?? top12Stores.length;
+    const totalTop12 = data.top12Coverage?.total ?? 12;
+
+    if (statusText) {
+      const baseText = matchedTop12Count > 0
+        ? `Found ${products.length} product${products.length === 1 ? '' : 's'} · ${matchedTop12Count} of ${totalTop12} top platforms matched`
+        : `Found ${products.length} product${products.length === 1 ? '' : 's'} across verified Indian retailers`;
+      if (data.fromCatalog) {
+        const ageMin = data.updatedAt ? Math.max(0, Math.round((Date.now() - new Date(data.updatedAt).getTime()) / 60000)) : null;
+        const ageLabel = ageMin == null || !Number.isFinite(ageMin)
+          ? ''
+          : (ageMin < 1 ? 'just now' : ageMin < 60 ? `${ageMin}m ago` : ageMin < 1440 ? `${Math.round(ageMin / 60)}h ago` : `${Math.round(ageMin / 1440)}d ago`);
+        statusText.textContent = `${baseText} (from Haggle catalog${ageLabel ? `, updated ${ageLabel}` : ''} · live refresh unavailable)`;
+      } else {
+        statusText.textContent = baseText;
+      }
+    }
+
+    const storeOptionsHtml = (top12Stores.length > 0 && otherStores.length > 0)
+      ? `<optgroup label="Top 12 Platforms (${top12Stores.length}/${totalTop12})">
+           ${top12Stores.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')}
+         </optgroup>
+         <optgroup label="Other Retailers">
+           ${otherStores.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')}
+         </optgroup>`
+      : storeOptions.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
 
     // Insert Sort and Filter Bar
     const filterBarHtml = `
@@ -173,7 +202,7 @@ export async function renderSearchPage(container, query) {
             <label for="storeSelect" class="filter-label">Filter Store:</label>
             <select id="storeSelect" class="filter-select">
               <option value="all">All Stores (${storeOptions.length})</option>
-              ${storeOptions.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')}
+              ${storeOptionsHtml}
             </select>
           </div>
 

@@ -7,14 +7,76 @@
  * 3. Full product detail with Top 12 platform comparison and price history.
  */
 
+import crypto from 'node:crypto';
 import { Router } from 'express';
-import { searchShopping, getProductOffers, getProductDetail } from '../providers/hybrid.js';
+import { rateLimit } from 'express-rate-limit';
+import { searchShopping, searchPlatformProducts, getProductOffers, getProductDetail } from '../providers/hybrid.js';
 import { filterRelevantProducts } from '../relevance.js';
 import { deduplicateProducts } from '../dedupe.js';
 import { getFeaturedProducts } from '../featured.js';
 import { recordPrices } from '../db.js';
+import { upsertCatalogProducts, getCatalogByPlatform, searchCatalog, getCatalogStats } from '../catalog.js';
+import { TOP_PLATFORMS, TOTAL_PLATFORMS } from '../platforms.js';
 
 const router = Router();
+
+const searchRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many search requests. Please wait a moment and try again.' }
+});
+
+const detailRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many product requests. Please wait a moment and try again.' }
+});
+
+const ingestRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: 'Too many catalog ingestion requests.' }
+});
+
+function verifyIngestToken(req) {
+  const expected = String(process.env.CATALOG_INGEST_TOKEN || '').trim();
+  if (!expected || expected.length < 16) {
+    return { ok: false, status: 503, error: 'Catalog ingestion is not configured on this server.' };
+  }
+  const auth = String(req.headers.authorization || '');
+  const match = auth.match(/^Bearer\s+(.+)$/i);
+  const provided = match ? match[1].trim() : '';
+  if (!provided) {
+    return { ok: false, status: 401, error: 'Missing Bearer token.' };
+  }
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return { ok: false, status: 403, error: 'Invalid ingestion token.' };
+  }
+  return { ok: true };
+}
+
+function safeHttpUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().slice(0, 2048);
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password) {
+      return parsed.toString();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
 
 /**
  * Bounded LRU-style cache with maximum entry cap and TTL expiration
@@ -63,13 +125,21 @@ class BoundedCache {
 
 const searchCache = new BoundedCache(250);
 const detailCache = new BoundedCache(250);
-const ttlSeconds = () => Math.max(30, Number(process.env.CACHE_TTL_SECONDS || 300));
+const platformCache = new BoundedCache(120);
+const inFlightSearches = new Map();
+const inFlightDetails = new Map();
+const inFlightPlatform = new Map();
+const STALE_FALLBACK_MAX_MS = 6 * 60 * 60 * 1000;
+const ttlSeconds = () => {
+  const n = Number(process.env.CACHE_TTL_SECONDS || 300);
+  return Number.isFinite(n) && n >= 30 ? n : 300;
+};
 
 // Prune expired cache entries every 10 minutes (unref prevents blocking process exit)
 const cacheCleanupTimer = setInterval(() => {
-  const ttlMs = ttlSeconds() * 1000;
-  searchCache.prune(ttlMs);
-  detailCache.prune(ttlMs);
+  searchCache.prune(STALE_FALLBACK_MAX_MS);
+  detailCache.prune(STALE_FALLBACK_MAX_MS);
+  platformCache.prune(STALE_FALLBACK_MAX_MS);
 }, 10 * 60 * 1000);
 if (cacheCleanupTimer.unref) cacheCleanupTimer.unref();
 
@@ -80,6 +150,10 @@ if (cacheCleanupTimer.unref) cacheCleanupTimer.unref();
 router.get(['/featured', '/api/featured'], async (_req, res) => {
   try {
     const data = await getFeaturedProducts();
+    if (Array.isArray(data?.products) && data.products.length > 0) {
+      upsertCatalogProducts(data.products, 'featured');
+      res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+    }
     res.json(data);
   } catch (err) {
     console.error('Featured products error:', err.message);
@@ -89,47 +163,153 @@ router.get(['/featured', '/api/featured'], async (_req, res) => {
 
 /**
  * GET /api/products/search
- * Queries shopping provider, filters accessories/models, validates URLs, and merges duplicates
+ * Queries shopping provider, filters accessories/models, validates URLs, and merges duplicates.
+ * Coalesces concurrent identical queries and serves stale cache on transient upstream outages.
  */
-router.get('/search', async (req, res) => {
+router.get('/search', searchRateLimiter, async (req, res) => {
   const q = String(req.query.q || '').trim().slice(0, 160);
   if (!q) return res.status(400).json({ error: 'Enter a product name to search.' });
 
   const key = q.toLowerCase();
   const cached = searchCache.get(key);
   if (cached && Date.now() - cached.time < ttlSeconds() * 1000) {
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     return res.json({ ...cached.data, cached: true, updatedAt: new Date(cached.time).toISOString() });
   }
 
   try {
-    const rawData = await searchShopping(q);
-    const rawProducts = rawData.products || [];
+    let work = inFlightSearches.get(key);
+    if (!work) {
+      work = (async () => {
+        const rawData = await searchShopping(q);
+        const rawProducts = rawData.products || [];
 
-    // 1. Filter for query relevance (accessories & model modifiers)
-    const relevantProducts = filterRelevantProducts(rawProducts, q);
+        // 1. Filter for query relevance (accessories & model modifiers)
+        const relevantProducts = filterRelevantProducts(rawProducts, q);
 
-    // 2. Deduplicate and merge listings of the same product
-    const finalProducts = deduplicateProducts(relevantProducts);
+        // 2. Deduplicate and merge listings of the same product
+        const finalProducts = deduplicateProducts(relevantProducts);
 
-    const responseData = {
-      query: q,
-      currency: 'INR',
-      products: finalProducts,
-      count: finalProducts.length,
-      provider: rawData.provider || 'Live Scraper (Amazon + Flipkart + AJIO + JioMart + IndiaMART + Shopsy + Myntra + Nykaa + Meesho + Tata CLiQ + FirstCry + Snapdeal)'
-    };
+        // 3. Prioritize products backed by Top 12 platforms & multi-store offers (without dropping secondary stores)
+        const top12IdSet = new Set(TOP_PLATFORMS.map(p => p.id));
+        finalProducts.sort((a, b) => {
+          const aTop = a.top12Count ?? (top12IdSet.has(a.platformId) ? 1 : 0);
+          const bTop = b.top12Count ?? (top12IdSet.has(b.platformId) ? 1 : 0);
+          const aScore = (aTop > 0 ? 10 : 0) + Math.min(aTop, 5) * 2 + (a.price != null ? 3 : 0) + (a.buyUrl ? 2 : 0) + (a.image ? 1 : 0);
+          const bScore = (bTop > 0 ? 10 : 0) + Math.min(bTop, 5) * 2 + (b.price != null ? 3 : 0) + (b.buyUrl ? 2 : 0) + (b.image ? 1 : 0);
+          if (bScore !== aScore) return bScore - aScore;
+          return (b.storeCount || 0) - (a.storeCount || 0);
+        });
 
-    // Only cache successful searches with products found so temporary glitches/empty results don't stick
-    if (finalProducts.length > 0) {
-      searchCache.set(key, { data: responseData, time: Date.now() });
-      recordPrices(finalProducts).catch(() => {});
-    } else {
+        const matchedTop12Set = new Set();
+        for (const p of finalProducts) {
+          if (p.platformId && top12IdSet.has(p.platformId)) matchedTop12Set.add(p.platformId);
+          if (Array.isArray(p.stores)) {
+            for (const s of p.stores) {
+              if (s.platformId && top12IdSet.has(s.platformId)) matchedTop12Set.add(s.platformId);
+            }
+          }
+        }
+        const matchedIds = [...matchedTop12Set];
+        const missingIds = TOP_PLATFORMS.map(p => p.id).filter(id => !matchedTop12Set.has(id));
+
+        const responseData = {
+          query: q,
+          currency: 'INR',
+          products: finalProducts,
+          count: finalProducts.length,
+          top12Coverage: {
+            matchedCount: matchedIds.length,
+            total: TOTAL_PLATFORMS,
+            matchedIds,
+            missingIds
+          },
+          provider: rawData.provider || 'Live Scraper (Amazon + Flipkart + AJIO + JioMart + IndiaMART + Shopsy + Myntra + Nykaa + Meesho + Tata CLiQ + FirstCry + Snapdeal)'
+        };
+
+        if (finalProducts.length > 0) {
+          searchCache.set(key, { data: responseData, time: Date.now() });
+          upsertCatalogProducts(finalProducts, 'search');
+          // Also index individual store offers for better per-platform catalog coverage
+          const nestedOffers = [];
+          for (const p of finalProducts) {
+            if (Array.isArray(p.stores)) {
+              for (const s of p.stores) {
+                if (s && s.platformId && (s.buyUrl || s.price > 0)) {
+                  nestedOffers.push({
+                    id: `${p.id}-${s.platformId}`,
+                    productId: p.productId,
+                    pageToken: p.pageToken,
+                    name: p.name,
+                    brand: p.brand,
+                    image: p.image,
+                    price: s.price,
+                    store: s.store,
+                    platformId: s.platformId,
+                    buyUrl: s.buyUrl,
+                    rating: s.rating ?? p.rating,
+                    reviews: s.reviews ?? p.reviews,
+                    delivery: s.delivery,
+                    inStock: s.inStock
+                  });
+                }
+              }
+            }
+          }
+          if (nestedOffers.length > 0) upsertCatalogProducts(nestedOffers, 'search-offer');
+          recordPrices(finalProducts.filter(p => p.price && Number.isFinite(p.price))).catch(() => {});
+        }
+        return responseData;
+      })().finally(() => {
+        inFlightSearches.delete(key);
+      });
+      inFlightSearches.set(key, work);
+    }
+
+    const responseData = await work;
+    if (responseData.products.length === 0) {
+      const cat = searchCatalog(q, 40);
+      if (cat.products.length > 0) {
+        const dedupedCat = deduplicateProducts(cat.products);
+        const top12IdSet = new Set(TOP_PLATFORMS.map(p => p.id));
+        const matchedSet = new Set();
+        for (const p of dedupedCat) {
+          if (p.platformId && top12IdSet.has(p.platformId)) matchedSet.add(p.platformId);
+          if (Array.isArray(p.stores)) {
+            for (const s of p.stores) {
+              if (s.platformId && top12IdSet.has(s.platformId)) matchedSet.add(s.platformId);
+            }
+          }
+        }
+        const matchedIds = [...matchedSet];
+        return res.json({
+          query: q,
+          currency: 'INR',
+          products: dedupedCat,
+          count: dedupedCat.length,
+          top12Coverage: {
+            matchedCount: matchedIds.length,
+            total: TOTAL_PLATFORMS,
+            matchedIds,
+            missingIds: TOP_PLATFORMS.map(p => p.id).filter(id => !matchedSet.has(id))
+          },
+          fromCatalog: true,
+          cached: true,
+          updatedAt: cat.lastUpdatedAt || new Date().toISOString(),
+          provider: 'Haggle Verified Catalog'
+        });
+      }
       return res.json({ query: q, products: [], count: 0, message: 'Live prices are temporarily unavailable, please try again shortly.', cached: false, updatedAt: new Date().toISOString() });
     }
 
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     res.json({ ...responseData, cached: false, updatedAt: new Date().toISOString() });
   } catch (err) {
     console.error('Product search error:', err.message);
+
+    if (cached && Date.now() - cached.time < STALE_FALLBACK_MAX_MS) {
+      return res.json({ ...cached.data, cached: true, stale: true, updatedAt: new Date(cached.time).toISOString() });
+    }
 
     const userMessage = err.publicMessage
       || 'Product search is temporarily unavailable (scraper blocked or network error). Please try again shortly.';
@@ -140,9 +320,10 @@ router.get('/search', async (req, res) => {
 
 /**
  * GET /api/products/detail
- * Product detail page data: stores, price table, price history, specs
+ * Product detail page data: stores, price table, price history, specs.
+ * Coalesces concurrent identical lookups and falls back to stale cache on outage.
  */
-router.get('/detail', async (req, res) => {
+router.get('/detail', detailRateLimiter, async (req, res) => {
   const productId = String(req.query.productId || '').trim().slice(0, 160);
   if (!productId) {
     return res.status(400).json({ error: 'A valid product ID is required.' });
@@ -152,46 +333,93 @@ router.get('/detail', async (req, res) => {
   const detailCacheKey = `${productId}::${cleanTitle.toLowerCase()}`;
   const cached = detailCache.get(detailCacheKey);
   if (cached && Date.now() - cached.time < ttlSeconds() * 1000) {
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     return res.json({ ...cached.data, cached: true });
   }
 
   try {
-    const rawBuyUrl = typeof req.query.buyUrl === 'string' ? req.query.buyUrl.trim().slice(0, 2048) : '';
-    const cleanBuyUrl = /^https?:\/\//i.test(rawBuyUrl) ? rawBuyUrl : '';
-    const rawImage = typeof req.query.image === 'string' ? req.query.image.trim().slice(0, 2048) : '';
-    const cleanImage = /^https?:\/\//i.test(rawImage) ? rawImage : '';
+    let work = inFlightDetails.get(detailCacheKey);
+    if (!work) {
+      const cleanBuyUrl = safeHttpUrl(req.query.buyUrl);
+      const cleanImage = safeHttpUrl(req.query.image);
+      const rawRating = req.query.rating !== undefined ? Number(req.query.rating) : NaN;
+      const cleanRating = Number.isFinite(rawRating) && rawRating >= 0 && rawRating <= 5 ? rawRating : undefined;
+      const rawReviews = req.query.reviews !== undefined ? Number(req.query.reviews) : NaN;
+      const cleanReviews = Number.isFinite(rawReviews) && rawReviews >= 0 && rawReviews <= 100000000 ? Math.floor(rawReviews) : undefined;
+      const rawPrice = req.query.price !== undefined ? String(req.query.price).trim().slice(0, 32) : '';
 
-    const data = await getProductDetail(productId, {
-      title: cleanTitle,
-      image: cleanImage,
-      rating: req.query.rating,
-      reviews: req.query.reviews,
-      price: req.query.price,
-      store: String(req.query.store || '').trim().slice(0, 80),
-      buyUrl: cleanBuyUrl,
-      brand: String(req.query.brand || '').trim().slice(0, 80),
-      delivery: String(req.query.delivery || '').trim().slice(0, 120),
-      pageToken: String(req.query.pageToken || '').trim().slice(0, 512)
-    });
+      const options = {
+        title: cleanTitle,
+        image: cleanImage,
+        rating: cleanRating,
+        reviews: cleanReviews,
+        price: rawPrice || undefined,
+        store: String(req.query.store || '').trim().slice(0, 80),
+        buyUrl: cleanBuyUrl,
+        brand: String(req.query.brand || '').trim().slice(0, 80),
+        delivery: String(req.query.delivery || '').trim().slice(0, 120),
+        pageToken: String(req.query.pageToken || '').trim().slice(0, 512)
+      };
 
-    // Record prices in background
-    if (Array.isArray(data.stores) && data.stores.length > 0) {
-      recordPrices(data.stores.map(s => ({
-        productId,
-        name: data.title,
-        store: s.store,
-        price: s.price,
-        currency: 'INR'
-      }))).catch(() => {});
+      work = (async () => {
+        const data = await getProductDetail(productId, options);
+
+        // Record prices & index verified Top 12 store offers in catalog
+        if (Array.isArray(data.stores) && data.stores.length > 0) {
+          const thumb = Array.isArray(data.thumbnails) && data.thumbnails[0] ? data.thumbnails[0] : (options.image || null);
+          upsertCatalogProducts(
+            data.stores
+              .filter(s => s && s.platformId && (s.buyUrl || (s.price && Number.isFinite(s.price))))
+              .map(s => ({
+                id: `${productId}-${s.platformId}`,
+                productId,
+                pageToken: options.pageToken || null,
+                name: data.title,
+                brand: data.brand,
+                image: thumb,
+                price: s.price,
+                store: s.store,
+                platformId: s.platformId,
+                buyUrl: s.buyUrl,
+                rating: s.rating ?? data.rating,
+                reviews: s.reviews ?? data.reviewsCount,
+                delivery: s.delivery,
+                inStock: s.inStock
+              })),
+            'detail'
+          );
+          recordPrices(
+            data.stores
+              .filter(s => s.price && Number.isFinite(s.price))
+              .map(s => ({
+                productId,
+                name: data.title,
+                store: s.store,
+                price: s.price,
+                currency: 'INR'
+              }))
+          ).catch(() => {});
+        }
+
+        // Only cache detail responses that actually resolved stores
+        if (data.stores && data.stores.length > 0) {
+          detailCache.set(detailCacheKey, { data, time: Date.now() });
+        }
+        return data;
+      })().finally(() => {
+        inFlightDetails.delete(detailCacheKey);
+      });
+      inFlightDetails.set(detailCacheKey, work);
     }
 
-    // Only cache detail responses that actually resolved stores
-    if (data.stores && data.stores.length > 0) {
-      detailCache.set(detailCacheKey, { data, time: Date.now() });
-    }
+    const data = await work;
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     res.json({ ...data, cached: false });
   } catch (err) {
     console.error('Product detail error:', err.message);
+    if (cached && Date.now() - cached.time < STALE_FALLBACK_MAX_MS) {
+      return res.json({ ...cached.data, cached: true, stale: true });
+    }
     res.status(502).json({ error: 'Could not load product details. Please try again later.' });
   }
 });
@@ -199,8 +427,8 @@ router.get('/detail', async (req, res) => {
 /**
  * GET /api/products/compare
  */
-router.get('/compare', async (req, res) => {
-  const productId = String(req.query.productId || '').trim();
+router.get('/compare', detailRateLimiter, async (req, res) => {
+  const productId = String(req.query.productId || '').trim().slice(0, 160);
   if (!productId) {
     return res.status(400).json({ error: 'Product ID required.' });
   }
@@ -211,6 +439,139 @@ router.get('/compare', async (req, res) => {
   } catch (err) {
     res.status(502).json({ error: 'Could not compare offers.' });
   }
+});
+
+/**
+ * GET /api/products/platform/:platformId
+ * Returns real, verified products strictly from one of the Top 12 Indian platforms.
+ * Supports optional ?q=<term> for searching inside that platform.
+ */
+router.get('/platform/:platformId', searchRateLimiter, async (req, res) => {
+  const rawId = String(req.params.platformId || '').toLowerCase().trim();
+  const platform = TOP_PLATFORMS.find(p => p.id === rawId);
+  if (!platform) {
+    return res.status(404).json({ ok: false, error: 'Unknown retailer platform.' });
+  }
+
+  const q = String(req.query.q || '').trim().slice(0, 140);
+  const cacheKey = `${platform.id}::${q.toLowerCase()}`;
+  const cached = platformCache.get(cacheKey);
+  if (cached && Date.now() - cached.time < ttlSeconds() * 1000) {
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+    return res.json({ ...cached.data, cached: true, updatedAt: new Date(cached.time).toISOString() });
+  }
+
+  try {
+    let work = inFlightPlatform.get(cacheKey);
+    if (!work) {
+      work = (async () => {
+        const result = await searchPlatformProducts(platform.id, q);
+        const products = Array.isArray(result.products) ? result.products : [];
+        const responseData = {
+          ok: true,
+          platform: {
+            id: platform.id,
+            name: platform.name,
+            domain: platform.domain,
+            category: platform.category,
+            badgeColor: platform.badgeColor
+          },
+          query: q,
+          currency: 'INR',
+          products,
+          count: products.length
+        };
+
+        if (products.length > 0) {
+          platformCache.set(cacheKey, { data: responseData, time: Date.now() });
+          upsertCatalogProducts(products, 'platform');
+          recordPrices(products.filter(p => p.price && Number.isFinite(p.price))).catch(() => {});
+        }
+        return responseData;
+      })().finally(() => {
+        inFlightPlatform.delete(cacheKey);
+      });
+      inFlightPlatform.set(cacheKey, work);
+    }
+
+    const responseData = await work;
+    if (responseData.products.length === 0) {
+      const cat = getCatalogByPlatform(platform.id, q, 40);
+      if (cat.products.length > 0) {
+        res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+        return res.json({
+          ...responseData,
+          products: cat.products,
+          count: cat.products.length,
+          fromCatalog: true,
+          cached: true,
+          updatedAt: cat.lastUpdatedAt || new Date().toISOString()
+        });
+      }
+    }
+
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+    res.json({ ...responseData, cached: false, updatedAt: new Date().toISOString() });
+  } catch (err) {
+    console.error(`Platform products error (${platform.id}):`, err.message);
+    if (cached && Date.now() - cached.time < STALE_FALLBACK_MAX_MS) {
+      return res.json({ ...cached.data, cached: true, stale: true, updatedAt: new Date(cached.time).toISOString() });
+    }
+    const cat = getCatalogByPlatform(platform.id, q, 40);
+    if (cat.products.length > 0) {
+      return res.json({
+        ok: true,
+        platform: {
+          id: platform.id,
+          name: platform.name,
+          domain: platform.domain,
+          category: platform.category,
+          badgeColor: platform.badgeColor
+        },
+        query: q,
+        currency: 'INR',
+        products: cat.products,
+        count: cat.products.length,
+        fromCatalog: true,
+        cached: true,
+        updatedAt: cat.lastUpdatedAt || new Date().toISOString()
+      });
+    }
+    res.status(502).json({ ok: false, error: `Could not load products from ${platform.name} right now. Please try again shortly.` });
+  }
+});
+
+/**
+ * GET /api/products/catalog/stats
+ * Public summary of verified indexed product counts per Top 12 platform.
+ */
+router.get('/catalog/stats', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60');
+  res.json({ ok: true, ...getCatalogStats() });
+});
+
+/**
+ * POST /api/products/catalog/ingest
+ * Token-authenticated ingestion endpoint for future affiliate feed workers or
+ * companion browser extensions syncing real verified product pages.
+ * Requires CATALOG_INGEST_TOKEN (>= 16 chars) configured in server environment.
+ */
+router.post('/catalog/ingest', ingestRateLimiter, (req, res) => {
+  const auth = verifyIngestToken(req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({ ok: false, error: auth.error });
+  }
+  const items = Array.isArray(req.body?.products) ? req.body.products.slice(0, 100) : [];
+  if (items.length === 0) {
+    return res.status(400).json({ ok: false, error: 'Provide a non-empty products array (max 100).' });
+  }
+  const source = String(req.body?.source || 'ingest').trim().slice(0, 40);
+  const accepted = upsertCatalogProducts(items, source);
+  const priced = items.filter(p => p && Number(p.price) > 0 && p.name && p.store);
+  if (priced.length > 0) {
+    recordPrices(priced).catch(() => {});
+  }
+  res.json({ ok: true, received: items.length, accepted });
 });
 
 export default router;

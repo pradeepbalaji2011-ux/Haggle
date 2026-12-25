@@ -30,6 +30,7 @@ let featuredCache = {
   products: [],
   timestamp: 0
 };
+let featuredInFlight = null;
 
 /**
  * Loads featured products across popular searches via Hybrid provider with 6h caching
@@ -45,76 +46,99 @@ export async function getFeaturedProducts() {
     };
   }
 
-  try {
-    const allFound = [];
+  if (featuredInFlight) {
+    return featuredInFlight;
+  }
 
-    for (const query of POPULAR_SEARCHES) {
-      try {
-        const res = await searchShopping(query);
-        const rawItems = res.products || [];
+  featuredInFlight = (async () => {
+    try {
+      const allFound = [];
+      const BATCH_SIZE = 3;
 
-        const relevant = filterRelevantProducts(rawItems, query);
+      const processQuery = async (query) => {
+        try {
+          const res = await searchShopping(query);
+          const rawItems = res.products || [];
+          const relevant = filterRelevantProducts(rawItems, query);
 
-        const validated = [];
-        for (const item of relevant) {
-          if (item.buyUrl) {
-            const check = validateAndCleanBuyUrl(item.buyUrl, item.store);
-            if (check.valid) {
-              validated.push({
-                ...item,
-                buyUrl: check.cleanUrl,
-                store: check.storeName,
-                badgeColor: check.badgeColor
-              });
+          const validated = [];
+          for (const item of relevant) {
+            if (item.buyUrl) {
+              const check = validateAndCleanBuyUrl(item.buyUrl, item.store);
+              if (check.valid) {
+                validated.push({
+                  ...item,
+                  buyUrl: check.cleanUrl,
+                  store: check.storeName,
+                  platformId: check.platform?.id || item.platformId || null,
+                  badgeColor: check.badgeColor
+                });
+              }
+            } else if (item.name && Number(item.price) > 0 && item.store && (item.platformId || item.productId || item.pageToken)) {
+              // SerpApi Google Shopping cards resolve direct store buyUrl on demand via /api/products/detail
+              validated.push(item);
             }
-          } else if (item.name && Number(item.price) > 0 && item.store && (item.platformId || item.productId || item.pageToken)) {
-            // SerpApi Google Shopping cards resolve direct store buyUrl on demand via /api/product-offers
-            validated.push(item);
           }
-        }
 
-        const deduped = deduplicateProducts(validated);
-        if (deduped.length > 0) {
-          for (const candidate of deduped.slice(0, 2)) {
+          const deduped = deduplicateProducts(validated);
+          deduped.sort((a, b) => {
+            const aScore = (a.platformId ? 10 : 0) + Math.min(a.top12Count || 0, 5) * 2 + (a.image ? 3 : 0) + (a.price != null ? 2 : 0) + (a.buyUrl ? 1 : 0);
+            const bScore = (b.platformId ? 10 : 0) + Math.min(b.top12Count || 0, 5) * 2 + (b.image ? 3 : 0) + (b.price != null ? 2 : 0) + (b.buyUrl ? 1 : 0);
+            return bScore - aScore;
+          });
+          return deduped.slice(0, 2);
+        } catch (queryErr) {
+          console.warn(`[featured] Search error for query "${query}":`, queryErr.message);
+          return [];
+        }
+      };
+
+      for (let i = 0; i < POPULAR_SEARCHES.length; i += BATCH_SIZE) {
+        const batch = POPULAR_SEARCHES.slice(i, i + BATCH_SIZE);
+        const batchResults = await Promise.all(batch.map(processQuery));
+        for (const candidates of batchResults) {
+          for (const candidate of candidates) {
             const normKey = String(candidate.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 32);
             if (!allFound.some(existing => String(existing.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 32) === normKey)) {
               allFound.push(candidate);
             }
           }
         }
-      } catch (queryErr) {
-        console.warn(`[featured] Search error for query "${query}":`, queryErr.message);
       }
+
+      if (allFound.length > 0) {
+        featuredCache = {
+          products: allFound,
+          timestamp: Date.now()
+        };
+        return {
+          products: allFound,
+          cached: false,
+          updatedAt: new Date(featuredCache.timestamp).toISOString()
+        };
+      }
+    } catch (err) {
+      console.warn('[featured] Failed to refresh live featured products:', err.message);
     }
 
-    if (allFound.length > 0) {
-      featuredCache = {
-        products: allFound,
-        timestamp: now
-      };
+    if (featuredCache.products.length > 0) {
       return {
-        products: allFound,
-        cached: false,
-        updatedAt: new Date(now).toISOString()
+        products: featuredCache.products,
+        cached: true,
+        updatedAt: new Date(featuredCache.timestamp).toISOString()
       };
     }
-  } catch (err) {
-    console.warn('[featured] Failed to refresh live featured products:', err.message);
-  }
 
-  if (featuredCache.products.length > 0) {
     return {
-      products: featuredCache.products,
-      cached: true,
-      updatedAt: new Date(featuredCache.timestamp).toISOString()
+      products: [],
+      cached: false,
+      unavailable: true,
+      message: 'Live prices are temporarily unavailable, please try again shortly.',
+      updatedAt: new Date().toISOString()
     };
-  }
+  })().finally(() => {
+    featuredInFlight = null;
+  });
 
-  return {
-    products: [],
-    cached: false,
-    unavailable: true,
-    message: 'Live prices are temporarily unavailable, please try again shortly.',
-    updatedAt: new Date().toISOString()
-  };
+  return featuredInFlight;
 }

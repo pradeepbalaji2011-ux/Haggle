@@ -207,58 +207,313 @@ function normalizeShoppingItem(item) {
   };
 }
 
+const TOP12_ORGANIC_GROUPS = [
+  ['amazon', 'flipkart'],
+  ['jiomart', 'tatacliq', 'myntra', 'ajio'],
+  ['nykaa', 'meesho', 'shopsy', 'firstcry', 'snapdeal', 'indiamart']
+];
+
+function buildCoreSearchQuery(rawTitle = '') {
+  let q = String(rawTitle || '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\b(with camera control|camera control|built for apple intelligence|5g mobile phone|mobile phone|smartphone|only on flipkart|no cost emi|official store|india warranty|manufacturer warranty|buy online|latest edition|brand new)\b/gi, ' ')
+    .replace(/\b(desert titanium|natural titanium|white titanium|black titanium|phantom black|cosmic black|space black|space grey|space gray|midnight blue|ultramarine|starlight|midnight|obsidian|graphite|titanium|cobalt violet|marble gray|amber yellow|onyx black|black|white|blue|pink|teal|green|yellow|purple|red|gold|silver|grey|gray|lavender|cream|mint|coral|orange|bronze)\b/gi, ' ')
+    .replace(/[|:,;–—]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Keep concise first 6 meaningful words so cross-platform matching succeeds
+  const words = q.split(' ').filter(Boolean);
+  if (words.length > 6) {
+    q = words.slice(0, 6).join(' ');
+  }
+  return q || String(rawTitle || '').trim();
+}
+
+const PLATFORM_BY_ID = new Map(TOP_PLATFORMS.map(p => [p.id, p]));
+
+function getDistinctTop12Ids(items = []) {
+  const ids = new Set();
+  for (const item of items) {
+    if (item && item.platformId && PLATFORM_BY_ID.has(item.platformId)) {
+      ids.add(item.platformId);
+    }
+  }
+  return ids;
+}
+
+function getMissingTop12Ids(items = []) {
+  const present = getDistinctTop12Ids(items);
+  return TOP_PLATFORMS.map(p => p.id).filter(id => !present.has(id));
+}
+
+function extractRichSnippetPrice(r) {
+  const extPrice = r?.rich_snippet?.top?.detected_extensions?.price
+    ?? r?.rich_snippet?.bottom?.detected_extensions?.price
+    ?? null;
+  const parsedExt = parsePrice(extPrice);
+  if (parsedExt && parsedExt > 0) return parsedExt;
+
+  // Inspect extensions arrays (e.g. ["₹69,900", "In stock"])
+  const extLists = [
+    ...(Array.isArray(r?.rich_snippet?.top?.extensions) ? r.rich_snippet.top.extensions : []),
+    ...(Array.isArray(r?.rich_snippet?.bottom?.extensions) ? r.rich_snippet.bottom.extensions : [])
+  ];
+  for (const ext of extLists) {
+    const m = String(ext || '').match(/(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)/i);
+    if (m) {
+      const p = parsePrice(m[1]);
+      if (p && p > 0) return p;
+    }
+  }
+
+  const snippetMatch = String(r?.snippet || '').match(/(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)/i);
+  if (snippetMatch) {
+    const p = parsePrice(snippetMatch[1]);
+    if (p && p > 0) return p;
+  }
+
+  return null;
+}
+
+function cleanOrganicTitle(rawTitle, fallback) {
+  return String(rawTitle || fallback)
+    .replace(/\s*[-|:–—]\s*(Amazon\.in|Amazon India|Flipkart\.com|Flipkart|Myntra|AJIO\.com|AJIO|Nykaa|Tata CLiQ|JioMart|Snapdeal|Meesho|Shopsy|FirstCry|IndiaMART).*$/i, '')
+    .replace(/\s*Buy Online.*$/i, '')
+    .trim() || fallback;
+}
+
 /**
- * Queries Google organic results scoped to the 12 Indian platforms for direct product URLs
+ * Queries Google organic results across balanced Top 12 platform groups
+ * so Amazon/Flipkart never crowd out the other 10 Indian marketplaces.
+ * Only queries groups that contain at least one missing platform ID.
  */
-async function searchOrganic12Platforms(query) {
+async function searchOrganicTop12Groups(query, targetPlatformIds = null) {
   const cleanQ = String(query || '').trim();
   if (!cleanQ) return [];
-  const siteFilter = '(site:amazon.in OR site:flipkart.com OR site:jiomart.com OR site:tatacliq.com OR site:myntra.com OR site:ajio.com OR site:nykaa.com OR site:snapdeal.com OR site:meesho.com OR site:shopsy.in OR site:firstcry.com OR site:indiamart.com)';
+
+  const targetSet = Array.isArray(targetPlatformIds) && targetPlatformIds.length > 0
+    ? new Set(targetPlatformIds)
+    : null;
+
+  // Pick up to 2 balanced groups covering the missing platforms
+  const groupsToQuery = TOP12_ORGANIC_GROUPS
+    .map(group => targetSet ? group.filter(id => targetSet.has(id)) : group)
+    .filter(group => group.length > 0);
+
+  if (groupsToQuery.length === 0) return [];
+
+  const fetchGroup = async (platformIds, groupIdx) => {
+    const domains = platformIds
+      .map(id => PLATFORM_BY_ID.get(id)?.domain)
+      .filter(Boolean);
+    if (domains.length === 0) return [];
+
+    const siteFilter = `(${domains.map(d => `site:${d}`).join(' OR ')})`;
+    try {
+      const data = await requestSerpApi({
+        engine: 'google',
+        google_domain: 'google.co.in',
+        q: `${cleanQ} ${siteFilter}`,
+        num: 20
+      });
+      const out = [];
+      const organic = Array.isArray(data.organic_results) ? data.organic_results : [];
+      for (let i = 0; i < organic.length; i++) {
+        const r = organic[i];
+        const check = validateAndCleanBuyUrl(r.link, r.source || '');
+        if (!check.valid || !check.cleanUrl || !check.platform) continue;
+
+        const price = extractRichSnippetPrice(r);
+        const title = cleanOrganicTitle(r.title, cleanQ);
+        const ratingRaw = r.rich_snippet?.top?.detected_extensions?.rating
+          ?? r.rich_snippet?.bottom?.detected_extensions?.rating
+          ?? null;
+        const reviewsRaw = r.rich_snippet?.top?.detected_extensions?.reviews
+          ?? r.rich_snippet?.bottom?.detected_extensions?.reviews
+          ?? null;
+
+        out.push({
+          id: `org-${check.platform.id}-${groupIdx}-${i}`,
+          productId: null,
+          pageToken: null,
+          name: title,
+          brand: detectBrand(title),
+          image: r.thumbnail || null,
+          price: price && price > 0 ? price : null,
+          currency: 'INR',
+          store: check.storeName,
+          platformId: check.platform.id,
+          badgeColor: check.badgeColor || check.platform.badgeColor || '#059669',
+          buyUrl: check.cleanUrl,
+          rating: ratingRaw != null && Number.isFinite(Number(ratingRaw)) ? Number(ratingRaw) : null,
+          reviews: reviewsRaw != null && Number.isFinite(Number(reviewsRaw)) ? Number(reviewsRaw) : null,
+          delivery: 'Check on platform',
+          inStock: true
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  };
+
+  const results = await Promise.all(groupsToQuery.map((grp, idx) => fetchGroup(grp, idx)));
+  return results.flat();
+}
+
+const PLATFORM_DEFAULT_QUERIES = {
+  amazon: { organic: 'smartphones OR laptops OR headphones OR smartwatch', shopping: 'smartphone laptop headphones' },
+  flipkart: { organic: 'smartphones OR laptops OR earbuds OR smart tv', shopping: 'smartphone earbuds laptop' },
+  meesho: { organic: 'kurta OR saree OR shoes OR dress', shopping: 'kurta saree shoes' },
+  shopsy: { organic: 'earbuds OR smartwatch OR shoes OR kurta', shopping: 'earbuds smartwatch shoes' },
+  indiamart: { organic: 'mixer grinder OR led light OR water purifier OR power tools', shopping: 'mixer grinder led light' },
+  myntra: { organic: 'running shoes OR t-shirt OR kurta OR jeans', shopping: 'running shoes kurta shirt' },
+  ajio: { organic: 'sneakers OR t-shirt OR dress OR jacket', shopping: 'sneakers t-shirt jeans' },
+  nykaa: { organic: 'lipstick OR face serum OR moisturizer OR perfume', shopping: 'lipstick serum moisturizer' },
+  tatacliq: { organic: 'smartphones OR headphones OR smartwatch OR shoes', shopping: 'headphones smartwatch shoes' },
+  jiomart: { organic: 'smartphone OR mixer grinder OR earbuds OR smart tv', shopping: 'smartphone earbuds mixer grinder' },
+  firstcry: { organic: 'baby toys OR stroller OR kids wear OR diapers', shopping: 'baby toys stroller diapers' },
+  snapdeal: { organic: 'running shoes OR earbuds OR smartwatch OR trimmer', shopping: 'shoes earbuds smartwatch' }
+};
+
+function isLikelyProductPage(rawUrl = '') {
   try {
-    const data = await requestSerpApi({
+    const parsed = new URL(rawUrl);
+    const path = (parsed.pathname || '/').toLowerCase();
+    if (path === '/' || path.length < 2) return false;
+    const blockedSegments = [
+      '/help', '/gp/help', '/customer-service', '/customerservice', '/login', '/signin',
+      '/signup', '/register', '/cart', '/checkout', '/account', '/wishlist', '/about',
+      '/privacy', '/terms', '/faq', '/contact', '/careers', '/press', '/store-locator',
+      '/return-policy', '/shipping-policy', '/seller', '/affiliate', '/gift-card'
+    ];
+    if (blockedSegments.some(seg => path === seg || path.startsWith(seg + '/'))) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Fetch real, verified products strictly from a single Top 12 Indian platform.
+ * Combines site-scoped Google organic results and strictly platform-filtered
+ * Google Shopping results so cards have real prices, images, and direct links.
+ */
+export async function searchByPlatform(platformId, query = '') {
+  const normalizedId = String(platformId || '').toLowerCase().trim();
+  const platform = PLATFORM_BY_ID.get(normalizedId);
+  if (!platform) {
+    return { platform: null, query: String(query || '').trim(), currency: 'INR', products: [], count: 0, provider: 'SerpApi' };
+  }
+
+  const userQuery = String(query || '').trim();
+  const defaults = PLATFORM_DEFAULT_QUERIES[platform.id] || {
+    organic: 'best selling products',
+    shopping: 'popular products'
+  };
+  const organicQuery = userQuery || defaults.organic;
+  const shoppingQuery = userQuery || defaults.shopping;
+
+  const [organicRes, shoppingRes] = await Promise.allSettled([
+    requestSerpApi({
       engine: 'google',
-      q: `${cleanQ} ${siteFilter}`,
+      google_domain: 'google.co.in',
+      q: `${organicQuery} site:${platform.domain}`,
       num: 20
-    });
-    const out = [];
-    for (let i = 0; i < (data.organic_results || []).length; i++) {
-      const r = data.organic_results[i];
-      const check = validateAndCleanBuyUrl(r.link, '');
-      if (!check.valid || !check.cleanUrl) continue;
-      const extPrice = r.rich_snippet?.top?.detected_extensions?.price
-        ?? r.rich_snippet?.bottom?.detected_extensions?.price
+    }),
+    requestSerpApi({
+      engine: 'google_shopping',
+      q: userQuery ? `${userQuery} ${platform.name}` : `${shoppingQuery} ${platform.name}`,
+      location: 'India'
+    })
+  ]);
+
+  const candidates = [];
+
+  // 1. Strictly platform-matched Google Shopping items (rich thumbnails + prices)
+  if (shoppingRes.status === 'fulfilled') {
+    const items = (shoppingRes.value?.shopping_results || []).slice(0, MAX_RESULTS);
+    for (const item of items) {
+      const norm = normalizeShoppingItem(item);
+      if (!norm) continue;
+      const urlMatched = norm.buyUrl ? matchPlatform(norm.buyUrl, norm.store)?.id : null;
+      const strictId = urlMatched || norm.platformId;
+      if (strictId !== platform.id) continue;
+      // If a direct buyUrl exists, verify it belongs to this platform
+      if (norm.buyUrl && urlMatched && urlMatched !== platform.id) continue;
+      candidates.push({
+        ...norm,
+        store: platform.name,
+        platformId: platform.id,
+        badgeColor: platform.badgeColor
+      });
+    }
+  }
+
+  // 2. Site-scoped Google organic results (strict domain validation)
+  if (organicRes.status === 'fulfilled') {
+    const organic = Array.isArray(organicRes.value?.organic_results) ? organicRes.value.organic_results : [];
+    for (let i = 0; i < organic.length; i++) {
+      const r = organic[i];
+      if (!r?.link || !isLikelyProductPage(r.link)) continue;
+      const check = validateAndCleanBuyUrl(r.link, platform.name);
+      if (!check.valid || !check.cleanUrl || check.platform?.id !== platform.id) continue;
+
+      const price = extractRichSnippetPrice(r);
+      const title = cleanOrganicTitle(r.title, userQuery || platform.name);
+      if (!title || title.length < 4) continue;
+      // Skip generic retailer homepage titles
+      const lowerTitle = title.toLowerCase();
+      if (lowerTitle === platform.name.toLowerCase() || lowerTitle === platform.domain.toLowerCase()) continue;
+
+      const ratingRaw = r.rich_snippet?.top?.detected_extensions?.rating
+        ?? r.rich_snippet?.bottom?.detected_extensions?.rating
         ?? null;
-      const snippetCurrencyMatch = String(r.snippet || '').match(/(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)/i);
-      const price = parsePrice(extPrice) || (snippetCurrencyMatch ? parsePrice(snippetCurrencyMatch[1]) : null);
-      out.push({
-        id: `org-${check.platform?.id || 'store'}-${i}`,
+      const reviewsRaw = r.rich_snippet?.top?.detected_extensions?.reviews
+        ?? r.rich_snippet?.bottom?.detected_extensions?.reviews
+        ?? null;
+
+      candidates.push({
+        id: `plat-${platform.id}-${i}-${encodeURIComponent(check.cleanUrl).slice(-20)}`,
         productId: null,
         pageToken: null,
-        name: String(r.title || cleanQ).replace(/\s*[-|:]\s*(Amazon\.in|Flipkart\.com|Myntra|AJIO|Nykaa|Tata CLiQ|JioMart|Snapdeal|Meesho|FirstCry).*$/i, '').trim() || cleanQ,
-        brand: detectBrand(r.title || cleanQ),
+        name: title,
+        brand: detectBrand(title),
         image: r.thumbnail || null,
         price: price && price > 0 ? price : null,
         currency: 'INR',
-        store: check.storeName,
-        platformId: check.platform?.id || null,
-        badgeColor: check.badgeColor || '#059669',
+        store: platform.name,
+        platformId: platform.id,
+        badgeColor: platform.badgeColor,
         buyUrl: check.cleanUrl,
-        rating: r.rich_snippet?.top?.detected_extensions?.rating ?? null,
-        reviews: r.rich_snippet?.top?.detected_extensions?.reviews ?? null,
-        delivery: 'As per platform',
+        rating: ratingRaw != null && Number.isFinite(Number(ratingRaw)) ? Number(ratingRaw) : null,
+        reviews: reviewsRaw != null && Number.isFinite(Number(reviewsRaw)) ? Number(reviewsRaw) : null,
+        delivery: 'Check on platform',
         inStock: true
       });
     }
-    return out;
-  } catch {
-    return [];
   }
+
+  // If both upstream requests failed, throw so hybrid falls back cleanly
+  if (organicRes.status === 'rejected' && shoppingRes.status === 'rejected') {
+    throw organicRes.reason || shoppingRes.reason || new Error('SerpApi platform search failed');
+  }
+
+  return {
+    platform,
+    query: userQuery,
+    currency: 'INR',
+    products: candidates,
+    count: candidates.length,
+    provider: `${platform.name} via SerpApi`
+  };
 }
 
 /**
  * Search Google Shopping via SerpApi
  */
-export async function searchShopping(query) {
+export async function searchShopping(query, options = {}) {
   const cleanQuery = String(query || '').trim();
   if (!cleanQuery) {
     return {
@@ -278,79 +533,59 @@ export async function searchShopping(query) {
 
   const results = (searchData.shopping_results || []).slice(0, MAX_RESULTS);
   const products = [];
-  const seenIds = new Set();
+  const seenKeys = new Set();
+
+  const pushUnique = (norm) => {
+    if (!norm) return;
+    const platKey = norm.platformId ? `${norm.platformId}::${norm.name.toLowerCase()}` : `${String(norm.store || '').toLowerCase()}::${norm.name.toLowerCase()}`;
+    if (seenKeys.has(platKey)) return;
+    if (norm.productId && seenKeys.has(`pid::${norm.productId}`)) return;
+    products.push(norm);
+    seenKeys.add(platKey);
+    if (norm.productId) seenKeys.add(`pid::${norm.productId}`);
+  };
 
   for (const item of results) {
-    const norm = normalizeShoppingItem(item);
-    if (norm) {
-      products.push(norm);
-      if (norm.productId) seenIds.add(norm.productId);
-      seenIds.add(norm.name.toLowerCase());
-    }
+    pushUnique(normalizeShoppingItem(item));
   }
 
-  // Check relevant count (not raw count) so unrelated items don't skip enrichment
-  let relevantCount = filterRelevantProducts(products, cleanQuery).length;
-  if (relevantCount < 3) {
-    // Try google_shopping_light (often yields much cleaner Indian marketplace hits for shoes/laptops/audio)
+  // Evaluate BOTH total relevant count AND distinct Top 12 platform coverage
+  let relevantProducts = filterRelevantProducts(products, cleanQuery);
+  let top12Found = getDistinctTop12Ids(relevantProducts);
+
+  if (relevantProducts.length < 3 || top12Found.size < 3) {
+    // Try google_shopping_light (often yields cleaner Indian marketplace hits)
     try {
       const lightData = await requestSerpApi({
         engine: 'google_shopping_light',
         q: cleanQuery
       });
       for (const item of (lightData.shopping_results || []).slice(0, MAX_RESULTS)) {
-        const norm = normalizeShoppingItem(item);
-        if (norm) {
-          const key = norm.name.toLowerCase();
-          if (!seenIds.has(key) && (!norm.productId || !seenIds.has(norm.productId))) {
-            products.push(norm);
-            if (norm.productId) seenIds.add(norm.productId);
-            seenIds.add(key);
-          }
-        }
+        pushUnique(normalizeShoppingItem(item));
       }
-      relevantCount = filterRelevantProducts(products, cleanQuery).length;
+      relevantProducts = filterRelevantProducts(products, cleanQuery);
+      top12Found = getDistinctTop12Ids(relevantProducts);
     } catch {}
   }
 
-  if (relevantCount < 3) {
-    const enrichmentQueries = [`${cleanQuery} amazon.in`, `${cleanQuery} flipkart`];
-    for (const eq of enrichmentQueries) {
-      try {
-        const enrichedData = await requestSerpApi({
-          engine: 'google_shopping_light',
-          q: eq
-        });
-        const enrichedResults = enrichedData.shopping_results || [];
-        for (const item of enrichedResults) {
-          const norm = normalizeShoppingItem(item);
-          if (norm) {
-            const key = norm.name.toLowerCase();
-            if (!seenIds.has(key) && (!norm.productId || !seenIds.has(norm.productId))) {
-              products.push(norm);
-              if (norm.productId) seenIds.add(norm.productId);
-              seenIds.add(key);
-            }
-          }
-        }
-        if (filterRelevantProducts(products, cleanQuery).length >= 4) break;
-      } catch {}
-    }
-  }
-
-  if (filterRelevantProducts(products, cleanQuery).length < 3) {
-    const organicItems = await searchOrganic12Platforms(cleanQuery);
+  // Run balanced grouped organic search across MISSING Top 12 platforms
+  // whenever fewer than 6 distinct Top 12 platforms are represented.
+  if (!options.skipOrganic && top12Found.size < 6) {
+    const missingIds = getMissingTop12Ids(relevantProducts);
+    const organicItems = await searchOrganicTop12Groups(cleanQuery, missingIds);
+    // Keep up to 2 best results per Top 12 platform so every matched platform appears cleanly
+    const perPlatCount = new Map();
     for (const item of organicItems) {
-      const key = item.name.toLowerCase();
-      if (!seenIds.has(key)) {
-        products.push(item);
-        seenIds.add(key);
-      }
+      const pid = item.platformId || 'other';
+      const cnt = perPlatCount.get(pid) || 0;
+      if (cnt >= 2) continue;
+      perPlatCount.set(pid, cnt + 1);
+      pushUnique(item);
     }
   }
 
   if (products.length > 0) {
-    recordPrices(products).catch(() => {});
+    recordPrices(products.filter(p => p.price && Number.isFinite(p.price))).catch(() => {});
   }
 
   return {
@@ -539,67 +774,110 @@ export async function getProductDetail(productId, options = {}) {
     }
   }
 
-  // ─── Strategy 4: Fallback / supplement search by title ───
-  if (stores.length < 3 && searchTitle) {
-    try {
-      const res = await searchShopping(searchTitle);
-      const fallbackProducts = res.products || [];
+  // ─── Strategy 4: Supplement missing Top 12 platforms across all 12 stores ───
+  const getStoreKey = (s) => s?.platformId ? `plat:${s.platformId}` : String(s?.store || '').toLowerCase().trim();
+  const upsertStore = (candidate) => {
+    const key = getStoreKey(candidate);
+    if (!key) return;
+    const idx = stores.findIndex(s => getStoreKey(s) === key);
+    if (idx === -1) {
+      stores.push(candidate);
+      return;
+    }
+    const existing = stores[idx];
+    const hasBetterPrice = candidate.price != null && (existing.price == null || candidate.price < existing.price);
+    const fillsMissingUrl = !existing.buyUrl && Boolean(candidate.buyUrl) && (candidate.price == null || existing.price == null || candidate.price <= existing.price);
+    if (hasBetterPrice) {
+      stores[idx] = {
+        ...candidate,
+        buyUrl: candidate.buyUrl || existing.buyUrl || null,
+        platformId: candidate.platformId || existing.platformId || null,
+        rating: candidate.rating ?? existing.rating ?? null,
+        reviews: candidate.reviews ?? existing.reviews ?? null
+      };
+    } else if (fillsMissingUrl) {
+      stores[idx] = { ...existing, buyUrl: candidate.buyUrl };
+    } else if (!existing.buyUrl && candidate.buyUrl) {
+      // Attach verified direct URL while keeping existing lower price
+      stores[idx] = { ...existing, buyUrl: candidate.buyUrl };
+    }
+  };
 
-      // If any fallback product has a pageToken, try resolving real store links from it
-      const productWithToken = fallbackProducts.find(p => p.pageToken);
-      if (stores.length === 0 && productWithToken && productWithToken.pageToken) {
-        try {
-          const immData = await requestSerpApi({
-            engine: 'google_immersive_product',
-            page_token: productWithToken.pageToken
-          });
-          if (immData?.product_results) {
-            detailData = immData;
-          }
-          const immStores = immData?.product_results?.stores || [];
-          for (let i = 0; i < immStores.length; i++) {
-            const s = immStores[i];
-            if (!s.link) continue;
-            const linkCheck = validateAndCleanBuyUrl(s.link, s.name);
-            const directBuyUrl = (linkCheck.valid && linkCheck.cleanUrl)
-              ? linkCheck.cleanUrl
-              : extractDirectRetailerUrl(s.link);
-            if (!directBuyUrl) continue;
-            const price = s.extracted_price ?? parsePrice(s.price);
-            stores.push({
-              id: `${cleanId}-imm-fb-${i}`,
-              store: linkCheck.valid ? linkCheck.storeName : (s.name || 'Retailer'),
-              platformId: linkCheck.valid ? linkCheck.platform?.id : null,
-              badgeColor: linkCheck.valid ? linkCheck.badgeColor : '#64748B',
-              title: s.title || searchTitle,
-              price: Number.isFinite(price) ? price : null,
-              currency: 'INR',
-              buyUrl: directBuyUrl,
-              delivery: s.shipping === 'Free' ? 'Free delivery' : (s.details_and_offers?.[0] || 'Standard delivery'),
-              rating: s.rating != null ? Number(s.rating) : null,
-              reviews: s.reviews != null ? Number(s.reviews) : null,
-              inStock: !(s.out_of_stock)
+  if (searchTitle) {
+    const coreQuery = buildCoreSearchQuery(searchTitle);
+    const missingTop12 = getMissingTop12Ids(stores);
+    const needShoppingFallback = stores.length < 3 || getDistinctTop12Ids(stores).size < 3;
+    const needOrganicTop12 = missingTop12.length >= 2;
+
+    const tasks = [];
+    if (needShoppingFallback) {
+      tasks.push(
+        searchShopping(coreQuery, { skipOrganic: true })
+          .then(res => ({ type: 'shopping', items: res.products || [] }))
+          .catch(() => ({ type: 'shopping', items: [] }))
+      );
+    }
+    if (needOrganicTop12) {
+      tasks.push(
+        searchOrganicTop12Groups(coreQuery, missingTop12)
+          .then(items => ({ type: 'organic', items: items || [] }))
+          .catch(() => ({ type: 'organic', items: [] }))
+      );
+    }
+
+    const settled = await Promise.all(tasks);
+    for (const res of settled) {
+      if (res.type === 'shopping') {
+        const fallbackProducts = res.items;
+        // If we still have 0 stores and a fallback product has a pageToken, resolve immersive offers
+        const productWithToken = fallbackProducts.find(p => p.pageToken);
+        if (stores.length === 0 && productWithToken && productWithToken.pageToken) {
+          try {
+            const immData = await requestSerpApi({
+              engine: 'google_immersive_product',
+              page_token: productWithToken.pageToken
             });
-          }
-        } catch {}
-      }
+            if (immData?.product_results) {
+              detailData = immData;
+            }
+            const immStores = immData?.product_results?.stores || [];
+            for (let i = 0; i < immStores.length; i++) {
+              const s = immStores[i];
+              if (!s.link) continue;
+              const linkCheck = validateAndCleanBuyUrl(s.link, s.name);
+              const directBuyUrl = (linkCheck.valid && linkCheck.cleanUrl)
+                ? linkCheck.cleanUrl
+                : extractDirectRetailerUrl(s.link);
+              if (!directBuyUrl) continue;
+              const price = s.extracted_price ?? parsePrice(s.price);
+              upsertStore({
+                id: `${cleanId}-imm-fb-${i}`,
+                store: linkCheck.valid ? linkCheck.storeName : (s.name || 'Retailer'),
+                platformId: linkCheck.valid ? linkCheck.platform?.id : null,
+                badgeColor: linkCheck.valid ? linkCheck.badgeColor : '#64748B',
+                title: s.title || searchTitle,
+                price: Number.isFinite(price) ? price : null,
+                currency: 'INR',
+                buyUrl: directBuyUrl,
+                delivery: s.shipping === 'Free' ? 'Free delivery' : (s.details_and_offers?.[0] || 'Standard delivery'),
+                rating: s.rating != null ? Number(s.rating) : null,
+                reviews: s.reviews != null ? Number(s.reviews) : null,
+                inStock: !(s.out_of_stock)
+              });
+            }
+          } catch {}
+        }
 
-      // Supplement missing platforms from relevant searchShopping results & 12-platform organic search
-      const seenStores = new Set(stores.map(s => String(s.store || '').toLowerCase()));
-      if (stores.length < 5) {
-        const relevantFb = filterRelevantProducts(fallbackProducts, searchTitle);
+        const relevantFb = filterRelevantProducts(fallbackProducts, coreQuery);
         for (let i = 0; i < relevantFb.length; i++) {
           const p = relevantFb[i];
-          const storeKey = String(p.store || '').toLowerCase();
-          if (!storeKey || seenStores.has(storeKey)) continue;
-          if (!p.buyUrl && !p.price) continue;
-          seenStores.add(storeKey);
-          const platform = p.platformId ? matchPlatform(null, p.store) : null;
-          stores.push({
+          // Require a verified direct buyUrl OR a real Top 12 platform match with a price
+          if (!p.buyUrl && !(p.platformId && p.price)) continue;
+          upsertStore({
             id: `${cleanId}-fb-${i}`,
             store: p.store || 'Unknown',
-            platformId: p.platformId || platform?.id || null,
-            badgeColor: p.badgeColor || platform?.badgeColor || '#059669',
+            platformId: p.platformId || null,
+            badgeColor: p.badgeColor || '#059669',
             title: p.name || searchTitle,
             price: p.price,
             currency: 'INR',
@@ -610,16 +888,14 @@ export async function getProductDetail(productId, options = {}) {
             inStock: Boolean(p.buyUrl)
           });
         }
-      }
-      if (stores.length < 5) {
-        const organicHits = await searchOrganic12Platforms(searchTitle);
-        for (let i = 0; i < organicHits.length; i++) {
-          const o = organicHits[i];
-          const storeKey = String(o.store || '').toLowerCase();
-          if (!storeKey || seenStores.has(storeKey)) continue;
-          seenStores.add(storeKey);
-          stores.push({
-            id: `${cleanId}-org-${i}`,
+      } else if (res.type === 'organic') {
+        const relevantOrg = filterRelevantProducts(res.items, coreQuery);
+        const candidates = relevantOrg.length > 0 ? relevantOrg : res.items;
+        for (let i = 0; i < candidates.length; i++) {
+          const o = candidates[i];
+          if (!o.buyUrl || !o.platformId) continue;
+          upsertStore({
+            id: `${cleanId}-org-${o.platformId}-${i}`,
             store: o.store,
             platformId: o.platformId,
             badgeColor: o.badgeColor,
@@ -627,14 +903,14 @@ export async function getProductDetail(productId, options = {}) {
             price: o.price,
             currency: 'INR',
             buyUrl: o.buyUrl,
-            delivery: o.delivery,
+            delivery: o.delivery || 'Check on platform',
             rating: o.rating,
             reviews: o.reviews,
             inStock: true
           });
         }
       }
-    } catch {}
+    }
   }
 
   // ─── Strategy 4: Single offer from the card's own data ───
@@ -661,22 +937,31 @@ export async function getProductDetail(productId, options = {}) {
       platformId: platform?.id || null,
       badgeColor: platform?.badgeColor || '#059669',
       title: searchTitle,
-      price: Number.isFinite(numPrice) ? numPrice : null,
+      price: Number.isFinite(numPrice) && numPrice > 0 ? numPrice : null,
       currency: 'INR',
-      buyUrl: cleanBuyUrl || options.buyUrl || null,
+      buyUrl: cleanBuyUrl || null,
       delivery: options.delivery || 'Official retailer dispatch',
-      rating: options.rating != null ? Number(options.rating) : null,
-      reviews: options.reviews != null ? Number(options.reviews) : null,
+      rating: options.rating != null && Number.isFinite(Number(options.rating)) ? Number(options.rating) : null,
+      reviews: options.reviews != null && Number.isFinite(Number(options.reviews)) ? Number(options.reviews) : null,
       inStock: true
     });
   }
 
-  // Sort stores: lowest price first
+  // Sort stores: priced lowest-first (prefer Top 12 + direct URL on ties), then unpriced Top 12 links
   stores.sort((a, b) => {
-    if (a.price === null && b.price === null) return 0;
+    if (a.price === null && b.price === null) {
+      const aTop = a.platformId ? 0 : 1;
+      const bTop = b.platformId ? 0 : 1;
+      if (aTop !== bTop) return aTop - bTop;
+      return (b.buyUrl ? 1 : 0) - (a.buyUrl ? 1 : 0);
+    }
     if (a.price === null) return 1;
     if (b.price === null) return -1;
-    return a.price - b.price;
+    if (a.price !== b.price) return a.price - b.price;
+    const aTop = a.platformId ? 0 : 1;
+    const bTop = b.platformId ? 0 : 1;
+    if (aTop !== bTop) return aTop - bTop;
+    return (b.buyUrl ? 1 : 0) - (a.buyUrl ? 1 : 0);
   });
 
   const pr = detailData?.product_results || {};
@@ -684,24 +969,26 @@ export async function getProductDetail(productId, options = {}) {
   const brand = detectBrand(finalTitle, pr.brand || options.brand);
 
   const validPrices = stores.map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
+  const fallbackOptPrice = options.price ? Number(String(options.price).replace(/[^\d.]/g, '')) : NaN;
   const lowestPrice = validPrices.length > 0
     ? Math.min(...validPrices)
-    : (options.price ? Number(String(options.price).replace(/[^\d.]/g, '')) : null);
+    : (Number.isFinite(fallbackOptPrice) && fallbackOptPrice > 0 ? fallbackOptPrice : null);
   const highestPrice = validPrices.length > 0 ? Math.max(...validPrices) : lowestPrice;
   const avgPrice = validPrices.length > 0
     ? Math.round(validPrices.reduce((sum, p) => sum + p, 0) / validPrices.length)
     : lowestPrice;
   const savings = (lowestPrice && highestPrice && highestPrice > lowestPrice) ? (highestPrice - lowestPrice) : 0;
 
-  // Number of distinct Top 20 platforms compared
   const uniquePlatforms = new Set(stores.map(s => s.store));
   const comparedCount = uniquePlatforms.size;
+  const top12MatchedIds = [...getDistinctTop12Ids(stores)];
+  const top12MissingIds = TOP_PLATFORMS.map(p => p.id).filter(id => !top12MatchedIds.includes(id));
 
   let thumbnails = Array.isArray(pr.thumbnails) && pr.thumbnails.length > 0
-    ? pr.thumbnails.filter(t => typeof t === 'string' && t.startsWith('http'))
+    ? pr.thumbnails.filter(t => typeof t === 'string' && /^https?:\/\//i.test(t.trim()))
     : [];
-  if (thumbnails.length === 0 && options.image) {
-    thumbnails = [options.image];
+  if (thumbnails.length === 0 && typeof options.image === 'string' && /^https?:\/\//i.test(options.image.trim())) {
+    thumbnails = [options.image.trim()];
   }
 
   const priceHistory = await getFormattedPriceHistory(finalTitle, 200);
@@ -740,8 +1027,14 @@ export async function getProductDetail(productId, options = {}) {
     reviewsCount: pr.reviews != null ? Number(pr.reviews) : (options.reviews != null ? Number(options.reviews) : null),
     stores,
     comparedCount,
-    totalPlatforms: comparedCount,
-    comparedPlatformsNote: `Compared across ${comparedCount} platform${comparedCount === 1 ? '' : 's'}`,
+    totalPlatforms: TOTAL_PLATFORMS,
+    top12Coverage: {
+      matchedCount: top12MatchedIds.length,
+      total: TOTAL_PLATFORMS,
+      matchedIds: top12MatchedIds,
+      missingIds: top12MissingIds
+    },
+    comparedPlatformsNote: `Compared across ${top12MatchedIds.length} of ${TOTAL_PLATFORMS} top platforms (${comparedCount} store${comparedCount === 1 ? '' : 's'} total)`,
     priceHistory,
     availabilityStatus: stores.length > 0 ? 'AVAILABLE' : 'Currently not available on any platform'
   };

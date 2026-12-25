@@ -9,6 +9,7 @@
 import { fetchFeaturedProducts } from '../api.js';
 import { escapeHtml } from '../product-card.js';
 import { formatPrice } from '../config.js';
+import { proxyImg, IMG_FALLBACK, IMG_PERF_ATTRS } from '../img.js';
 
 let currentProducts = [];
 let currentPage = 0;
@@ -24,7 +25,7 @@ function sanitizeImageUrl(url) {
 
 function buildProductDetailUrl(p) {
   const prodId = p.productId || p.id || encodeURIComponent(p.name || 'product');
-  return `#/product/${encodeURIComponent(prodId)}?title=${encodeURIComponent(p.name || '')}&image=${encodeURIComponent(p.image || '')}&price=${encodeURIComponent(p.price || '')}&store=${encodeURIComponent(p.store || '')}&brand=${encodeURIComponent(p.brand || '')}&rating=${encodeURIComponent(p.rating || '')}`;
+  return `#/product/${encodeURIComponent(prodId)}?title=${encodeURIComponent(p.name || '')}&image=${encodeURIComponent(p.image || '')}&price=${encodeURIComponent(p.price || '')}&store=${encodeURIComponent(p.store || '')}&brand=${encodeURIComponent(p.brand || '')}&rating=${encodeURIComponent(p.rating || '')}&pageToken=${encodeURIComponent(p.pageToken || '')}&buyUrl=${encodeURIComponent(p.buyUrl || '')}`;
 }
 
 const CATEGORY_ITEMS = [
@@ -71,18 +72,18 @@ const CATEGORY_ITEMS = [
 ];
 
 const RETAILER_ITEMS = [
-  { name: 'Amazon India', query: 'Amazon', color: '#FF9900' },
-  { name: 'Flipkart', query: 'Flipkart', color: '#2874F0' },
-  { name: 'Myntra', query: 'Myntra', color: '#FF3F6C' },
-  { name: 'AJIO', query: 'AJIO', color: '#2C4152' },
-  { name: 'Tata CLiQ', query: 'Tata CLiQ', color: '#0F172A' },
-  { name: 'JioMart', query: 'JioMart', color: '#0078AD' },
-  { name: 'Nykaa', query: 'Nykaa', color: '#FC2779' },
-  { name: 'Meesho', query: 'Meesho', color: '#9F2089' },
-  { name: 'Shopsy', query: 'Shopsy', color: '#7C3AED' },
-  { name: 'Snapdeal', query: 'Snapdeal', color: '#E40046' },
-  { name: 'FirstCry', query: 'FirstCry', color: '#FF6F61' },
-  { name: 'IndiaMART', query: 'IndiaMART', color: '#00A699' }
+  { id: 'amazon', name: 'Amazon India', color: '#FF9900' },
+  { id: 'flipkart', name: 'Flipkart', color: '#2874F0' },
+  { id: 'myntra', name: 'Myntra', color: '#FF3F6C' },
+  { id: 'ajio', name: 'AJIO', color: '#2C4152' },
+  { id: 'tatacliq', name: 'Tata CLiQ', color: '#0F172A' },
+  { id: 'jiomart', name: 'JioMart', color: '#0078AD' },
+  { id: 'nykaa', name: 'Nykaa', color: '#FC2779' },
+  { id: 'meesho', name: 'Meesho', color: '#9F2089' },
+  { id: 'shopsy', name: 'Shopsy', color: '#7C3AED' },
+  { id: 'snapdeal', name: 'Snapdeal', color: '#E40046' },
+  { id: 'firstcry', name: 'FirstCry', color: '#FF6F61' },
+  { id: 'indiamart', name: 'IndiaMART', color: '#00A699' }
 ];
 
 const POPULAR_QUERIES = [
@@ -217,13 +218,13 @@ export async function renderHomePage(container) {
           <div class="hg-section-head">
             <div>
               <h2 class="hg-section-title">12 connected Indian retailers</h2>
-              <p class="hg-section-sub">Every search checks real public listings directly from these stores.</p>
+              <p class="hg-section-sub">Click any store to browse live products directly from that platform.</p>
             </div>
           </div>
 
           <div class="hg-retailer-grid">
             ${RETAILER_ITEMS.map(store => `
-              <a href="#/search/${encodeURIComponent(store.query)}" class="hg-retailer-tile">
+              <a href="#/platform/${encodeURIComponent(store.id)}" class="hg-retailer-tile">
                 <span class="hg-retailer-dot" style="background-color:${store.color};" aria-hidden="true"></span>
                 <span class="hg-retailer-name">${escapeHtml(store.name)}</span>
               </a>
@@ -344,11 +345,13 @@ function renderDealsGrid(viewport) {
     const price = formatPrice(p.lowestPrice ?? p.price);
     const savingsText = p.savings > 0 ? `Save ${formatPrice(p.savings)}` : '';
 
+    const proxiedImg = safeImg ? proxyImg(safeImg) : '';
+
     return `
       <a href="${detailUrl}" class="hg-deal-card">
         <div class="hg-deal-media">
-          ${safeImg
-            ? `<img src="${escapeHtml(safeImg)}" alt="${title}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none';">`
+          ${proxiedImg
+            ? `<img src="${escapeHtml(proxiedImg)}" alt="${title}" loading="lazy" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
             : '<span class="hg-deal-noimg">No image</span>'}
         </div>
         <div class="hg-deal-body">

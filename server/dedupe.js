@@ -194,31 +194,49 @@ export function deduplicateProducts(products = []) {
 
       for (const off of offers) {
         const storeName = (off.store || 'Retailer').trim();
-        const storeKey = storeName.toLowerCase();
+        const storeKey = off.platformId ? `plat:${String(off.platformId).toLowerCase()}` : storeName.toLowerCase();
         const price = cleanPrice(off.price);
 
         if (!storeMap.has(storeKey)) {
           storeMap.set(storeKey, { ...off, price });
         } else {
-          // Never show the same store twice for one product (keep the lowest price)
+          // Never show the same store twice for one product (keep the lowest price; prefer buyUrl on ties)
           const existing = storeMap.get(storeKey);
-          if (price !== null && (existing.price === null || price < existing.price)) {
+          const isBetterPrice = price !== null && (existing.price === null || price < existing.price);
+          const isSamePriceWithUrl = price !== null && existing.price === price && !existing.buyUrl && Boolean(off.buyUrl);
+          const isBetterUrlBothNull = price === null && existing.price === null && !existing.buyUrl && Boolean(off.buyUrl);
+          if (isBetterPrice || isSamePriceWithUrl || isBetterUrlBothNull) {
             storeMap.set(storeKey, {
               ...off,
-              price,
-              buyUrl: off.buyUrl || existing.buyUrl
+              price: price !== null ? price : existing.price,
+              buyUrl: off.buyUrl || existing.buyUrl,
+              platformId: off.platformId || existing.platformId || null,
+              rating: off.rating ?? existing.rating ?? null,
+              reviews: off.reviews ?? existing.reviews ?? null
             });
+          } else if (!existing.buyUrl && off.buyUrl && existing.price !== null && price === null) {
+            // Preserve existing price while attaching a verified direct product URL
+            storeMap.set(storeKey, { ...existing, buyUrl: off.buyUrl });
           }
         }
       }
     }
 
-    // Convert map to array and sort stores so lowest price is first
+    // Convert map to array and sort stores so lowest priced Top 12 offer is first
     const mergedStores = Array.from(storeMap.values()).sort((a, b) => {
-      if (a.price === null && b.price === null) return 0;
+      if (a.price === null && b.price === null) {
+        const aTop = a.platformId ? 0 : 1;
+        const bTop = b.platformId ? 0 : 1;
+        if (aTop !== bTop) return aTop - bTop;
+        return (b.buyUrl ? 1 : 0) - (a.buyUrl ? 1 : 0);
+      }
       if (a.price === null) return 1;
       if (b.price === null) return -1;
-      return a.price - b.price;
+      if (a.price !== b.price) return a.price - b.price;
+      const aTop = a.platformId ? 0 : 1;
+      const bTop = b.platformId ? 0 : 1;
+      if (aTop !== bTop) return aTop - bTop;
+      return (b.buyUrl ? 1 : 0) - (a.buyUrl ? 1 : 0);
     });
 
     // Compute lowest and highest price across valid store offers
@@ -227,8 +245,12 @@ export function deduplicateProducts(products = []) {
     const highestPrice = validPrices.length > 0 ? Math.max(...validPrices) : lowestPrice;
     const savings = (lowestPrice && highestPrice && highestPrice > lowestPrice) ? (highestPrice - lowestPrice) : 0;
 
-    // The primary buy link should be the lowest price store offer
-    const bestOffer = mergedStores.find(s => s.price === lowestPrice && s.buyUrl) || mergedStores[0] || {};
+    // The primary buy link should match the lowest-price offer (preferring one with a buyUrl at that same price)
+    const bestOffer = (lowestPrice !== null
+      ? mergedStores.find(s => s.price === lowestPrice && s.buyUrl) || mergedStores.find(s => s.price === lowestPrice)
+      : mergedStores.find(s => s.platformId && s.buyUrl) || mergedStores[0]) || {};
+
+    const top12PlatformIds = [...new Set(mergedStores.map(s => s.platformId).filter(Boolean))];
 
     mergedProducts.push({
       ...primary,
@@ -237,8 +259,10 @@ export function deduplicateProducts(products = []) {
       highestPrice,
       savings,
       store: bestOffer.store || primary.store || 'Retailer',
-      buyUrl: bestOffer.buyUrl || primary.buyUrl,
+      platformId: bestOffer.platformId || primary.platformId || null,
+      buyUrl: bestOffer.buyUrl || primary.buyUrl || null,
       storeCount: mergedStores.length,
+      top12Count: top12PlatformIds.length,
       stores: mergedStores,
       hasMultipleOffers: mergedStores.length > 1
     });

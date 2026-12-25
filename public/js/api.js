@@ -9,43 +9,120 @@
  * - Wishlist CRUD operations
  */
 
+const DEFAULT_TIMEOUT_MS = 25000;
+const apiCache = new Map();
+const inFlightGets = new Map();
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 async function request(url, options = {}) {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, retries = 0, ...fetchOptions } = options;
   const headers = {
     'Accept': 'application/json',
-    'Bypass-Tunnel-Reminder': 'true',
-    ...(options.headers || {})
+    ...(fetchOptions.headers || {})
   };
 
-  if (options.body && typeof options.body === 'object' && !(options.body instanceof FormData)) {
+  let body = fetchOptions.body;
+  if (body && typeof body === 'object' && !(body instanceof FormData)) {
     headers['Content-Type'] = 'application/json';
-    options.body = JSON.stringify(options.body);
+    body = JSON.stringify(body);
   }
 
-  const res = await fetch(url, { ...options, headers });
-  const data = await res.json().catch(() => ({}));
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = !fetchOptions.signal ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(url, {
+        ...fetchOptions,
+        body,
+        headers,
+        signal: fetchOptions.signal || controller?.signal
+      });
+      const data = await res.json().catch(() => ({}));
 
-  if (!res.ok) {
-    const error = new Error(data.error || `Request failed (${res.status})`);
-    error.status = res.status;
-    error.data = data;
-    throw error;
+      if (!res.ok) {
+        const error = new Error(data.error || `Request failed (${res.status})`);
+        error.status = res.status;
+        error.data = data;
+        // Retry once on transient gateway errors for idempotent GETs
+        if (attempt < retries && (res.status === 502 || res.status === 503 || res.status === 504)) {
+          lastErr = error;
+          await sleep(450 * (attempt + 1));
+          continue;
+        }
+        throw error;
+      }
+
+      return data;
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        lastErr = new Error('Request timed out. Please try again.');
+      } else {
+        lastErr = err;
+      }
+      if (attempt < retries && !err?.status && err?.name !== 'AbortError') {
+        await sleep(450 * (attempt + 1));
+        continue;
+      }
+      throw lastErr;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
+  throw lastErr;
+}
 
-  return data;
+function cachedGet(url, ttlMs = 60000) {
+  const now = Date.now();
+  const hit = apiCache.get(url);
+  if (hit && (now - hit.time) < ttlMs) {
+    return Promise.resolve(hit.data);
+  }
+  const pending = inFlightGets.get(url);
+  if (pending) return pending;
+
+  const p = request(url, { method: 'GET', retries: 1 })
+    .then(data => {
+      // Bound client cache to 60 entries
+      if (apiCache.size >= 60) {
+        const oldest = apiCache.keys().next().value;
+        if (oldest !== undefined) apiCache.delete(oldest);
+      }
+      apiCache.set(url, { data, time: Date.now() });
+      return data;
+    })
+    .finally(() => {
+      inFlightGets.delete(url);
+    });
+  inFlightGets.set(url, p);
+  return p;
 }
 
 /**
  * Search products
  */
 export async function searchProducts(query) {
-  return request(`/api/products/search?q=${encodeURIComponent(query)}`);
+  return cachedGet(`/api/products/search?q=${encodeURIComponent(query)}`, 60 * 1000);
+}
+
+/**
+ * Fetch real products strictly from one of the Top 12 Indian platforms
+ */
+export async function fetchPlatformProducts(platformId, query = '') {
+  const cleanId = encodeURIComponent(String(platformId || '').toLowerCase().trim());
+  const cleanQ = String(query || '').trim();
+  const suffix = cleanQ ? `?q=${encodeURIComponent(cleanQ)}` : '';
+  return cachedGet(`/api/products/platform/${cleanId}${suffix}`, 60 * 1000);
 }
 
 /**
  * Fetch featured products for home page rotation
  */
 export async function fetchFeaturedProducts() {
-  return request('/api/featured');
+  return cachedGet('/api/featured', 5 * 60 * 1000);
 }
 
 /**
@@ -65,7 +142,7 @@ export async function fetchProductDetail(productId, params = {}) {
     pageToken: params.pageToken || ''
   });
 
-  return request(`/api/products/detail?${searchParams.toString()}`);
+  return cachedGet(`/api/products/detail?${searchParams.toString()}`, 60 * 1000);
 }
 
 /**

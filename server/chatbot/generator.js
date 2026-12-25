@@ -138,21 +138,33 @@ const fmt = (n) => (n != null && !isNaN(Number(n)) ? inrFormatter.format(Number(
     };
   }
 
+  const safeCardUrl = (val) => {
+    if (typeof val !== 'string') return '';
+    try {
+      const u = new URL(val.trim());
+      return (u.protocol === 'https:' || u.protocol === 'http:') ? u.toString() : '';
+    } catch { return ''; }
+  };
+
   // Build card representation for top products
-  cards = products.slice(0, 3).map(p => ({
-    id: p.id || p.productId,
-    name: p.name,
-    brand: p.brand || '',
-    image: p.image || '',
-    price: p.lowestPrice ?? p.price,
-    formattedPrice: fmt(p.lowestPrice ?? p.price),
-    store: p.store || (p.stores?.[0]?.store) || 'Store',
-    rating: p.rating ?? null,
-    reviews: p.reviews ?? null,
-    storeCount: p.stores?.length || p.storeCount || 1,
-    buyUrl: p.buyUrl || (p.stores?.[0]?.buyUrl) || '',
-    haggleUrl: `#/product/${encodeURIComponent(p.productId || p.id || p.name)}?title=${encodeURIComponent(p.name || '')}&price=${encodeURIComponent(p.lowestPrice ?? p.price ?? '')}&store=${encodeURIComponent(p.store || p.stores?.[0]?.store || '')}&image=${encodeURIComponent(p.image || '')}&brand=${encodeURIComponent(p.brand || '')}&buyUrl=${encodeURIComponent(p.buyUrl || p.stores?.[0]?.buyUrl || '')}`
-  }));
+  cards = products.slice(0, 3).map(p => {
+    const safeBuyUrl = safeCardUrl(p.buyUrl || (p.stores?.[0]?.buyUrl) || '');
+    const safeImage = safeCardUrl(p.image || '');
+    return {
+      id: p.id || p.productId,
+      name: p.name,
+      brand: p.brand || '',
+      image: safeImage,
+      price: p.lowestPrice ?? p.price,
+      formattedPrice: fmt(p.lowestPrice ?? p.price),
+      store: p.store || (p.stores?.[0]?.store) || 'Store',
+      rating: p.rating ?? null,
+      reviews: p.reviews ?? null,
+      storeCount: p.stores?.length || p.storeCount || 1,
+      buyUrl: safeBuyUrl,
+      haggleUrl: `#/product/${encodeURIComponent(p.productId || p.id || p.name)}?title=${encodeURIComponent(p.name || '')}&price=${encodeURIComponent(p.lowestPrice ?? p.price ?? '')}&store=${encodeURIComponent(p.store || p.stores?.[0]?.store || '')}&image=${encodeURIComponent(safeImage)}&brand=${encodeURIComponent(p.brand || '')}&buyUrl=${encodeURIComponent(safeBuyUrl)}`
+    };
+  });
 
   switch (intent) {
     case 'current_price':
@@ -446,9 +458,10 @@ CRITICAL RULES:
 4. If historical data is less than 7 days, mention you've only started tracking recently.
 5. Provide a helpful, direct shopping answer.`;
 
+  let timeout;
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), ollamaConfig.timeoutMs || 12000);
+    timeout = setTimeout(() => controller.abort(), ollamaConfig.timeoutMs || 12000);
 
     const res = await fetch(`${ollamaConfig.baseUrl}/api/generate`, {
       method: 'POST',
@@ -461,7 +474,6 @@ CRITICAL RULES:
       }),
       signal: controller.signal
     });
-    clearTimeout(timeout);
 
     if (res.ok) {
       const data = await res.json();
@@ -492,6 +504,8 @@ CRITICAL RULES:
     }
   } catch (err) {
     // Timeout or Ollama offline — proceed with 100% verified deterministic template
+  } finally {
+    if (timeout) clearTimeout(timeout);
   }
 
   return { ...deterministic, source: 'verified_template' };

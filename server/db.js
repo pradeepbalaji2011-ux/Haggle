@@ -8,7 +8,8 @@
  */
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, renameSync, unlinkSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { writeFile, copyFile, rename, unlink } from 'node:fs/promises';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import {
   getAllUsers,
@@ -26,6 +27,13 @@ import { resolveDataDir } from './data-dir.js';
 
 const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 const PRICES_FILE = path.join(DATA_DIR, 'price_history.json');
+const MAX_PRICE_RECORDS = 5000;
+const DEDUPE_WINDOW_MS = 30 * 60 * 1000; // Suppress identical (product_key, store, price) within 30m
+
+let pricesCache = null;
+let flushTimer = null;
+let writeQueue = Promise.resolve();
+let dirty = false;
 
 function ensureDataFiles() {
   if (!existsSync(DATA_DIR)) {
@@ -37,42 +45,105 @@ function ensureDataFiles() {
 }
 
 function readPrices() {
+  if (pricesCache !== null) {
+    return pricesCache;
+  }
   ensureDataFiles();
   try {
     const raw = readFileSync(PRICES_FILE, 'utf8');
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      throw new Error('price_history.json root value is not an array');
+    }
+    pricesCache = parsed;
+    return pricesCache;
   } catch (err) {
     console.warn('[db.js] Error reading price_history.json, checking backup:', err.message);
     try {
       const bakFile = `${PRICES_FILE}.bak`;
       if (existsSync(bakFile)) {
-        return JSON.parse(readFileSync(bakFile, 'utf8'));
+        const recovered = JSON.parse(readFileSync(bakFile, 'utf8'));
+        if (Array.isArray(recovered)) {
+          pricesCache = recovered;
+          return pricesCache;
+        }
       }
     } catch {}
-    return [];
+    pricesCache = [];
+    return pricesCache;
   }
 }
 
-function writePrices(prices) {
-  ensureDataFiles();
-  const tempFile = `${PRICES_FILE}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-  try {
-    writeFileSync(tempFile, JSON.stringify(prices, null, 2), 'utf8');
-    if (existsSync(PRICES_FILE)) {
-      try { copyFileSync(PRICES_FILE, `${PRICES_FILE}.bak`); } catch {}
-    }
+async function flushPricesAsync() {
+  if (!dirty || pricesCache === null) return;
+  dirty = false;
+  const snapshot = JSON.stringify(pricesCache);
+
+  writeQueue = writeQueue.then(async () => {
+    ensureDataFiles();
+    const tempFile = `${PRICES_FILE}.${process.pid}.${Date.now()}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     try {
+      await writeFile(tempFile, snapshot, 'utf8');
+      if (existsSync(PRICES_FILE)) {
+        try { await copyFile(PRICES_FILE, `${PRICES_FILE}.bak`); } catch {}
+      }
+      try {
+        await rename(tempFile, PRICES_FILE);
+      } catch {
+        await copyFile(tempFile, PRICES_FILE);
+        try { await unlink(tempFile); } catch {}
+      }
+    } catch (err) {
+      dirty = true;
+      console.error('[db.js] Error atomically writing price_history.json:', err.message);
+      try {
+        if (existsSync(tempFile)) await unlink(tempFile);
+      } catch {}
+    }
+  });
+
+  return writeQueue;
+}
+
+function scheduleFlush() {
+  dirty = true;
+  if (flushTimer) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    flushPricesAsync().catch(() => {});
+  }, 500);
+  if (flushTimer.unref) flushTimer.unref();
+}
+
+// Best-effort synchronous flush on graceful exit
+process.on('beforeExit', () => {
+  if (dirty && pricesCache !== null) {
+    try {
+      ensureDataFiles();
+      const tempFile = `${PRICES_FILE}.${process.pid}.exit.tmp`;
+      writeFileSync(tempFile, JSON.stringify(pricesCache), 'utf8');
       renameSync(tempFile, PRICES_FILE);
-    } catch {
-      copyFileSync(tempFile, PRICES_FILE);
-      try { unlinkSync(tempFile); } catch {}
-    }
-  } catch (err) {
-    console.error('[db.js] Error atomically writing price_history.json:', err.message);
-    try {
-      if (existsSync(tempFile)) unlinkSync(tempFile);
+      dirty = false;
     } catch {}
   }
+});
+
+/**
+ * Compute aggregate stats from cached price history (avoids redundant disk reads)
+ */
+export function getPriceHistoryStats() {
+  const prices = readPrices();
+  const productIds = new Set();
+  const offerKeys = new Set();
+  for (const p of prices) {
+    if (p && p.product_id) productIds.add(String(p.product_id));
+    if (p && p.product_id && p.store) offerKeys.add(`${p.product_id}|${p.store}`);
+  }
+  return {
+    realListings: productIds.size,
+    storeOffers: offerKeys.size,
+    recordedPoints: prices.length
+  };
 }
 
 /**
@@ -80,6 +151,7 @@ function writePrices(prices) {
  */
 export async function initDb() {
   ensureDataFiles();
+  readPrices();
   const users = getAllUsers();
   console.log(`✓ Universal data engine initialized. Found ${users.length} registered user(s).`);
   return true;
@@ -98,42 +170,64 @@ export {
 };
 
 /**
- * User and wishlist persistence is unified in server/users.js.
- * Exported aliases are provided above for backwards compatibility.
- */
-
-/**
- * Record historical product prices across stores
+ * Record historical product prices across stores.
+ * Uses in-memory cache + 30-min duplicate suppression + debounced serialized async disk writes.
  */
 export async function recordPrices(products = []) {
   if (!Array.isArray(products) || products.length === 0) return 0;
   const prices = readPrices();
-  const now = new Date().toISOString();
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+
+  // Build quick lookup of recent (product_key|store -> { price, ts }) from tail
+  const recentMap = new Map();
+  const tailStart = Math.max(0, prices.length - 400);
+  for (let i = tailStart; i < prices.length; i++) {
+    const r = prices[i];
+    if (!r || !r.product_key || !r.store) continue;
+    const ts = Date.parse(r.recorded_at || '');
+    if (Number.isFinite(ts) && (nowMs - ts) < DEDUPE_WINDOW_MS) {
+      recentMap.set(`${r.product_key}|${String(r.store).toLowerCase()}`, r.price);
+    }
+  }
 
   let added = 0;
   for (const item of products) {
+    if (!item) continue;
     const rawPrice = item.price;
     const numPrice = typeof rawPrice === 'number' ? rawPrice : Number(String(rawPrice || '').replace(/[^\d.]/g, ''));
     if (!Number.isFinite(numPrice) || numPrice <= 0) continue;
 
+    const cleanText = (val) => String(val || '').replace(/\uFFFD/g, '').replace(/[\u0000-\u001F\u007F]/g, '').trim();
+    const cleanName = cleanText(item.name || item.title || 'Product') || 'Product';
+    const productKey = normalizeProductKey(cleanName);
+    const storeName = cleanText(item.store || 'Retailer') || 'Retailer';
+    const dedupeKey = productKey ? `${productKey}|${storeName.toLowerCase()}` : null;
+    if (dedupeKey && recentMap.get(dedupeKey) === numPrice) {
+      continue;
+    }
+
     prices.push({
       product_id: item.productId ? String(item.productId) : null,
-      product_key: normalizeProductKey(item.name || item.title || ''),
-      name: item.name || item.title || 'Product',
-      store: item.store || 'Retailer',
+      product_key: productKey,
+      name: cleanName,
+      store: storeName,
       price: numPrice,
       currency: item.currency || 'INR',
       recorded_at: now
     });
+    if (dedupeKey) recentMap.set(dedupeKey, numPrice);
     added++;
   }
 
-  // Keep last 5,000 price records to maintain lightning speed
-  if (prices.length > 5000) {
-    prices.splice(0, prices.length - 5000);
+  if (added === 0) return 0;
+
+  // Keep last MAX_PRICE_RECORDS records to maintain lightning speed
+  if (prices.length > MAX_PRICE_RECORDS) {
+    prices.splice(0, prices.length - MAX_PRICE_RECORDS);
   }
 
-  writePrices(prices);
+  scheduleFlush();
   return added;
 }
 

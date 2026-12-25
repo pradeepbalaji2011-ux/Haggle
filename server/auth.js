@@ -59,6 +59,19 @@ export const JWT_SECRET = (rawJwtSecret.length >= 32)
 
 const TOKEN_EXPIRY = '7d';
 
+function sanitizeSubjectName(value, fallback = 'Shopper') {
+  const clean = String(value || '')
+    .replace(/[\r\n\x00-\x1f\x7f]+/g, ' ')
+    .trim()
+    .slice(0, 60);
+  return clean || fallback;
+}
+
+function maskPhone(digits = '') {
+  const d = String(digits || '');
+  return d.length > 4 ? `${'*'.repeat(d.length - 4)}${d.slice(-4)}` : '****';
+}
+
 // ─── Rate Limiters ─────────────────────────────────────────────────────────────
 
 // Rate Limiter: Bounded in-memory store for failed login attempts
@@ -235,12 +248,16 @@ router.post('/register', async (req, res) => {
     });
 
     // Send welcome email asynchronously — never blocks response
-    const userName = name && typeof name === 'string' && name.trim() ? name.trim() : cleanEmail.split('@')[0];
+    const rawUserName = name && typeof name === 'string' && name.trim() ? name.trim() : cleanEmail.split('@')[0];
+    const userName = sanitizeSubjectName(rawUserName, 'Shopper');
     sendMail(cleanEmail, `Welcome to Haggle, ${userName}!`, getWelcomeEmailHtml(userName, SITE_URL))
       .then(sent => { if (sent) markWelcomeEmailSent(cleanEmail); })
       .catch(() => {}); // already handled inside sendMail
 
   } catch (err) {
+    if (err && err.code === 'EMAIL_EXISTS') {
+      return res.status(400).json({ error: 'An account with this email already exists. Please log in.' });
+    }
     console.error('Registration error:', err);
     res.status(500).json({ error: 'Network problem, try again' });
   }
@@ -314,7 +331,7 @@ router.post('/login', async (req, res) => {
 
     // If welcome email was never sent, send it now (catch-up on existing users who signed up before this feature)
     if (!user.welcomeEmailSent) {
-      const userName = user.name || cleanEmail.split('@')[0];
+      const userName = sanitizeSubjectName(user.name || cleanEmail.split('@')[0], 'Shopper');
       sendMail(cleanEmail, `Welcome to Haggle, ${userName}!`, getWelcomeEmailHtml(userName, SITE_URL))
         .then(sent => { if (sent) markWelcomeEmailSent(cleanEmail); })
         .catch(() => {});
@@ -507,8 +524,8 @@ router.post('/forgot-password', otpRateLimiter, async (req, res) => {
       return res.json(GENERIC_RESPONSE);
     }
 
-    // Generate a random 6-digit OTP
-    const otp = String(crypto.randomInt(100000, 999999));
+    // Generate a random 6-digit OTP (upper bound is exclusive)
+    const otp = String(crypto.randomInt(100000, 1000000));
 
     // Hash the OTP — never store plaintext
     const otpHash = await bcrypt.hash(otp, 8);
@@ -587,14 +604,15 @@ async function sendWhatsAppOtp(phoneDigits, otp) {
       const tplRes = await fetch(endpoint, {
         method: 'POST',
         headers,
-        body: JSON.stringify(templatePayload)
+        body: JSON.stringify(templatePayload),
+        signal: AbortSignal.timeout(10000)
       });
       if (tplRes.ok) {
-        console.info(`[whatsapp] ✓ OTP template "${waTemplateName}" sent to ${phoneDigits} via Meta Cloud API`);
+        console.info(`[whatsapp] ✓ OTP template "${waTemplateName}" sent to ${maskPhone(phoneDigits)} via Meta Cloud API`);
         return { ok: true, provider: 'meta-template' };
       }
       const tplErr = await tplRes.text().catch(() => '');
-      console.warn(`[whatsapp] Meta template "${waTemplateName}" failed (${tplRes.status}): ${tplErr}`);
+      console.warn(`[whatsapp] Meta template "${waTemplateName}" failed (${tplRes.status}): ${tplErr.slice(0, 200)}`);
     }
 
     // 1b. Direct text message (works in Meta test sandbox / within 24h user-initiated window)
@@ -606,23 +624,24 @@ async function sendWhatsAppOtp(phoneDigits, otp) {
         to: phoneDigits,
         type: 'text',
         text: { body: message }
-      })
+      }),
+      signal: AbortSignal.timeout(10000)
     });
     if (textRes.ok) {
-      console.info(`[whatsapp] ✓ OTP text sent to ${phoneDigits} via Meta WhatsApp Cloud API`);
+      console.info(`[whatsapp] ✓ OTP text sent to ${maskPhone(phoneDigits)} via Meta WhatsApp Cloud API`);
       return { ok: true, provider: 'meta-text' };
     }
     const errBody = await textRes.text().catch(() => '');
-    console.warn(`[whatsapp] Meta Cloud API failed (${textRes.status}): ${errBody}`);
+    console.warn(`[whatsapp] Meta Cloud API failed (${textRes.status}): ${errBody.slice(0, 200)}`);
   }
 
   // Option 2: CallMeBot (Free personal WhatsApp API fallback)
   const callmebotKey = (process.env.CALLMEBOT_APIKEY || '').trim();
   if (callmebotKey) {
     const url = `https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(phoneDigits)}&text=${encodeURIComponent(message)}&apikey=${encodeURIComponent(callmebotKey)}`;
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
     if (res.ok) {
-      console.info(`[whatsapp] ✓ OTP sent to ${phoneDigits} via CallMeBot`);
+      console.info(`[whatsapp] ✓ OTP sent to ${maskPhone(phoneDigits)} via CallMeBot`);
       return { ok: true, provider: 'callmebot' };
     }
   }
@@ -659,9 +678,23 @@ router.post('/forgot-password-whatsapp', otpRateLimiter, async (req, res) => {
 
   try {
     const { email, phone } = req.body || {};
-    const digits = String(phone || '').replace(/\D/g, '');
+    if (typeof phone !== 'string' || phone.length > 32) {
+      return res.status(400).json({ error: 'Please enter a valid mobile number with country code (e.g. 919876543210).' });
+    }
+    const digits = phone.replace(/\D/g, '');
     if (!digits || digits.length < 10 || digits.length > 15) {
       return res.status(400).json({ error: 'Please enter a valid mobile number with country code (e.g. 919876543210).' });
+    }
+
+    const cleanEmail = (typeof email === 'string' && email.length <= 254) ? normalizeEmail(email) : '';
+    if (cleanEmail) {
+      const lastSent = otpCooldowns.get(cleanEmail);
+      const now = Date.now();
+      if (lastSent && now - lastSent < OTP_COOLDOWN_MS) {
+        const waitSecs = Math.ceil((OTP_COOLDOWN_MS - (now - lastSent)) / 1000);
+        return res.status(429).json({ error: `Please wait ${waitSecs} seconds before requesting another OTP.` });
+      }
+      recordOtpCooldown(cleanEmail, now);
     }
 
     const hasMeta = Boolean((process.env.WHATSAPP_TOKEN || '').trim() && (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim());
@@ -674,7 +707,6 @@ router.post('/forgot-password-whatsapp', otpRateLimiter, async (req, res) => {
       });
     }
 
-    const cleanEmail = (typeof email === 'string' && email) ? normalizeEmail(email) : '';
     const user = cleanEmail ? await getUserByEmail(cleanEmail) : null;
 
     // Require an exact match against a verified phone number saved on the user's account
@@ -691,7 +723,7 @@ router.post('/forgot-password-whatsapp', otpRateLimiter, async (req, res) => {
       return res.json(GENERIC_WA_RESPONSE);
     }
 
-    const otp = String(crypto.randomInt(100000, 999999));
+    const otp = String(crypto.randomInt(100000, 1000000));
     const otpHash = await bcrypt.hash(otp, 8);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
@@ -716,15 +748,22 @@ router.post('/forgot-password-whatsapp', otpRateLimiter, async (req, res) => {
 router.post('/verify-otp', otpRateLimiter, async (req, res) => {
   try {
     const { email, otp } = req.body || {};
-    if (!email || !otp) {
+    if (typeof email !== 'string' || typeof otp !== 'string') {
       return res.status(400).json({ error: 'Email and OTP are required.' });
+    }
+    const cleanOtp = otp.trim();
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      return res.status(400).json({ error: 'Please enter a valid 6-digit OTP code.' });
     }
 
     const cleanEmail = normalizeEmail(email);
+    if (!cleanEmail || cleanEmail.length > 254) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
     const user = await getUserByEmail(cleanEmail);
 
     if (!user || !user.otpHash || !user.otpExpiry) {
-      return res.status(400).json({ error: 'No OTP request found. Please request a new OTP.' });
+      return res.status(400).json({ error: 'Invalid or expired OTP. Please request a new one.' });
     }
 
     // Check expiry
@@ -738,7 +777,7 @@ router.post('/verify-otp', otpRateLimiter, async (req, res) => {
     }
 
     // Verify OTP
-    const isValid = await bcrypt.compare(String(otp).trim(), user.otpHash);
+    const isValid = await bcrypt.compare(cleanOtp, user.otpHash);
     if (!isValid) {
       const attempts = incrementOtpAttempts(cleanEmail);
       const remaining = Math.max(0, 5 - attempts);
@@ -770,8 +809,8 @@ router.post('/reset-password', otpRateLimiter, async (req, res) => {
   try {
     const { resetToken, newPassword, confirmPassword } = req.body || {};
 
-    if (!resetToken || typeof resetToken !== 'string' || !newPassword || typeof newPassword !== 'string') {
-      return res.status(400).json({ error: 'Reset token and new password are required.' });
+    if (!resetToken || typeof resetToken !== 'string' || !/^[a-f0-9]{48}$/i.test(resetToken) || !newPassword || typeof newPassword !== 'string') {
+      return res.status(400).json({ error: 'Invalid or expired reset token. Please request a new OTP.' });
     }
 
     // Validate password
@@ -837,12 +876,17 @@ router.post('/diagnostic-email', async (req, res) => {
     }
 
     const decoded = verifySessionToken(token);
-    if (!decoded || !decoded.email) {
+    if (!decoded || !decoded.id || !decoded.email) {
       return res.status(401).json({ error: 'Invalid or expired session token.' });
     }
 
+    const user = await getUserById(decoded.id);
+    if (!user || (decoded.tv || 0) !== (user.tokenVersion || 0)) {
+      return res.status(401).json({ error: 'Session expired or invalid. Please log in again.' });
+    }
+
     const adminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
-    if (!adminEmail || normalizeEmail(decoded.email) !== adminEmail) {
+    if (!adminEmail || normalizeEmail(user.email) !== adminEmail) {
       return res.status(403).json({ error: 'Admin access required.' });
     }
 

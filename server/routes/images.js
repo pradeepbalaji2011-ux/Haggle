@@ -30,7 +30,6 @@ import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync, readdirSync, statSync } from 'node:fs';
 import { rateLimit } from 'express-rate-limit';
 
@@ -226,14 +225,17 @@ async function readBoundedBody(res, maxBytes) {
  * Downloads the image following up to MAX_REDIRECTS hops,
  * re-validating SSRF safety on every redirect and capping body size under one timeout.
  */
-async function fetchImageWithRedirects(rawUrl, depth = 0) {
+async function fetchImageWithRedirects(rawUrl, depth = 0, deadline = Date.now() + FETCH_TIMEOUT_MS) {
   const check = validateUrl(rawUrl);
   if (!check.ok) throw new Error(`blocked:${check.reason}`);
 
   if (!(await isPublicDnsHost(check.url.hostname))) throw new Error('blocked:private-dns');
 
+  const remainingMs = deadline - Date.now();
+  if (remainingMs <= 0) throw new Error('timeout');
+
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), remainingMs);
   try {
     const res = await fetch(check.url.toString(), {
       method: 'GET',
@@ -254,7 +256,7 @@ async function fetchImageWithRedirects(rawUrl, depth = 0) {
       res.body?.cancel?.().catch(() => {});
       clearTimeout(timer);
       const nextUrl = new URL(loc, check.url).toString();
-      return fetchImageWithRedirects(nextUrl, depth + 1);
+      return fetchImageWithRedirects(nextUrl, depth + 1, deadline);
     }
 
     if (!res.ok) {
@@ -310,7 +312,14 @@ function readDiskCache(key) {
   }
 }
 
+let diskWritesSincePrune = 0;
+let lastDiskPruneAt = 0;
+
 function pruneDiskCacheIfNeeded() {
+  const now = Date.now();
+  if (diskWritesSincePrune < 25 && (now - lastDiskPruneAt) < 10 * 60 * 1000) return;
+  diskWritesSincePrune = 0;
+  lastDiskPruneAt = now;
   try {
     const metas = readdirSync(CACHE_DIR).filter(f => f.endsWith('.meta.json'));
     if (metas.length <= DISK_MAX_ENTRIES) return;
@@ -333,6 +342,7 @@ function writeDiskCache(key, buf, contentType) {
   const metaFile = `${file}.meta.json`;
   const tmpFile = `${file}.${process.pid}.${Date.now()}.tmp`;
   try {
+    diskWritesSincePrune++;
     pruneDiskCacheIfNeeded();
     writeFileSync(tmpFile, buf);
     try { renameSync(tmpFile, file); } catch {
@@ -453,6 +463,8 @@ router.get('/', imgRateLimiter, async (req, res) => {
 function sendPlaceholder(res, reason) {
   res.setHeader('Content-Type', 'image/svg+xml');
   res.setHeader('Cache-Control', 'no-store'); // failures must never be cached
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', 'sandbox');
   res.setHeader('X-Haggle-Img-Status', reason);
   return res.status(200).send(PLACEHOLDER_SVG);
 }

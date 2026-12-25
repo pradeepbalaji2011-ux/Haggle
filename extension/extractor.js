@@ -1,0 +1,393 @@
+/**
+ * extension/extractor.js — Real-time Product Reader for 12 Indian Retailers
+ *
+ * Runs passively in the user's own browser session on product and search pages.
+ * Extracts only real, visible product data (JSON-LD -> OpenGraph -> DOM fallback).
+ * Never fabricates prices, ratings, or links. Zero page modifications.
+ */
+
+(() => {
+  'use strict';
+
+  const PLATFORMS = [
+    { id: 'amazon', name: 'Amazon India', hosts: ['amazon.in'] },
+    { id: 'flipkart', name: 'Flipkart', hosts: ['flipkart.com'] },
+    { id: 'myntra', name: 'Myntra', hosts: ['myntra.com'] },
+    { id: 'ajio', name: 'AJIO', hosts: ['ajio.com'] },
+    { id: 'tatacliq', name: 'Tata CLiQ', hosts: ['tatacliq.com'] },
+    { id: 'jiomart', name: 'JioMart', hosts: ['jiomart.com'] },
+    { id: 'nykaa', name: 'Nykaa', hosts: ['nykaa.com', 'nykaaman.com'] },
+    { id: 'meesho', name: 'Meesho', hosts: ['meesho.com'] },
+    { id: 'shopsy', name: 'Shopsy', hosts: ['shopsy.in'] },
+    { id: 'snapdeal', name: 'Snapdeal', hosts: ['snapdeal.com'] },
+    { id: 'firstcry', name: 'FirstCry', hosts: ['firstcry.com'] },
+    { id: 'indiamart', name: 'IndiaMART', hosts: ['indiamart.com'] }
+  ];
+
+  function detectPlatform(hostname) {
+    const clean = String(hostname || '').toLowerCase().replace(/^www\./, '');
+    return PLATFORMS.find(p =>
+      p.hosts.some(h => clean === h || clean.endsWith('.' + h))
+    ) || null;
+  }
+
+  function cleanText(raw, maxLen = 220) {
+    if (raw == null) return '';
+    return String(raw).replace(/\s+/g, ' ').trim().slice(0, maxLen);
+  }
+
+  function parseINR(raw) {
+    if (raw == null) return null;
+    if (typeof raw === 'number') return Number.isFinite(raw) && raw > 0 ? raw : null;
+    const str = String(raw).replace(/,/g, '');
+    const m = str.match(/(\d+(?:\.\d{1,2})?)/);
+    if (!m) return null;
+    const num = Number(m[1]);
+    return Number.isFinite(num) && num > 0 && num <= 50000000 ? num : null;
+  }
+
+  function safeAbsUrl(raw, base = window.location.href) {
+    if (!raw || typeof raw !== 'string') return null;
+    try {
+      const u = new URL(raw.trim(), base);
+      if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString();
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  function firstText(selectors) {
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (el && el.textContent && el.textContent.trim()) {
+        return cleanText(el.textContent);
+      }
+    }
+    return '';
+  }
+
+  function firstAttr(selectors, attr = 'src') {
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      const val = el?.getAttribute(attr);
+      if (val) {
+        const abs = safeAbsUrl(val);
+        if (abs) return abs;
+      }
+    }
+    return null;
+  }
+
+  function getMetaContent(selectors) {
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      const val = el?.getAttribute('content');
+      if (val && val.trim()) return cleanText(val, 400);
+    }
+    return '';
+  }
+
+  function extractFromJsonLd(platform) {
+    const scripts = document.querySelectorAll('script[type="application/ld+json"]');
+    for (const script of scripts) {
+      try {
+        const parsed = JSON.parse(script.textContent || '');
+        const nodes = [];
+        const walk = (obj) => {
+          if (!obj || typeof obj !== 'object') return;
+          if (Array.isArray(obj)) {
+            obj.forEach(walk);
+            return;
+          }
+          if (obj['@graph'] && Array.isArray(obj['@graph'])) {
+            obj['@graph'].forEach(walk);
+          }
+          const type = obj['@type'];
+          const types = Array.isArray(type) ? type : [type];
+          if (types.some(t => typeof t === 'string' && t.toLowerCase() === 'product')) {
+            nodes.push(obj);
+          }
+        };
+        walk(parsed);
+
+        for (const node of nodes) {
+          const name = cleanText(node.name, 220);
+          if (!name || name.length < 3) continue;
+
+          const offersRaw = node.offers;
+          const offersList = Array.isArray(offersRaw) ? offersRaw : (offersRaw ? [offersRaw] : []);
+          let price = null;
+          let inStock = true;
+          let offerUrl = null;
+          for (const offer of offersList) {
+            if (!offer || typeof offer !== 'object') continue;
+            const candidatePrice = parseINR(offer.price ?? offer.lowPrice ?? offer.highPrice);
+            if (candidatePrice && (price == null || candidatePrice < price)) {
+              price = candidatePrice;
+              offerUrl = safeAbsUrl(offer.url) || offerUrl;
+            }
+            if (typeof offer.availability === 'string' && /outofstock/i.test(offer.availability)) {
+              inStock = false;
+            }
+          }
+
+          let image = null;
+          if (typeof node.image === 'string') image = safeAbsUrl(node.image);
+          else if (Array.isArray(node.image) && node.image[0]) {
+            image = typeof node.image[0] === 'string' ? safeAbsUrl(node.image[0]) : safeAbsUrl(node.image[0]?.url);
+          } else if (node.image && typeof node.image === 'object') {
+            image = safeAbsUrl(node.image.url);
+          }
+
+          const agg = node.aggregateRating || {};
+          const rawRating = Number(agg.ratingValue);
+          const rating = Number.isFinite(rawRating) && rawRating > 0 && rawRating <= 5
+            ? Number(rawRating.toFixed(2))
+            : null;
+          const rawReviews = Number(agg.reviewCount ?? agg.ratingCount);
+          const reviews = Number.isFinite(rawReviews) && rawReviews >= 0
+            ? Math.floor(rawReviews)
+            : null;
+
+          const brandName = typeof node.brand === 'string'
+            ? cleanText(node.brand, 60)
+            : cleanText(node.brand?.name, 60);
+
+          const buyUrl = offerUrl || safeAbsUrl(node.url) || window.location.href;
+          if (price || buyUrl) {
+            return {
+              name,
+              brand: brandName || '',
+              image,
+              price,
+              rating,
+              reviews,
+              inStock,
+              buyUrl,
+              store: platform.name,
+              platformId: platform.id
+            };
+          }
+        }
+      } catch {}
+    }
+    return null;
+  }
+
+  function extractPlatformDomFallback(platform) {
+    let name = '';
+    let price = null;
+    let image = null;
+    let rating = null;
+    let reviews = null;
+
+    if (platform.id === 'amazon') {
+      name = firstText(['#productTitle', 'h1#title']);
+      price = parseINR(firstText([
+        '.priceToPay .a-offscreen',
+        '#corePriceDisplay_desktop_feature_div .a-price .a-offscreen',
+        '#corePrice_desktop .a-price .a-offscreen',
+        '#priceblock_ourprice',
+        '#priceblock_dealprice'
+      ]));
+      image = firstAttr(['#landingImage', '#imgBlkFront'], 'src');
+      const rateText = firstText(['#acrPopover .a-icon-alt', 'span[data-hook="rating-out-of-text"]']);
+      const rm = rateText.match(/([\d.]+)\s*out of\s*5/i);
+      if (rm) rating = Number(rm[1]);
+      const revText = firstText(['#acrCustomerReviewText']);
+      const rvm = revText.replace(/,/g, '').match(/(\d+)/);
+      if (rvm) reviews = parseInt(rvm[1], 10);
+    } else if (platform.id === 'flipkart' || platform.id === 'shopsy') {
+      name = firstText(['span.VU-ZEz', 'span.B_NuCI', 'h1']);
+      price = parseINR(firstText(['div.Nx9bqj.CxhGGd', 'div._30jeq3._16Jk6d', 'div.Nx9bqj']));
+      image = firstAttr(['img.DByuf4', 'img._396cs4', 'meta[property="og:image"]'], 'src');
+    } else if (platform.id === 'myntra') {
+      const brand = firstText(['.pdp-title', 'h1.pdp-title']);
+      const subtitle = firstText(['.pdp-name', 'h1.pdp-name']);
+      name = cleanText(`${brand} ${subtitle}`);
+      price = parseINR(firstText(['.pdp-price strong', 'span.pdp-price']));
+      const bgImg = document.querySelector('.image-grid-image')?.style?.backgroundImage || '';
+      const bgMatch = bgImg.match(/url\(["']?([^"')]+)["']?\)/i);
+      image = bgMatch ? safeAbsUrl(bgMatch[1]) : null;
+    } else if (platform.id === 'ajio') {
+      const brand = firstText(['.brand-name']);
+      const title = firstText(['.prod-name', 'h1']);
+      name = cleanText(`${brand} ${title}`);
+      price = parseINR(firstText(['.prod-sp', '.prod-price-section .prod-sp']));
+      image = firstAttr(['img.rilrtl-lazy-img', '.img-container img'], 'src');
+    } else if (platform.id === 'nykaa') {
+      name = firstText(['h1.css-1gc4x7i', 'h1']);
+      price = parseINR(firstText(['span.css-1jczs19', '.css-1d0jf8e']));
+      image = firstAttr(['img.css-11gn9r6', 'meta[property="og:image"]'], 'src');
+    } else if (platform.id === 'tatacliq') {
+      name = firstText(['h1[itemprop="name"]', 'h1']);
+      price = parseINR(firstText(['.ProductDetailsMainCard__price h3', '[itemprop="price"]']));
+    } else if (platform.id === 'jiomart') {
+      name = firstText(['#pdp_product_name', 'h1.jm-heading-xs', 'h1']);
+      price = parseINR(firstText(['#final_product_price', '.product-price span.jm-heading-xs']));
+    } else if (platform.id === 'firstcry') {
+      name = firstText(['h1#prod_name', 'h1']);
+      price = parseINR(firstText(['span.prod-price', '#original_mrp']));
+    } else if (platform.id === 'snapdeal') {
+      name = firstText(['h1.pdp-e-i-head', 'h1']);
+      price = parseINR(firstText(['span.payBlkBig', '.pdp-final-price span']));
+    } else if (platform.id === 'meesho') {
+      name = firstText(['h1']);
+      price = parseINR(firstText(['h4', '[class*="Price"]']));
+    } else if (platform.id === 'indiamart') {
+      name = firstText(['h1']);
+      price = parseINR(firstText(['.price-unit', '.prc']));
+    }
+
+    if (!name) {
+      name = getMetaContent(['meta[property="og:title"]', 'meta[name="twitter:title"]']);
+    }
+    if (!price) {
+      price = parseINR(getMetaContent([
+        'meta[property="product:price:amount"]',
+        'meta[property="og:price:amount"]',
+        'meta[name="twitter:data1"]'
+      ]));
+    }
+    if (!image) {
+      image = safeAbsUrl(getMetaContent(['meta[property="og:image"]', 'meta[name="twitter:image"]']));
+    }
+
+    if (!name || !price) return null;
+    // Skip generic store homepage titles
+    if (name.toLowerCase() === platform.name.toLowerCase()) return null;
+
+    return {
+      name,
+      brand: '',
+      image,
+      price,
+      rating,
+      reviews,
+      inStock: true,
+      buyUrl: window.location.href,
+      store: platform.name,
+      platformId: platform.id
+    };
+  }
+
+  function extractListingCards(platform) {
+    // Passively read real visible product cards on search / category pages (up to 25)
+    const results = [];
+    const seen = new Set();
+
+    const selectorsByPlatform = {
+      amazon: ['div[data-component-type="s-search-result"]'],
+      flipkart: ['div[data-id]'],
+      shopsy: ['div[data-id]'],
+      myntra: ['li.product-base'],
+      ajio: ['div.item.rilrtl-products-list__item'],
+      snapdeal: ['div.product-tuple-listing'],
+      firstcry: ['div.list_block'],
+      jiomart: ['li.ais-InfiniteHits-item', 'div.plp-card-container'],
+      nykaa: ['div.productWrapper'],
+      meesho: ['a[href*="/p/"]'],
+      tatacliq: ['div.ProductModule__dummyDiv'],
+      indiamart: ['div.card']
+    };
+
+    const cardSelectors = selectorsByPlatform[platform.id] || [];
+    for (const sel of cardSelectors) {
+      const cards = document.querySelectorAll(sel);
+      for (const card of cards) {
+        if (results.length >= 25) break;
+        const linkEl = card.tagName === 'A' ? card : card.querySelector('a[href]');
+        const buyUrl = safeAbsUrl(linkEl?.getAttribute('href'));
+        if (!buyUrl || seen.has(buyUrl)) continue;
+
+        const imgEl = card.querySelector('img');
+        const image = safeAbsUrl(imgEl?.getAttribute('src') || imgEl?.getAttribute('data-src'));
+
+        const titleEl = card.querySelector('h2, h3, .product-product, .nameCls, .product-title, .li_txt1 a, .KzDlHZ, .WKTcLC, .s1Q9rs, [class*="title"], [class*="name"]');
+        const title = cleanText(titleEl?.textContent || imgEl?.getAttribute('alt') || '', 200);
+        if (!title || title.length < 5) continue;
+
+        // Extract visible ₹ price inside card text
+        const text = card.textContent || '';
+        const priceMatch = text.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
+        const price = priceMatch ? parseINR(priceMatch[1]) : null;
+        if (!price) continue;
+
+        seen.add(buyUrl);
+        results.push({
+          name: title,
+          brand: '',
+          image,
+          price,
+          rating: null,
+          reviews: null,
+          inStock: true,
+          buyUrl,
+          store: platform.name,
+          platformId: platform.id
+        });
+      }
+      if (results.length > 0) break;
+    }
+
+    return results;
+  }
+
+  function extractProducts() {
+    const platform = detectPlatform(window.location.hostname);
+    if (!platform) return [];
+
+    // 1. Prefer single product page (JSON-LD -> DOM fallback)
+    const jsonLdItem = extractFromJsonLd(platform);
+    if (jsonLdItem && jsonLdItem.price) return [jsonLdItem];
+
+    const domItem = extractPlatformDomFallback(platform);
+    if (domItem && domItem.price) return [domItem];
+
+    // 2. Otherwise collect real visible cards from search/category pages
+    const cards = extractListingCards(platform);
+    if (cards.length > 0) return cards;
+
+    // 3. Last resort: return unpriced JSON-LD item only if it has name + buyUrl
+    if (jsonLdItem) return [jsonLdItem];
+
+    return [];
+  }
+
+  function emitDetected(force = false) {
+    const products = extractProducts();
+    if (products.length > 0 || force) {
+      try {
+        chrome.runtime.sendMessage({
+          type: 'HAGGLE_DETECTED_PRODUCTS',
+          products,
+          pageUrl: window.location.href,
+          force
+        });
+      } catch {}
+    }
+    return products;
+  }
+
+  // Listen for manual extraction requests from popup
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg?.type === 'HAGGLE_EXTRACT_NOW') {
+      const products = extractProducts();
+      sendResponse({ ok: true, products, pageUrl: window.location.href });
+    }
+    return false;
+  });
+
+  // Initial passive scan after dynamic price tags settle
+  setTimeout(() => emitDetected(false), 1800);
+
+  // Detect SPA navigation URL changes (Myntra, Flipkart, AJIO, Meesho, Nykaa)
+  let lastHref = window.location.href;
+  setInterval(() => {
+    if (window.location.href !== lastHref) {
+      lastHref = window.location.href;
+      setTimeout(() => emitDetected(false), 2000);
+    }
+  }, 1500);
+})();

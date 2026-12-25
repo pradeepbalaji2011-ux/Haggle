@@ -5,8 +5,8 @@
  */
 
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { resolveDataDir } from '../data-dir.js';
 
@@ -75,15 +75,30 @@ export function updateTrending() {
     const history = readPriceHistory();
     const biggestDrops = computeBiggestDrops(history);
 
+    let existingMostWishlisted = [];
+    try {
+      const existing = JSON.parse(fs.readFileSync(trendingPath, 'utf8'));
+      if (Array.isArray(existing?.mostWishlisted)) {
+        existingMostWishlisted = existing.mostWishlisted;
+      }
+    } catch {}
+
     const trending = {
       updatedAt: new Date().toISOString(),
       trending: POPULAR_SEARCHES.slice(0, 10).map(name => ({ name })),
       biggestDrops,
-      mostWishlisted: [],
+      mostWishlisted: existingMostWishlisted,
       recentSearches: POPULAR_SEARCHES
     };
 
-    fs.writeFileSync(trendingPath, JSON.stringify(trending, null, 2));
+    const tmpFile = `${trendingPath}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(trending, null, 2), 'utf8');
+    try {
+      fs.renameSync(tmpFile, trendingPath);
+    } catch {
+      fs.copyFileSync(tmpFile, trendingPath);
+      try { fs.unlinkSync(tmpFile); } catch {}
+    }
     console.log(`[chatbot] Trending data updated — ${biggestDrops.length} price drops found`);
   } catch (err) {
     console.warn('[chatbot] Could not update trending data:', err.message);
@@ -95,8 +110,10 @@ export function updateTrending() {
  */
 export function startTrendingUpdater() {
   updateTrending(); // Run immediately on startup
-  setInterval(updateTrending, 30 * 60 * 1000); // Then every 30 min
+  const timer = setInterval(updateTrending, 30 * 60 * 1000); // Then every 30 min
+  if (timer.unref) timer.unref();
   console.log('[chatbot] Trending updater started (30-min interval)');
+  return timer;
 }
 
 /**

@@ -7,7 +7,7 @@
  */
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, renameSync, unlinkSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import crypto from 'node:crypto';
 import path from 'node:path';
 
 import { resolveDataDir } from './data-dir.js';
@@ -61,6 +61,21 @@ function clampString(value, maxLen, fallback = '') {
   return trimmed ? trimmed.slice(0, maxLen) : fallback;
 }
 
+function sanitizePriceField(value) {
+  if (value === null || value === undefined || value === '') return '';
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 && value <= 100000000 ? value : '';
+  }
+  if (typeof value === 'string') {
+    return value.trim().slice(0, 64);
+  }
+  return '';
+}
+
+function hashResetToken(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
 /**
  * Reads all users from disk with automatic backup recovery
  */
@@ -68,7 +83,11 @@ export function getAllUsers() {
   ensureDataDirectory();
   try {
     const raw = readFileSync(USERS_FILE, 'utf8');
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      throw new Error('users.json root value is not an array');
+    }
+    return parsed;
   } catch (err) {
     console.warn('[users.js] Could not parse users.json, attempting backup recovery:', err.message);
     try {
@@ -76,8 +95,10 @@ export function getAllUsers() {
       if (existsSync(bakFile)) {
         const bakRaw = readFileSync(bakFile, 'utf8');
         const recovered = JSON.parse(bakRaw);
-        console.info('[users.js] Successfully recovered users from backup.');
-        return recovered;
+        if (Array.isArray(recovered)) {
+          console.info('[users.js] Successfully recovered users from backup.');
+          return recovered;
+        }
       }
     } catch (bakErr) {
       console.error('[users.js] Backup recovery failed:', bakErr.message);
@@ -91,7 +112,7 @@ export function getAllUsers() {
  */
 export function saveAllUsers(users) {
   ensureDataDirectory();
-  const tempFile = `${USERS_FILE}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+  const tempFile = `${USERS_FILE}.${process.pid}.${Date.now()}.${crypto.randomBytes(6).toString('hex')}.tmp`;
   try {
     const payload = JSON.stringify(users, null, 2);
     writeFileSync(tempFile, payload, 'utf8');
@@ -116,6 +137,7 @@ export function saveAllUsers(users) {
     try {
       if (existsSync(tempFile)) unlinkSync(tempFile);
     } catch {}
+    throw err;
   }
 }
 
@@ -156,7 +178,7 @@ export async function createNewUser({ name, email, passwordHash }) {
   const cleanName = (name && typeof name === 'string' && name.trim()) || cleanEmail.split('@')[0];
 
   const newUser = {
-    id: `u_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    id: `u_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
     name: clampString(cleanName, 100, cleanEmail.split('@')[0]),
     email: cleanEmail,
     passwordHash,
@@ -219,10 +241,10 @@ export async function getWishlist(userId) {
     id: String(item.id || item.product_id),
     productId: String(item.productId || item.product_id || item.id),
     name: item.name || item.title || 'Product',
-    price: item.price != null ? item.price : '',
+    price: sanitizePriceField(item.price),
     store: item.store || 'Retailer',
-    image: item.image || '',
-    buyUrl: item.buyUrl || item.buy_url || '',
+    image: sanitizeHttpUrl(item.image),
+    buyUrl: sanitizeHttpUrl(item.buyUrl || item.buy_url),
     savedAt: item.savedAt || item.saved_at || new Date().toISOString()
   }));
 }
@@ -243,8 +265,8 @@ export async function addWishlistItem(userId, product) {
     id: prodId,
     productId: prodId,
     name: clampString(product.name || product.title, 240, 'Product'),
-    price: product.price != null ? product.price : '',
-    addedPrice: product.addedPrice != null ? product.addedPrice : (product.price != null ? product.price : ''),
+    price: sanitizePriceField(product.price),
+    addedPrice: sanitizePriceField(product.addedPrice ?? product.price),
     store: clampString(product.store, 80, 'Retailer'),
     image: sanitizeHttpUrl(product.image),
     buyUrl: sanitizeHttpUrl(product.buyUrl || product.buy_url),
@@ -298,8 +320,8 @@ export async function getPriceAlerts(userId) {
     currentPrice: item.currentPrice != null ? item.currentPrice : null,
     targetPrice: item.targetPrice != null ? item.targetPrice : null,
     store: item.store || 'Retailer',
-    image: item.image || '',
-    buyUrl: item.buyUrl || '',
+    image: sanitizeHttpUrl(item.image),
+    buyUrl: sanitizeHttpUrl(item.buyUrl),
     createdAt: item.createdAt || new Date().toISOString()
   }));
 }
@@ -420,7 +442,7 @@ export function storeResetToken(email, resetToken, expiresAt) {
   users[idx].otpHash = null;
   users[idx].otpExpiry = null;
   users[idx].otpAttempts = 0;
-  users[idx].resetToken = resetToken;
+  users[idx].resetToken = hashResetToken(resetToken);
   users[idx].resetTokenExpiry = expiresAt;
   users[idx].updatedAt = new Date().toISOString();
   saveAllUsers(users);
@@ -431,13 +453,17 @@ export function storeResetToken(email, resetToken, expiresAt) {
  * Resets password using a valid reset token; clears token on success
  */
 export function applyPasswordReset(resetToken, newPasswordHash) {
+  if (!resetToken || typeof resetToken !== 'string') return null;
+  const tokenHashBuf = Buffer.from(hashResetToken(resetToken), 'hex');
   const users = getAllUsers();
   const now = Date.now();
-  const idx = users.findIndex(u =>
-    u.resetToken === resetToken &&
-    u.resetTokenExpiry &&
-    now < new Date(u.resetTokenExpiry).getTime()
-  );
+  const idx = users.findIndex(u => {
+    if (!u.resetToken || typeof u.resetToken !== 'string' || !u.resetTokenExpiry) return false;
+    if (now >= new Date(u.resetTokenExpiry).getTime()) return false;
+    if (!/^[a-f0-9]{64}$/i.test(u.resetToken)) return false;
+    const storedBuf = Buffer.from(u.resetToken, 'hex');
+    return storedBuf.length === tokenHashBuf.length && crypto.timingSafeEqual(storedBuf, tokenHashBuf);
+  });
   if (idx === -1) return null;
   const email = users[idx].email;
   users[idx].passwordHash = newPasswordHash;

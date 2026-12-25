@@ -36,22 +36,47 @@ function getConfig() {
 }
 
 const ttsRateMap = new Map();
+const MAX_TTS_RATE_ENTRIES = 2000;
 function checkTtsRateLimit(ip) {
   const now = Date.now();
   const window = 60 * 1000;
-  const times = (ttsRateMap.get(ip) || []).filter(t => now - t < window);
+  const key = String(ip || 'unknown');
+  if (!ttsRateMap.has(key) && ttsRateMap.size >= MAX_TTS_RATE_ENTRIES) {
+    for (const [k, list] of ttsRateMap.entries()) {
+      const recent = list.filter(t => now - t < window);
+      if (recent.length === 0) ttsRateMap.delete(k);
+      else ttsRateMap.set(k, recent);
+    }
+    if (ttsRateMap.size >= MAX_TTS_RATE_ENTRIES) {
+      const oldest = ttsRateMap.keys().next().value;
+      if (oldest !== undefined) ttsRateMap.delete(oldest);
+    }
+  }
+  const times = (ttsRateMap.get(key) || []).filter(t => now - t < window);
   times.push(now);
-  ttsRateMap.set(ip, times);
+  ttsRateMap.set(key, times);
   return times.length <= 20;
 }
 
+const ttsCleanupTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [k, list] of ttsRateMap.entries()) {
+    const recent = list.filter(t => now - t < 60 * 1000);
+    if (recent.length === 0) ttsRateMap.delete(k);
+    else ttsRateMap.set(k, recent);
+  }
+}, 5 * 60 * 1000);
+if (ttsCleanupTimer.unref) ttsCleanupTimer.unref();
+
+const PROJECT_ROOT = path.resolve(__dirname, '../../');
+
 router.post('/', async (req, res) => {
-  const ip = req.ip || req.connection?.remoteAddress || 'unknown';
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
   if (!checkTtsRateLimit(ip)) {
     return res.status(429).json({ error: 'Too many TTS requests. Please wait.' });
   }
 
-  const { text } = req.body;
+  const { text } = req.body || {};
   if (!text || typeof text !== 'string') {
     return res.status(400).json({ error: 'text is required' });
   }
@@ -64,8 +89,13 @@ router.post('/', async (req, res) => {
   }
 
   const config = getConfig();
-  const piperExe = path.resolve(__dirname, '../../', config.piper?.exePath || './tools/piper/piper.exe');
-  const piperModel = path.resolve(__dirname, '../../', config.piper?.modelPath || './tools/piper/en_US-amy-medium.onnx');
+  const piperExe = path.resolve(PROJECT_ROOT, String(config.piper?.exePath || './tools/piper/piper.exe'));
+  const piperModel = path.resolve(PROJECT_ROOT, String(config.piper?.modelPath || './tools/piper/en_US-amy-medium.onnx'));
+  const rootPrefix = PROJECT_ROOT.endsWith(path.sep) ? PROJECT_ROOT : PROJECT_ROOT + path.sep;
+
+  if (!piperExe.startsWith(rootPrefix) || !piperModel.startsWith(rootPrefix)) {
+    return res.status(503).json({ error: 'Piper TTS configuration invalid', fallback: true });
+  }
 
   // Check if Piper is available
   if (!config.piper?.enabled || !fs.existsSync(piperExe) || !fs.existsSync(piperModel)) {
@@ -85,22 +115,26 @@ router.post('/', async (req, res) => {
         '--output_file', tmpFile
       ]);
 
-      proc.stdin.write(safeText);
-      proc.stdin.end();
+      // Timeout after 10 seconds
+      const timer = setTimeout(() => {
+        proc.kill();
+        reject(new Error('Piper TTS timed out'));
+      }, 10000);
 
       let stderr = '';
       proc.stderr.on('data', d => { stderr += d.toString(); });
       proc.on('close', code => {
+        clearTimeout(timer);
         if (code === 0) resolve();
-        else reject(new Error(`Piper exited ${code}: ${stderr}`));
+        else reject(new Error(`Piper exited ${code}: ${stderr.slice(0, 300)}`));
       });
-      proc.on('error', reject);
+      proc.on('error', err => {
+        clearTimeout(timer);
+        reject(err);
+      });
 
-      // Timeout after 10 seconds
-      setTimeout(() => {
-        proc.kill();
-        reject(new Error('Piper TTS timed out'));
-      }, 10000);
+      proc.stdin.write(safeText);
+      proc.stdin.end();
     });
 
     const audio = fs.readFileSync(tmpFile);

@@ -31,10 +31,33 @@ export async function router() {
   // Scroll to top on navigation
   window.scrollTo({ top: 0, behavior: 'instant' });
 
+  const setHeaderSearch = (val) => {
+    const headerInput = document.getElementById('headerSearchInput');
+    if (headerInput && document.activeElement !== headerInput) {
+      headerInput.value = val;
+    }
+  };
+
   // Route 1: Search Results — #/search/<query>
   if (cleanHash.startsWith('search/')) {
     const query = cleanHash.slice('search/'.length);
+    const decoded = decodeURIComponent(query || '').trim();
+    setHeaderSearch(decoded);
+    document.title = decoded ? `${decoded} — Compare Prices | Haggle` : 'Search | Haggle';
     await renderSearchPage(appRoot, query);
+    return;
+  }
+
+  // Route 1b: Platform Products — #/platform/<platformId>[?q=<query>]
+  if (cleanHash.startsWith('platform/')) {
+    const remaining = cleanHash.slice('platform/'.length);
+    const qIndex = remaining.indexOf('?');
+    const platformId = decodeURIComponent(qIndex !== -1 ? remaining.slice(0, qIndex) : remaining).trim();
+    const params = qIndex !== -1 ? new URLSearchParams(remaining.slice(qIndex + 1)) : null;
+    const platformQuery = params ? String(params.get('q') || '').trim() : '';
+    setHeaderSearch('');
+    const { renderPlatformPage } = await import('./pages/platform.js');
+    await renderPlatformPage(appRoot, platformId, platformQuery);
     return;
   }
 
@@ -67,25 +90,35 @@ export async function router() {
       productId = queryParams.id || queryParams.productId || '';
     }
 
+    document.title = queryParams.title
+      ? `${queryParams.title} — Compare Prices | Haggle`
+      : 'Product Comparison | Haggle';
     await renderProductPage(appRoot, productId, queryParams);
     return;
   }
 
   // Route 3: Wishlist & Alerts Page — #/wishlist or #/alerts (works for guests & logged-in users)
   if (cleanHash === 'wishlist' || cleanHash.startsWith('wishlist') || cleanHash === 'alerts' || cleanHash.startsWith('alerts')) {
+    setHeaderSearch('');
+    const isAlerts = cleanHash.startsWith('alerts');
+    document.title = isAlerts ? 'Price Alerts | Haggle' : 'Wishlist | Haggle';
     const { renderWishlistPage } = await import('./pages/profile.js');
-    await renderWishlistPage(appRoot, cleanHash.startsWith('alerts') ? 'alerts' : 'wishlist');
+    await renderWishlistPage(appRoot, isAlerts ? 'alerts' : 'wishlist');
     return;
   }
 
   // Route 4: Profile & Login Page — #/profile or #/login
   if (cleanHash === 'profile' || cleanHash.startsWith('profile') || cleanHash === 'login' || cleanHash.startsWith('login')) {
+    setHeaderSearch('');
+    document.title = 'Account | Haggle';
     await renderProfilePage(appRoot);
     return;
   }
 
   // Route 5: Contact & Support Page — #/contact
   if (cleanHash === 'contact' || cleanHash.startsWith('contact')) {
+    setHeaderSearch('');
+    document.title = 'Contact & Support | Haggle';
     const { renderContactPage } = await import('./pages/contact.js');
     renderContactPage(appRoot);
     return;
@@ -93,6 +126,8 @@ export async function router() {
 
   // Route 6: Deals Page — #/deals (renders home page and scrolls to live deals)
   if (cleanHash === 'deals' || cleanHash.startsWith('deals')) {
+    setHeaderSearch('');
+    document.title = 'Live Deals | Haggle';
     await renderHomePage(appRoot);
     setTimeout(() => {
       document.getElementById('homeLiveDeals')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -101,6 +136,8 @@ export async function router() {
   }
 
   // Default Route: Home Page — #/ or empty
+  setHeaderSearch('');
+  document.title = 'Haggle — Compare Real Prices Across 12 Indian Stores';
   await renderHomePage(appRoot);
 }
 
@@ -120,7 +157,7 @@ export async function router() {
   });
   // "All" is active on home / deals / anything unmatched
   const allLink = strip.querySelector('[data-strip="all"]');
-  if (allLink) allLink.classList.toggle('active', !matched && !hash.includes('search/'));
+  if (allLink) allLink.classList.toggle('active', !matched && !hash.includes('search/') && !hash.includes('platform/'));
 }
 
 /**
@@ -226,6 +263,27 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     });
   }
+
+  // Global keyboard shortcuts: '/' focuses search, 'Escape' closes mobile menu
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && mobileNav?.classList.contains('open')) {
+      mobileNav.classList.remove('open');
+      menuToggle?.setAttribute('aria-expanded', 'false');
+      if (menuToggle) menuToggle.innerHTML = MENU_ICON_SVG;
+      return;
+    }
+    if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const tag = (document.activeElement?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || document.activeElement?.isContentEditable) {
+        return;
+      }
+      const target = document.getElementById('homeSearchInput') || document.getElementById('platformSearchInput') || document.getElementById('searchPageInput') || headerInput;
+      if (target) {
+        e.preventDefault();
+        target.focus();
+      }
+    }
+  });
 
   // Sync authentication with /api/me (single source of truth)
   await AuthState.syncCurrentUser();

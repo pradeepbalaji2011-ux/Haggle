@@ -9,20 +9,33 @@
  * 4. Request queue & concurrency limiter to protect SerpApi credits.
  */
 
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { searchShopping as htmlSearchShopping } from '../providers/html-scraper.js';
 import { searchShopping as hybridSearchShopping } from '../providers/hybrid.js';
 import { filterRelevantProducts } from '../relevance.js';
 import { deduplicateProducts } from '../dedupe.js';
 import { recordPrices, getPriceHistory } from '../db.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FRESHNESS_LIMIT_MS = 6 * 60 * 60 * 1000; // 6 hours
+const MAX_CACHE_ENTRIES = 300;
 
-// In-memory memory cache with timestamps
+// Bounded in-memory cache with timestamps
 const retrievalCache = new Map();
+
+function setCacheEntry(key, data) {
+  const now = Date.now();
+  if (retrievalCache.has(key)) {
+    retrievalCache.delete(key);
+  } else if (retrievalCache.size >= MAX_CACHE_ENTRIES) {
+    for (const [k, v] of retrievalCache.entries()) {
+      if (now - v.time >= FRESHNESS_LIMIT_MS) retrievalCache.delete(k);
+    }
+    if (retrievalCache.size >= MAX_CACHE_ENTRIES) {
+      const oldest = retrievalCache.keys().next().value;
+      if (oldest !== undefined) retrievalCache.delete(oldest);
+    }
+  }
+  retrievalCache.set(key, { data, time: now });
+}
 
 // In-flight request de-duplication queue
 const inFlightRequests = new Map();
@@ -76,7 +89,7 @@ export async function retrieveProductData(query = '', forceLive = false, useHybr
           source: 'live_provider',
           timestamp: new Date().toISOString()
         };
-        retrievalCache.set(key, { data: result, time: Date.now() });
+        setCacheEntry(key, result);
         return result;
       }
     } catch (err) {

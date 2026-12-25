@@ -226,7 +226,7 @@ function cleanProductName(name) {
 function findLastProductInHistory(history) {
   for (let i = history.length - 1; i >= 0; i--) {
     const msg = history[i];
-    if (msg.role === 'user' || msg.role === 'assistant') {
+    if ((msg?.role === 'user' || msg?.role === 'assistant') && typeof msg.content === 'string') {
       const parsed = parseQueryRuleBased(msg.content);
       if (parsed.entity?.productName && parsed.entity.productName.length > 2) {
         return parsed.entity.productName;
@@ -265,11 +265,21 @@ Context:
 ${recentHistory || 'No previous context'}
 User: "${message}"`;
 
+  let safeOllamaUrl;
+  try {
+    const parsedUrl = new URL(String(ollamaUrl || 'http://localhost:11434'));
+    if (!['http:', 'https:'].includes(parsedUrl.protocol)) throw new Error('Invalid scheme');
+    safeOllamaUrl = parsedUrl.origin + parsedUrl.pathname.replace(/\/+$/, '');
+  } catch {
+    return { ...fallback, parsedBy: 'rule_based' };
+  }
+
+  let timeout;
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4000); // 4s timeout for parsing
+    timeout = setTimeout(() => controller.abort(), 4000); // 4s timeout for parsing
 
-    const res = await fetch(`${ollamaUrl}/api/generate`, {
+    const res = await fetch(`${safeOllamaUrl}/api/generate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -281,27 +291,39 @@ User: "${message}"`;
       }),
       signal: controller.signal
     });
-    clearTimeout(timeout);
 
     if (res.ok) {
       const data = await res.json();
       const parsed = JSON.parse(data.response);
-      return {
-        intent: parsed.intent || fallback.intent,
-        entity: {
-          productName: parsed.productName ? cleanProductName(parsed.productName) : fallback.entity.productName,
-          secondProduct: parsed.secondProduct ? cleanProductName(parsed.secondProduct) : fallback.entity.secondProduct,
-          budgetMin: parsed.budgetMin ?? fallback.entity.budgetMin,
-          budgetMax: parsed.budgetMax ?? fallback.entity.budgetMax,
-          targetStore: parsed.targetStore || fallback.entity.targetStore
-        },
-        rawQuery: message,
-        resolvedQuery: parsed.productName || fallback.entity.productName || message,
-        parsedBy: 'ollama_json'
-      };
+      if (parsed && typeof parsed === 'object') {
+        const pName = typeof parsed.productName === 'string' && parsed.productName.trim()
+          ? cleanProductName(parsed.productName)
+          : fallback.entity.productName;
+        const sName = typeof parsed.secondProduct === 'string' && parsed.secondProduct.trim()
+          ? cleanProductName(parsed.secondProduct)
+          : fallback.entity.secondProduct;
+        const tStore = typeof parsed.targetStore === 'string' && parsed.targetStore.trim()
+          ? parsed.targetStore.trim()
+          : fallback.entity.targetStore;
+        return {
+          intent: typeof parsed.intent === 'string' ? parsed.intent : fallback.intent,
+          entity: {
+            productName: pName,
+            secondProduct: sName,
+            budgetMin: Number.isFinite(Number(parsed.budgetMin)) ? Number(parsed.budgetMin) : fallback.entity.budgetMin,
+            budgetMax: Number.isFinite(Number(parsed.budgetMax)) ? Number(parsed.budgetMax) : fallback.entity.budgetMax,
+            targetStore: tStore
+          },
+          rawQuery: message,
+          resolvedQuery: pName || message,
+          parsedBy: 'ollama_json'
+        };
+      }
     }
   } catch {
     // Graceful fallback to rule-based parser on timeout or error
+  } finally {
+    if (timeout) clearTimeout(timeout);
   }
 
   return { ...fallback, parsedBy: 'rule_based' };

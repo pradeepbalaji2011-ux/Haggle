@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
-import { readFileSync } from 'node:fs';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import productsRouter from './routes/products.js';
 import authRouter, { handleMeEndpoint } from './auth.js';
@@ -18,14 +18,14 @@ import { ensureDataDirectory } from './users.js';
 import { startTrendingUpdater } from './chatbot/trending-updater.js';
 import { startPriceScheduler } from './chatbot/scheduler.js';
 import { isMailerConfigured } from './mailer.js';
-import { resolveDataDir } from './data-dir.js';
+import { getPriceHistoryStats } from './db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.json());
+app.use(express.json({ limit: '256kb' }));
 
 // Ensure all responses default to charset=utf-8
 app.use((_req, res, next) => {
@@ -39,6 +39,56 @@ app.use((_req, res, next) => {
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  next();
+});
+
+// Zero-dependency gzip compression for text/JSON/JS/CSS responses >= 1 KB
+app.use((req, res, next) => {
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (!/\bgzip\b/i.test(acceptEncoding) || req.method === 'HEAD' || req.headers.range) {
+    return next();
+  }
+  const origWrite = res.write.bind(res);
+  const origEnd = res.end.bind(res);
+  const chunks = [];
+  let shouldBuffer = null;
+
+  const isCompressible = () => {
+    if (res.getHeader('Content-Encoding') || res.statusCode === 204 || res.statusCode === 304) return false;
+    const ct = String(res.getHeader('Content-Type') || '');
+    return /^(text\/|application\/(json|javascript|xml|svg\+xml))/i.test(ct);
+  };
+
+  res.write = (chunk, encoding, cb) => {
+    if (shouldBuffer === null) shouldBuffer = isCompressible();
+    if (!shouldBuffer) return origWrite(chunk, encoding, cb);
+    if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding));
+    if (typeof cb === 'function') cb();
+    return true;
+  };
+
+  res.end = (chunk, encoding, cb) => {
+    if (shouldBuffer === null) shouldBuffer = isCompressible();
+    if (!shouldBuffer) return origEnd(chunk, encoding, cb);
+    if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding));
+    const body = Buffer.concat(chunks);
+    if (body.length < 1024 || res.headersSent) {
+      if (!res.headersSent) res.setHeader('Content-Length', body.length);
+      return origEnd(body, cb);
+    }
+    zlib.gzip(body, { level: 6 }, (err, compressed) => {
+      if (err || compressed.length >= body.length || res.headersSent) {
+        if (!res.headersSent) res.setHeader('Content-Length', body.length);
+        return origEnd(body, cb);
+      }
+      res.removeHeader('Content-Length');
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Length', compressed.length);
+      origEnd(compressed, cb);
+    });
+  };
+
   next();
 });
 
@@ -89,26 +139,13 @@ app.get('/api/stats', (_req, res) => {
     if (statsCache.data && (now - statsCache.timestamp) < 5 * 60 * 1000) {
       return res.json(statsCache.data);
     }
-    const dataDir = resolveDataDir(process.env.DATA_DIR);
-    let pricePoints = [];
-    try {
-      const parsed = JSON.parse(readFileSync(path.join(dataDir, 'price_history.json'), 'utf8'));
-      if (Array.isArray(parsed)) pricePoints = parsed;
-    } catch { pricePoints = []; }
-
-    const productIds = new Set();
-    const offerKeys = new Set();
-    for (const p of pricePoints) {
-      if (p && p.product_id) productIds.add(String(p.product_id));
-      if (p && p.product_id && p.store) offerKeys.add(String(p.product_id) + '|' + String(p.store));
-    }
-
+    const { realListings, storeOffers, recordedPoints } = getPriceHistoryStats();
     const stats = {
       ok: true,
       platforms: TOP_PLATFORMS.length,
-      realListings: productIds.size,
-      storeOffers: offerKeys.size,
-      recordedPoints: pricePoints.length
+      realListings,
+      storeOffers,
+      recordedPoints
     };
     statsCache = { data: stats, timestamp: now };
     res.json(stats);
@@ -145,7 +182,7 @@ app.use('/api/*', (_req, res) => {
 });
 
 // Never fall through to the SPA shell for sensitive/internal paths — return hard 404
-app.get(/^\/(data|server|node_modules|\.env|\.git)(\/|$)/i, (_req, res) => {
+app.all(/^\/(data|server|node_modules|\.env|\.git)(\/|$)/i, (_req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
 
@@ -178,6 +215,9 @@ app.use((err, _req, res, _next) => {
   if (err && err.type === 'entity.parse.failed') {
     return res.status(400).json({ error: 'Invalid JSON request body.' });
   }
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Request payload is too large.' });
+  }
   console.error('[server] Unhandled error:', err?.message || err);
   if (res.headersSent) return;
   res.status(500).json({ error: 'Internal server error' });
@@ -194,9 +234,16 @@ async function startServer() {
     startTrendingUpdater();
     startPriceScheduler();
 
-    app.listen(port, '0.0.0.0', () => {
+    const server = app.listen(port, '0.0.0.0', () => {
       console.log(`Haggle running at http://localhost:${port}`);
     });
+
+    const shutdown = () => {
+      server.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 5000).unref();
+    };
+    process.on('SIGTERM', shutdown);
+    process.on('SIGINT', shutdown);
   } catch (err) {
     console.error('Failed to initialize Haggle server:', err);
     process.exit(1);

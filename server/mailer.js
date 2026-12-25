@@ -21,8 +21,15 @@ function getWebhookSecret() {
   return (process.env.MAIL_WEBHOOK_SECRET || '').trim();
 }
 
+function sanitizeEmailHeader(value = '', maxLen = 200) {
+  return String(value || '')
+    .replace(/[\r\n\x00-\x1f\x7f]+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
 function getSmtpCredentials() {
-  const user = (process.env.EMAIL_USER || '').trim();
+  const user = sanitizeEmailHeader(process.env.EMAIL_USER || '', 254).replace(/["<>]/g, '');
   const pass = (process.env.EMAIL_PASS || '').replace(/[\s\r\n"']/g, '');
   return { user, pass };
 }
@@ -35,7 +42,9 @@ export function getTransporter() {
     secure: false,
     requireTLS: true,
     auth: { user, pass },
-    connectionTimeout: 8000
+    connectionTimeout: 8000,
+    greetingTimeout: 8000,
+    socketTimeout: 12000
   });
 }
 
@@ -78,6 +87,17 @@ async function sendViaWebhook(to, subject, html, text) {
   const webhookUrl = getWebhookUrl();
   if (!webhookUrl) return false;
 
+  try {
+    const parsed = new URL(webhookUrl);
+    if (parsed.protocol !== 'https:') {
+      console.warn('[mailer] Refusing insecure non-HTTPS GMAIL_WEBHOOK_URL');
+      return false;
+    }
+  } catch {
+    console.warn('[mailer] Invalid GMAIL_WEBHOOK_URL');
+    return false;
+  }
+
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 12000);
 
@@ -95,23 +115,23 @@ async function sendViaWebhook(to, subject, html, text) {
       }),
       signal: controller.signal
     });
-    clearTimeout(timeoutId);
 
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
       if (data && data.ok) {
-        console.info(`[mailer] ✓ Email delivered to ${to} via HTTPS Webhook — "${subject}"`);
+        console.info(`[mailer] ✓ Email delivered via HTTPS Webhook — "${subject}"`);
         return true;
       }
-      console.warn(`[mailer] HTTPS Webhook returned non-ok payload:`, data);
+      console.warn('[mailer] HTTPS Webhook returned non-ok response.');
     } else {
       console.warn(`[mailer] HTTPS Webhook returned HTTP ${res.status}`);
     }
     return false;
   } catch (err) {
-    clearTimeout(timeoutId);
     console.warn(`[mailer] HTTPS Webhook failed (${err.message}), falling back to SMTP...`);
     return false;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -140,11 +160,13 @@ async function sendViaSmtp(to, subject, html, text) {
         'Priority': 'urgent'
       }
     });
-    console.info(`[mailer] ✓ Email delivered to ${to} via SMTP — "${subject}" [msgId: ${info.messageId}]`);
+    console.info(`[mailer] ✓ Email delivered via SMTP — "${subject}" [msgId: ${info.messageId}]`);
     return true;
   } catch (err) {
     console.warn(`[mailer] SMTP delivery failed (${err.message})`);
     return false;
+  } finally {
+    try { transporter.close(); } catch {}
   }
 }
 
@@ -160,24 +182,26 @@ async function sendViaSmtp(to, subject, html, text) {
  * @returns {Promise<boolean>}
  */
 export async function sendMail(to, subject, html, text = '') {
-  if (!to || typeof to !== 'string' || !to.includes('@')) {
-    console.warn('[mailer] Invalid recipient email:', to);
+  const safeTo = sanitizeEmailHeader(to, 254);
+  if (!safeTo || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(safeTo)) {
+    console.warn('[mailer] Invalid recipient email');
     return false;
   }
+  const safeSubject = sanitizeEmailHeader(subject, 200) || 'Haggle notification';
 
   const plainText = text || htmlToPlainText(html);
 
   // 1. Try Google Apps Script HTTPS Webhook (Port 443 — always open) if configured
   if (getWebhookUrl()) {
-    const webhookSuccess = await sendViaWebhook(to, subject, html, plainText);
+    const webhookSuccess = await sendViaWebhook(safeTo, safeSubject, html, plainText);
     if (webhookSuccess) return true;
   }
 
   // 2. Fallback to direct SMTP (Port 587)
-  const smtpSuccess = await sendViaSmtp(to, subject, html, plainText);
+  const smtpSuccess = await sendViaSmtp(safeTo, safeSubject, html, plainText);
   if (smtpSuccess) return true;
 
-  console.error(`[mailer] ✗ All email delivery channels failed for ${to} — "${subject}"`);
+  console.error(`[mailer] ✗ All email delivery channels failed — "${safeSubject}"`);
   return false;
 }
 

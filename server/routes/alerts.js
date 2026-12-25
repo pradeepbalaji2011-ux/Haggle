@@ -24,11 +24,16 @@ router.get('/', requireAuth, async (req, res) => {
 // POST /api/alerts or /api/alerts/add — set or update target price alert
 const handleSetAlert = async (req, res) => {
   try {
-    const alertData = req.body || {};
-    if (!alertData.productId && !alertData.id) {
+    const alertData = req.body;
+    if (!alertData || typeof alertData !== 'object' || Array.isArray(alertData)) {
+      return res.status(400).json({ error: 'Valid alert data is required' });
+    }
+    const rawId = alertData.productId ?? alertData.id;
+    if ((typeof rawId !== 'string' && typeof rawId !== 'number') || !String(rawId).trim() || String(rawId).trim().length > 160) {
       return res.status(400).json({ error: 'Product ID is required' });
     }
-    if (!alertData.targetPrice || Number(alertData.targetPrice) <= 0) {
+    const targetPrice = Number(alertData.targetPrice);
+    if (!Number.isFinite(targetPrice) || targetPrice <= 0 || targetPrice > 100000000) {
       return res.status(400).json({ error: 'A valid target price greater than 0 is required' });
     }
 
@@ -36,10 +41,8 @@ const handleSetAlert = async (req, res) => {
     res.json({ success: true, alerts: updated });
   } catch (err) {
     console.error('Error setting price alert:', err);
-    const msg = (err.message === 'Invalid product ID' || err.message === 'Please enter a valid target price.')
-      ? err.message
-      : 'Failed to set price alert';
-    res.status(400).json({ error: msg });
+    const isValidation = err.message === 'Invalid product ID' || err.message === 'Please enter a valid target price.';
+    res.status(isValidation ? 400 : 500).json({ error: isValidation ? err.message : 'Failed to set price alert' });
   }
 };
 
@@ -49,8 +52,8 @@ router.post('/add', requireAuth, handleSetAlert);
 // DELETE /api/alerts/:id or /api/alerts/remove/:id — remove price alert
 const handleRemoveAlert = async (req, res) => {
   try {
-    const productId = req.params.id;
-    if (!productId) {
+    const productId = String(req.params.id || '').trim();
+    if (!productId || productId.length > 160) {
       return res.status(400).json({ error: 'Product ID is required' });
     }
 

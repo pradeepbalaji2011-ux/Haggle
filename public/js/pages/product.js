@@ -25,6 +25,7 @@ import { recordRecentlyViewed, renderRecentlyViewedStrip } from '../recently-vie
 
 let selectedDays = 90;
 let currentChartInstance = null;
+let activePhKeyDown = null;
 
 // SVG Icons (currentColor, aria-hidden="true" for accessible themes)
 const ICONS = {
@@ -58,6 +59,21 @@ const PLATFORM_SEARCH_URLS = {
   firstcry: (q) => `https://www.firstcry.com/search?q=${encodeURIComponent(q)}`,
   snapdeal: (q) => `https://www.snapdeal.com/search?keyword=${encodeURIComponent(q)}`
 };
+
+const TOP_12_PLATFORMS = [
+  { id: 'amazon', name: 'Amazon India', badgeColor: '#FF9900' },
+  { id: 'flipkart', name: 'Flipkart', badgeColor: '#2874F0' },
+  { id: 'meesho', name: 'Meesho', badgeColor: '#E91E63' },
+  { id: 'shopsy', name: 'Shopsy', badgeColor: '#7C3AED' },
+  { id: 'indiamart', name: 'IndiaMART', badgeColor: '#00A699' },
+  { id: 'myntra', name: 'Myntra', badgeColor: '#FF3F6C' },
+  { id: 'ajio', name: 'AJIO', badgeColor: '#2C4152' },
+  { id: 'nykaa', name: 'Nykaa', badgeColor: '#FC2779' },
+  { id: 'tatacliq', name: 'Tata CLiQ', badgeColor: '#0F172A' },
+  { id: 'jiomart', name: 'JioMart', badgeColor: '#0078AD' },
+  { id: 'firstcry', name: 'FirstCry', badgeColor: '#FF6F61' },
+  { id: 'snapdeal', name: 'Snapdeal', badgeColor: '#E40046' }
+];
 
 function isGoogleUrl(urlStr) {
   try {
@@ -145,6 +161,7 @@ export async function renderProductPage(container, productId, queryParams = {}) 
 
 async function renderProductContent(container, data, productId) {
   const title = decodeEntities(data.title || 'Product Details');
+  document.title = `${title} — Compare Prices | Haggle`;
   const rawBrand = decodeEntities(data.brand || 'Electronics').trim();
   const brand = (!rawBrand || /^other\s*\/\s*unknown$/i.test(rawBrand))
     ? (title.trim().split(/\s+/)[0] || 'Product')
@@ -155,8 +172,10 @@ async function renderProductContent(container, data, productId) {
   const activeImage = thumbnails[0];
 
   const stores = Array.isArray(data.stores) ? data.stores : [];
-  const comparedCount = data.comparedCount ?? stores.length;
-  const totalPlatforms = data.totalPlatforms ?? stores.length;
+  const matchedTop12Set = new Set(stores.map(s => s.platformId).filter(Boolean));
+  const missingTop12Platforms = TOP_12_PLATFORMS.filter(p => !matchedTop12Set.has(p.id));
+  const top12MatchedCount = TOP_12_PLATFORMS.length - missingTop12Platforms.length;
+  const totalPlatforms = TOP_12_PLATFORMS.length;
   const inStockCount = stores.filter(s => s.inStock !== false).length;
   const outOfStockCount = Math.max(0, stores.length - inStockCount);
 
@@ -231,8 +250,10 @@ async function renderProductContent(container, data, productId) {
       badgeHtml += `<span class="store-badge-pill toprated">${ICONS.topRated}Top Rated</span>`;
     }
 
-    const buyButton = `<a href="${escapeHtml(buyUrl)}" target="_blank" rel="noopener sponsored" class="buy-btn" title="${isOutOfStock ? `Visit ${escapeHtml(store.store)} (currently out of stock)` : `Buy at ${escapeHtml(store.store)}`}">
-           <span>Buy at ${escapeHtml(store.store)}</span>
+    const hasPrice = store.price != null && Number.isFinite(Number(store.price)) && Number(store.price) > 0;
+    const actionLabel = hasPrice ? `Buy at ${escapeHtml(store.store)}` : `Check on ${escapeHtml(store.store)}`;
+    const buyButton = `<a href="${escapeHtml(buyUrl)}" target="_blank" rel="noopener sponsored" class="buy-btn" title="${isOutOfStock ? `Visit ${escapeHtml(store.store)} (currently out of stock)` : actionLabel}">
+           <span>${actionLabel}</span>
            ${ICONS.arrowBuy}
          </a>`;
 
@@ -250,7 +271,7 @@ async function renderProductContent(container, data, productId) {
           </div>
         </td>
         <td class="price-col">
-          <div class="store-price-val ${isLowest ? 'is-best' : ''}">${formatPrice(store.price)}</div>
+          <div class="store-price-val ${isLowest ? 'is-best' : ''}">${hasPrice ? formatPrice(store.price) : 'Check price'}</div>
         </td>
         <td class="delivery-col"><span class="v4-delivery">${escapeHtml(store.delivery || 'As per platform')}</span></td>
         <td class="stock-col">${stockLabel}</td>
@@ -260,6 +281,30 @@ async function renderProductContent(container, data, productId) {
       </tr>
     `;
   }).join('');
+
+  const missingTop12Html = missingTop12Platforms.length > 0
+    ? `
+      <div class="top12-coverage-box" aria-label="Check remaining Top 12 platforms">
+        <div class="top12-coverage-head">
+          <span class="top12-coverage-title">Check availability on other Top 12 platforms</span>
+          <span class="top12-coverage-meta">${top12MatchedCount} of ${totalPlatforms} matched live</span>
+        </div>
+        <div class="top12-coverage-grid">
+          ${missingTop12Platforms.map(p => {
+            const urlFn = PLATFORM_SEARCH_URLS[p.id];
+            const searchUrl = urlFn ? urlFn(title) : '#';
+            return `
+              <a href="${escapeHtml(searchUrl)}" target="_blank" rel="noopener sponsored" class="top12-check-link">
+                <span class="platform-dot" style="background-color: ${escapeHtml(p.badgeColor)};"></span>
+                <span class="top12-check-name">${escapeHtml(p.name)}</span>
+                <span class="top12-check-action">Search ↗</span>
+              </a>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `
+    : '';
 
   // Build Price Table rows (all platforms with active Buy button regardless of stock)
   let priceTableHtml = '';
@@ -430,9 +475,10 @@ async function renderProductContent(container, data, productId) {
           <div class="store-comparison-section">
             <div class="section-title-bar">
               <h2>All store offers</h2>
-              <span class="section-subtitle">${stores.length} platform${stores.length === 1 ? '' : 's'}</span>
+              <span class="section-subtitle">${top12MatchedCount} of ${totalPlatforms} top platforms · ${stores.length} store${stores.length === 1 ? '' : 's'}</span>
             </div>
             ${priceTableHtml}
+            ${missingTop12Html}
           </div>
 
           <!-- Simple Price History Graph Trigger Button -->
@@ -810,7 +856,15 @@ async function renderProductContent(container, data, productId) {
     phBackdrop.classList.remove('open');
     phBackdrop.style.display = 'none';
     document.body.style.overflow = '';
+    if (activePhKeyDown) {
+      document.removeEventListener('keydown', activePhKeyDown);
+      activePhKeyDown = null;
+    }
   };
+  if (activePhKeyDown) {
+    document.removeEventListener('keydown', activePhKeyDown);
+    activePhKeyDown = null;
+  }
   const onPhKeyDown = (e) => {
     if (e.key === 'Escape' && phBackdrop && phBackdrop.style.display !== 'none') {
       closePhModal();
@@ -825,17 +879,13 @@ async function renderProductContent(container, data, productId) {
     if (chartBox) {
       renderChartJsOrSvg(chartBox, data.priceHistory, selectedDays, stores, lowestPrice, highestPrice);
     }
+    if (activePhKeyDown) document.removeEventListener('keydown', activePhKeyDown);
+    activePhKeyDown = onPhKeyDown;
     document.addEventListener('keydown', onPhKeyDown);
   });
-  closePhBtn?.addEventListener('click', () => {
-    closePhModal();
-    document.removeEventListener('keydown', onPhKeyDown);
-  });
+  closePhBtn?.addEventListener('click', closePhModal);
   phBackdrop?.addEventListener('click', (e) => {
-    if (e.target === phBackdrop) {
-      closePhModal();
-      document.removeEventListener('keydown', onPhKeyDown);
-    }
+    if (e.target === phBackdrop) closePhModal();
   });
 
   // Time Window Toggle (30/90/180/365 Days)

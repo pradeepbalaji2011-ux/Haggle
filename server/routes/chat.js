@@ -41,19 +41,34 @@ try {
 // In-memory rate limiter
 const rateLimitMap = new Map();
 const MAX_RATE_ENTRIES = 2000;
+function sanitizeOllamaUrl(raw) {
+  const fallback = 'http://localhost:11434';
+  if (typeof raw !== 'string') return fallback;
+  try {
+    const parsed = new URL(raw.trim());
+    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && !parsed.username && !parsed.password) {
+      return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 function checkRateLimit(ip) {
   const now = Date.now();
   const window = 60 * 1000;
-  if (!rateLimitMap.has(ip)) {
+  const key = typeof ip === 'string' && ip ? ip : 'unknown';
+  if (!rateLimitMap.has(key)) {
     if (rateLimitMap.size >= MAX_RATE_ENTRIES) {
       const oldest = rateLimitMap.keys().next().value;
       if (oldest !== undefined) rateLimitMap.delete(oldest);
     }
-    rateLimitMap.set(ip, []);
+    rateLimitMap.set(key, []);
   }
-  const requests = rateLimitMap.get(ip).filter(t => now - t < window);
+  const requests = rateLimitMap.get(key).filter(t => now - t < window);
   requests.push(now);
-  rateLimitMap.set(ip, requests);
+  rateLimitMap.set(key, requests);
   return requests.length <= (config.rateLimit?.requestsPerMinutePerIp || 30);
 }
 
@@ -85,17 +100,30 @@ router.post('/', async (req, res) => {
     return res.status(400).json({ error: 'No message content' });
   }
 
+  const maxMsgLen = config.rateLimit?.maxMessageLength || 500;
   const userQuery = lastMsg.content.trim();
-  if (userQuery.length > (config.rateLimit?.maxMessageLength || 500)) {
+  if (userQuery.length > maxMsgLen) {
     return res.status(400).json({ error: 'Message too long (max 500 characters)' });
   }
+
+  const safeHistory = messages
+    .slice(0, -1)
+    .slice(-20)
+    .filter(m => m && typeof m === 'object' && typeof m.content === 'string')
+    .map(m => ({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: m.content.slice(0, maxMsgLen)
+    }));
+
+  const ollamaBase = sanitizeOllamaUrl(process.env.OLLAMA_URL || config.ollama?.baseUrl || 'http://localhost:11434');
+  const ollamaModel = process.env.OLLAMA_MODEL || config.ollama?.model || 'llama3.2:3b';
 
   // 1. NLU: Extract Intent and Entities with conversation history
   const parsed = await extractIntentAndEntities(
     userQuery,
-    messages.slice(0, -1),
-    process.env.OLLAMA_URL || config.ollama?.baseUrl || 'http://localhost:11434',
-    process.env.OLLAMA_MODEL || config.ollama?.model || 'llama3.2:3b'
+    safeHistory,
+    ollamaBase,
+    ollamaModel
   );
 
   const intent = parsed.intent;
@@ -174,10 +202,10 @@ router.post('/', async (req, res) => {
     entity,
     retrievedData,
     historyStats,
-    history: messages,
+    history: safeHistory,
     ollamaConfig: {
-      baseUrl: process.env.OLLAMA_URL || config.ollama?.baseUrl || 'http://localhost:11434',
-      model: process.env.OLLAMA_MODEL || config.ollama?.model || 'llama3.2:3b',
+      baseUrl: ollamaBase,
+      model: ollamaModel,
       timeoutMs: config.ollama?.timeoutMs || 12000
     }
   });
@@ -207,7 +235,9 @@ router.post('/', async (req, res) => {
   res.flushHeaders();
 
   let clientClosed = false;
-  req.on('close', () => { clientClosed = true; });
+  res.on('close', () => {
+    if (!res.writableEnded) clientClosed = true;
+  });
 
   // Stream text word-by-word for natural reading pace
   const words = (generated.text || '').split(' ');
@@ -241,7 +271,7 @@ router.post('/', async (req, res) => {
 router.get('/status', async (req, res) => {
   let timeoutId;
   try {
-    const ollamaBase = process.env.OLLAMA_URL || config.ollama.baseUrl || 'http://localhost:11434';
+    const ollamaBase = sanitizeOllamaUrl(process.env.OLLAMA_URL || config.ollama.baseUrl || 'http://localhost:11434');
     const controller = new AbortController();
     timeoutId = setTimeout(() => controller.abort(), 3000);
     const response = await fetch(`${ollamaBase}/api/tags`, { signal: controller.signal });

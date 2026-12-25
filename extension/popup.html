@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Haggle Companion</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="hc-header">
+    <div class="hc-brand">
+      <img src="icons/icon48.png" alt="Haggle logo" class="hc-logo" width="28" height="28" />
+      <div>
+        <div class="hc-brand-name">Haggle</div>
+        <div class="hc-brand-sub">Price Sync Companion</div>
+      </div>
+    </div>
+    <span id="statusDot" class="hc-status-dot" title="Sync status"></span>
+  </header>
+
+  <main class="hc-body">
+    <section class="hc-card" aria-label="Detected products on current tab">
+      <div class="hc-card-head">
+        <span class="hc-label">CURRENT TAB</span>
+        <span id="detectedCount" class="hc-count">0 items</span>
+      </div>
+      <div id="detectedPreview" class="hc-preview">
+        Open a product or search page on any of the 12 supported Indian retailers to sync real prices.
+      </div>
+      <div class="hc-actions">
+        <button type="button" id="syncNowBtn" class="hc-btn hc-btn-primary">Sync this page</button>
+        <button type="button" id="compareBtn" class="hc-btn hc-btn-secondary" disabled>Compare on Haggle</button>
+      </div>
+    </section>
+
+    <section class="hc-stats-row" aria-label="Sync stats">
+      <div class="hc-stat">
+        <div id="totalSyncedVal" class="hc-stat-val">0</div>
+        <div class="hc-stat-lbl">Synced by you</div>
+      </div>
+      <div class="hc-stat">
+        <div id="serverCatalogVal" class="hc-stat-val">—</div>
+        <div class="hc-stat-lbl">In Haggle catalog</div>
+      </div>
+    </section>
+
+    <div id="feedbackBanner" class="hc-feedback" role="status" hidden></div>
+
+    <details class="hc-settings" id="settingsPanel">
+      <summary class="hc-settings-summary">Connection settings</summary>
+      <form id="settingsForm" class="hc-settings-form">
+        <label class="hc-field">
+          <span>Haggle Server URL</span>
+          <input type="url" id="serverUrlInput" placeholder="https://your-haggle-app.run.app" required />
+        </label>
+        <label class="hc-field">
+          <span>Ingest Token (<code>CATALOG_INGEST_TOKEN</code>)</span>
+          <input type="password" id="ingestTokenInput" placeholder="Paste server token" autocomplete="off" />
+        </label>
+        <label class="hc-toggle">
+          <input type="checkbox" id="autoSyncCheckbox" />
+          <span>Auto-sync real prices as I browse</span>
+        </label>
+        <div class="hc-actions">
+          <button type="submit" class="hc-btn hc-btn-primary">Save &amp; test</button>
+          <button type="button" id="openAppBtn" class="hc-btn hc-btn-secondary">Open Haggle</button>
+        </div>
+      </form>
+    </details>
+  </main>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

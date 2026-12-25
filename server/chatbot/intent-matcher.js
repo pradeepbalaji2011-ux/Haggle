@@ -6,7 +6,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { searchHaggleCatalog, formatProductReply } from './catalog-lookup.js';
 
 import { resolveDataDir } from '../data-dir.js';

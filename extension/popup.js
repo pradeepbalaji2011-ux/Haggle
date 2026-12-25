@@ -1,0 +1,237 @@
+/**
+ * extension/popup.js — Haggle Companion Popup Controller
+ */
+
+const statusDot = document.getElementById('statusDot');
+const detectedCount = document.getElementById('detectedCount');
+const detectedPreview = document.getElementById('detectedPreview');
+const syncNowBtn = document.getElementById('syncNowBtn');
+const compareBtn = document.getElementById('compareBtn');
+const totalSyncedVal = document.getElementById('totalSyncedVal');
+const serverCatalogVal = document.getElementById('serverCatalogVal');
+const feedbackBanner = document.getElementById('feedbackBanner');
+const settingsPanel = document.getElementById('settingsPanel');
+const settingsForm = document.getElementById('settingsForm');
+const serverUrlInput = document.getElementById('serverUrlInput');
+const ingestTokenInput = document.getElementById('ingestTokenInput');
+const autoSyncCheckbox = document.getElementById('autoSyncCheckbox');
+const openAppBtn = document.getElementById('openAppBtn');
+
+let activeTabId = null;
+let currentProducts = [];
+let currentServerUrl = '';
+
+function formatINR(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return 'Check price';
+  return '₹' + Math.round(num).toLocaleString('en-IN');
+}
+
+function showFeedback(text, kind = 'neutral') {
+  if (!feedbackBanner) return;
+  feedbackBanner.hidden = !text;
+  feedbackBanner.textContent = text || '';
+  feedbackBanner.className = 'hc-feedback' + (kind === 'ok' ? ' is-ok' : kind === 'err' ? ' is-err' : '');
+}
+
+function setStatusDot(kind, title) {
+  if (!statusDot) return;
+  statusDot.className = 'hc-status-dot' + (kind ? ` is-${kind}` : '');
+  statusDot.title = title || '';
+}
+
+function renderDetected(products) {
+  currentProducts = Array.isArray(products) ? products : [];
+  detectedCount.textContent = `${currentProducts.length} ${currentProducts.length === 1 ? 'item' : 'items'}`;
+  compareBtn.disabled = currentProducts.length === 0;
+  syncNowBtn.disabled = currentProducts.length === 0;
+
+  detectedPreview.textContent = '';
+  if (currentProducts.length === 0) {
+    detectedPreview.textContent = 'Open a product or search page on any of the 12 supported Indian retailers to sync real prices.';
+    return;
+  }
+
+  const first = currentProducts[0];
+  const titleEl = document.createElement('div');
+  titleEl.className = 'hc-item-title';
+  titleEl.textContent = first.name || 'Product';
+
+  const metaEl = document.createElement('div');
+  metaEl.className = 'hc-item-meta';
+
+  const storeEl = document.createElement('span');
+  storeEl.textContent = currentProducts.length > 1
+    ? `${first.store} (+${currentProducts.length - 1} more)`
+    : (first.store || 'Retailer');
+
+  const priceEl = document.createElement('span');
+  priceEl.className = 'hc-item-price';
+  priceEl.textContent = formatINR(first.price);
+
+  metaEl.append(storeEl, priceEl);
+  detectedPreview.append(titleEl, metaEl);
+}
+
+async function refreshServerStats(serverUrl) {
+  if (!serverUrl) return { ok: false, error: 'Missing server URL.' };
+  const res = await chrome.runtime.sendMessage({
+    type: 'HAGGLE_TEST_CONNECTION',
+    serverUrl
+  });
+  if (res?.ok && res.stats) {
+    serverCatalogVal.textContent = String(res.stats.totalProducts ?? 0);
+    return { ok: true, stats: res.stats };
+  }
+  serverCatalogVal.textContent = '—';
+  return { ok: false, error: res?.error || 'Could not reach Haggle server at that URL.' };
+}
+
+async function init() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  activeTabId = tab?.id || null;
+
+  const state = await chrome.runtime.sendMessage({
+    type: 'HAGGLE_GET_TAB_STATE',
+    tabId: activeTabId
+  });
+
+  if (state?.config) {
+    currentServerUrl = state.config.serverUrl;
+    serverUrlInput.value = state.config.serverUrl;
+    ingestTokenInput.value = state.config.ingestToken;
+    autoSyncCheckbox.checked = Boolean(state.config.autoSync);
+    if (!state.config.ingestToken) {
+      settingsPanel.open = true;
+      setStatusDot('warn', 'Token not configured');
+    }
+  }
+
+  if (state?.local) {
+    totalSyncedVal.textContent = String(state.local.totalSynced || 0);
+    if (state.local.lastStatus === 'synced') {
+      setStatusDot('ok', state.local.lastMessage);
+    } else if (state.local.lastStatus === 'error') {
+      setStatusDot('err', state.local.lastMessage);
+      showFeedback(state.local.lastMessage, 'err');
+    } else if (state.local.lastStatus === 'unconfigured') {
+      setStatusDot('warn', state.local.lastMessage);
+    }
+  }
+
+  let products = state?.tab?.products || [];
+  // Ask active tab directly if background hasn't recorded it yet
+  if (products.length === 0 && activeTabId) {
+    try {
+      const live = await chrome.tabs.sendMessage(activeTabId, { type: 'HAGGLE_EXTRACT_NOW' });
+      if (live?.ok && Array.isArray(live.products)) {
+        products = live.products;
+      }
+    } catch {}
+  }
+  renderDetected(products);
+
+  if (currentServerUrl) {
+    refreshServerStats(currentServerUrl).catch(() => {});
+  }
+}
+
+syncNowBtn.addEventListener('click', async () => {
+  if (!activeTabId) return;
+  syncNowBtn.disabled = true;
+  showFeedback('Syncing verified product data...');
+
+  try {
+    let products = currentProducts;
+    if (products.length === 0) {
+      const live = await chrome.tabs.sendMessage(activeTabId, { type: 'HAGGLE_EXTRACT_NOW' }).catch(() => null);
+      if (live?.ok && Array.isArray(live.products)) {
+        products = live.products;
+        renderDetected(products);
+      }
+    }
+    const res = await chrome.runtime.sendMessage({
+      type: 'HAGGLE_SYNC_MANUAL',
+      tabId: activeTabId,
+      products
+    });
+
+    if (res?.ok) {
+      setStatusDot('ok', 'Synced');
+      showFeedback(`Synced ${res.accepted ?? 0} verified listing${res.accepted === 1 ? '' : 's'} to Haggle.`, 'ok');
+      const state = await chrome.runtime.sendMessage({ type: 'HAGGLE_GET_TAB_STATE', tabId: activeTabId });
+      totalSyncedVal.textContent = String(state?.local?.totalSynced || 0);
+      await refreshServerStats(currentServerUrl);
+    } else {
+      setStatusDot(res?.status === 'unconfigured' ? 'warn' : 'err', res?.error || 'Sync failed');
+      showFeedback(res?.error || 'Could not sync this page.', 'err');
+      if (res?.status === 'unconfigured') settingsPanel.open = true;
+    }
+  } finally {
+    syncNowBtn.disabled = currentProducts.length === 0;
+  }
+});
+
+compareBtn.addEventListener('click', () => {
+  const first = currentProducts[0];
+  if (!first?.name || !currentServerUrl) return;
+  const url = `${currentServerUrl.replace(/\/+$/, '')}/#/search/${encodeURIComponent(first.name)}`;
+  chrome.tabs.create({ url });
+});
+
+openAppBtn.addEventListener('click', () => {
+  const target = (serverUrlInput.value || currentServerUrl || '').trim().replace(/\/+$/, '');
+  if (target) chrome.tabs.create({ url: target });
+});
+
+settingsForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, '');
+  const ingestToken = ingestTokenInput.value.trim();
+  const autoSync = autoSyncCheckbox.checked;
+
+  if (!serverUrl) return;
+  try {
+    const parsed = new URL(serverUrl);
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      showFeedback('Server URL must start with https:// or http://', 'err');
+      return;
+    }
+    // Request optional host permission for custom server domains
+    const originPattern = `${parsed.origin}/*`;
+    const granted = await chrome.permissions.contains({ origins: [originPattern] });
+    if (!granted) {
+      await chrome.permissions.request({ origins: [originPattern] }).catch(() => false);
+    }
+  } catch {
+    showFeedback('Enter a valid Haggle server URL.', 'err');
+    return;
+  }
+
+  await chrome.storage.sync.set({ serverUrl, ingestToken, autoSync });
+  currentServerUrl = serverUrl;
+
+  const check = await refreshServerStats(serverUrl);
+  if (check.ok && check.stats) {
+    setStatusDot(ingestToken ? 'ok' : 'warn', ingestToken ? 'Connected' : 'Add token to sync');
+    showFeedback(
+      ingestToken
+        ? `Connected! Haggle catalog currently holds ${check.stats.totalProducts} verified listings.`
+        : `Connected to Haggle (${check.stats.totalProducts} listings), but add your token to enable syncing.`,
+      'ok'
+    );
+  } else {
+    setStatusDot('err', 'Connection failed');
+    const is404 = /\b404\b/.test(check.error || '');
+    showFeedback(
+      is404
+        ? 'Server is online, but missing the new catalog API (HTTP 404). Push/deploy the latest Haggle code to Render, then retry.'
+        : (check.error || 'Saved settings, but could not reach Haggle server at that URL.'),
+      'err'
+    );
+  }
+});
+
+init().catch(() => {
+  showFeedback('Open a supported retailer tab to begin.', 'neutral');
+});

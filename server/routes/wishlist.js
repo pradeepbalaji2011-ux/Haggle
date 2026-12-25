@@ -25,8 +25,12 @@ router.get('/', requireAuth, async (req, res) => {
 router.post('/add', requireAuth, async (req, res) => {
   try {
     const { product } = req.body || {};
-    if (!product || (!product.id && !product.productId)) {
+    if (!product || typeof product !== 'object' || Array.isArray(product)) {
       return res.status(400).json({ error: 'Valid product data is required' });
+    }
+    const rawId = product.id ?? product.productId;
+    if ((typeof rawId !== 'string' && typeof rawId !== 'number') || !String(rawId).trim() || String(rawId).trim().length > 160) {
+      return res.status(400).json({ error: 'Valid product ID is required' });
     }
 
     const updated = await addWishlistItem(req.userId, product);
@@ -40,8 +44,8 @@ router.post('/add', requireAuth, async (req, res) => {
 // DELETE /api/wishlist/remove/:id — remove product from wishlist
 router.delete('/remove/:id', requireAuth, async (req, res) => {
   try {
-    const productId = req.params.id;
-    if (!productId) {
+    const productId = String(req.params.id || '').trim();
+    if (!productId || productId.length > 160) {
       return res.status(400).json({ error: 'Product ID is required' });
     }
 
