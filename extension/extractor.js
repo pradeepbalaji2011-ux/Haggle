@@ -450,6 +450,161 @@
     return [];
   }
 
+  const BADGE_HOST_ID = 'haggle-inline-compare-host';
+  let dismissedHref = null;
+  let lastComparedKey = null;
+
+  function formatINR(num) {
+    const n = Number(num);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    return '₹' + Math.round(n).toLocaleString('en-IN');
+  }
+
+  function removeInlineBadge() {
+    try {
+      const existing = document.getElementById(BADGE_HOST_ID);
+      if (existing) existing.remove();
+    } catch {}
+  }
+
+  function safeExternalHref(rawUrl) {
+    if (typeof rawUrl !== 'string') return '';
+    try {
+      const parsed = new URL(rawUrl.trim());
+      return (parsed.protocol === 'https:' || parsed.protocol === 'http:') ? parsed.toString() : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function renderInlineBadge(data) {
+    if (dismissedHref === window.location.href) return;
+    if (!data || !data.ok || data.disabled || !data.bestOffer || Number(data.matchCount) <= 0) {
+      removeInlineBadge();
+      return;
+    }
+
+    removeInlineBadge();
+
+    const host = document.createElement('div');
+    host.id = BADGE_HOST_ID;
+    host.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483640;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;';
+
+    const shadow = host.attachShadow({ mode: 'closed' });
+    const style = document.createElement('style');
+    style.textContent = [
+      ':host { all: initial; }',
+      '.card { width: 272px; background: #FFFFFF; color: #0F172A; border: 1px solid #CBD5E1; border-radius: 12px; box-shadow: 0 10px 28px rgba(15,23,42,0.14); padding: 12px 14px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; box-sizing: border-box; }',
+      '.head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }',
+      '.brand { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #0F52BA; }',
+      '.dot { width: 7px; height: 7px; border-radius: 50%; background: #0F52BA; display: inline-block; }',
+      '.close { border: none; background: transparent; color: #64748B; font-size: 16px; line-height: 1; cursor: pointer; padding: 2px 4px; border-radius: 4px; }',
+      '.close:hover { background: #F1F5F9; color: #0F172A; }',
+      '.headline { font-size: 14px; font-weight: 700; color: #0F172A; margin: 0 0 2px; }',
+      '.headline.saving { color: #047857; }',
+      '.sub { font-size: 12px; color: #475569; margin: 0 0 10px; line-height: 1.35; }',
+      '.actions { display: flex; gap: 8px; }',
+      '.btn { flex: 1; text-align: center; text-decoration: none; font-size: 12px; font-weight: 600; padding: 7px 10px; border-radius: 7px; border: 1px solid transparent; box-sizing: border-box; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }',
+      '.btn-primary { background: #0F52BA; color: #FFFFFF; }',
+      '.btn-primary.saving { background: #047857; }',
+      '.btn-secondary { background: #FFFFFF; color: #0F172A; border-color: #CBD5E1; }'
+    ].join('\n');
+
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.setAttribute('role', 'status');
+
+    const head = document.createElement('div');
+    head.className = 'head';
+
+    const brand = document.createElement('span');
+    brand.className = 'brand';
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    brand.append(dot, document.createTextNode('Haggle Compare'));
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'close';
+    closeBtn.setAttribute('aria-label', 'Dismiss Haggle price badge');
+    closeBtn.textContent = '\u00d7';
+    closeBtn.addEventListener('click', () => {
+      dismissedHref = window.location.href;
+      removeInlineBadge();
+    });
+
+    head.append(brand, closeBtn);
+
+    const isCheaper = Boolean(data.isCheaperElsewhere && data.savings > 0);
+    const headline = document.createElement('div');
+    headline.className = 'headline' + (isCheaper ? ' saving' : '');
+    headline.textContent = isCheaper
+      ? `Save ${formatINR(data.savings)} on ${data.bestOffer.store}`
+      : 'Lowest verified price here';
+
+    const sub = document.createElement('div');
+    sub.className = 'sub';
+    const bestPriceStr = formatINR(data.bestOffer.price);
+    sub.textContent = isCheaper
+      ? `${bestPriceStr} at ${data.bestOffer.store} (${data.matchCount} other store${data.matchCount === 1 ? '' : 's'} checked).`
+      : `Compared with ${data.matchCount} other store${data.matchCount === 1 ? '' : 's'} (next best ${bestPriceStr} on ${data.bestOffer.store}).`;
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+
+    const offerUrl = safeExternalHref(data.bestOffer.buyUrl);
+    if (isCheaper && offerUrl) {
+      const viewBtn = document.createElement('a');
+      viewBtn.className = 'btn btn-primary saving';
+      viewBtn.href = offerUrl;
+      viewBtn.target = '_blank';
+      viewBtn.rel = 'noopener noreferrer';
+      viewBtn.textContent = `View ${data.bestOffer.store}`;
+      actions.appendChild(viewBtn);
+    }
+
+    const baseHaggleUrl = safeExternalHref(data.serverUrl);
+    if (baseHaggleUrl) {
+      const cmpBtn = document.createElement('a');
+      cmpBtn.className = isCheaper && offerUrl ? 'btn btn-secondary' : 'btn btn-primary';
+      cmpBtn.href = `${baseHaggleUrl.replace(/\/+$/, '')}/#/search/${encodeURIComponent(data.query || '')}`;
+      cmpBtn.target = '_blank';
+      cmpBtn.rel = 'noopener noreferrer';
+      cmpBtn.textContent = 'Compare all';
+      actions.appendChild(cmpBtn);
+    }
+
+    card.append(head, headline, sub, actions);
+    shadow.append(style, card);
+    document.body.appendChild(host);
+  }
+
+  function maybeCheckInlineComparison(products) {
+    const platform = detectPlatform(window.location.hostname);
+    if (!platform || !Array.isArray(products) || products.length !== 1) return;
+    const item = products[0];
+    if (!item || !item.name || !item.price) return;
+    if (dismissedHref === window.location.href) return;
+    // Only show inline comparison badge on individual product pages
+    if (!isRealProductUrl(window.location.href, platform.id)) return;
+
+    const key = `${platform.id}|${item.name.toLowerCase()}|${Math.round(item.price)}`;
+    if (key === lastComparedKey) return;
+    lastComparedKey = key;
+
+    try {
+      chrome.runtime.sendMessage({
+        type: 'HAGGLE_COMPARE_CURRENT',
+        query: item.name,
+        price: item.price,
+        platformId: platform.id
+      }, (resp) => {
+        if (chrome.runtime.lastError) return;
+        renderInlineBadge(resp);
+      });
+    } catch {}
+  }
+
   function emitDetected(force = false) {
     const products = extractProducts();
     if (products.length > 0 || force) {
@@ -461,6 +616,7 @@
           force
         });
       } catch {}
+      maybeCheckInlineComparison(products);
     }
     return products;
   }
@@ -483,6 +639,9 @@
   setInterval(() => {
     if (window.location.href !== lastHref) {
       lastHref = window.location.href;
+      lastComparedKey = null;
+      dismissedHref = null;
+      removeInlineBadge();
       setTimeout(() => emitDetected(false), 2000);
       setTimeout(() => emitDetected(false), 4500);
     }

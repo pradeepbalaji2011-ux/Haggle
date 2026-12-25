@@ -9451,3 +9451,155 @@ h1, h2, h3, h4 {
   }
 }
 
+/* ---------- Dedicated Cross-Store Deals Page (#/deals) ---------- */
+.deals-hero-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 20px;
+  padding: 24px 28px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 14px);
+  margin-bottom: 18px;
+}
+
+.deals-subtitle {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+}
+
+.deals-kpi-row {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.deals-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.deals-kpi-val {
+  font-family: var(--font-mono, 'IBM Plex Mono', monospace);
+  font-size: 1.35rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-main);
+}
+
+.deals-kpi-lbl {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.deals-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.deals-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.deals-tab-btn {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.deals-tab-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-main);
+}
+
+.deals-tab-btn.active {
+  background: var(--hg-accent, #0F52BA);
+  border-color: var(--hg-accent, #0F52BA);
+  color: #FFFFFF;
+}
+
+.deals-filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.deals-result-count {
+  font-family: var(--font-mono, 'IBM Plex Mono', monospace);
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.deals-select {
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-size: 0.84rem;
+}
+
+.deals-card-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deals-drop-note {
+  font-family: var(--font-mono, 'IBM Plex Mono', monospace);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #047857;
+  background: rgba(4, 120, 87, 0.08);
+  border: 1px solid rgba(4, 120, 87, 0.2);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.deals-empty-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  align-items: center;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.deals-link-btn {
+  padding: 9px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-main);
+  text-decoration: none;
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+
+@media (max-width: 640px) {
+  .deals-hero-card {
+    padding: 18px;
+  }
+  .deals-kpi-row {
+    gap: 16px;
+  }
+}
+

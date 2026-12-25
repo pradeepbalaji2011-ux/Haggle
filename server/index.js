@@ -18,7 +18,7 @@ import { ensureDataDirectory } from './users.js';
 import { startTrendingUpdater } from './chatbot/trending-updater.js';
 import { startPriceScheduler } from './chatbot/scheduler.js';
 import { isMailerConfigured } from './mailer.js';
-import { getPriceHistoryStats } from './db.js';
+import { getPriceHistoryStats, hydratePriceHistoryFromRemote } from './db.js';
 import { getCatalogStats, upsertCatalogProducts, hydrateCatalogFromRemote } from './catalog.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -282,8 +282,9 @@ async function startServer() {
     ensureDataDirectory();
     console.log('✓ Haggle database and storage initialized.');
 
-    // Hydrate catalog from optional remote Upstash Redis snapshot before warm-up
+    // Hydrate catalog & price history from optional remote Upstash Redis snapshot before warm-up
     await hydrateCatalogFromRemote().catch(() => {});
+    await hydratePriceHistoryFromRemote().catch(() => {});
 
     // Start background trending & price tracker scheduler
     startTrendingUpdater();

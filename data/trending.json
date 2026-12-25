@@ -1,122 +1,130 @@
 {
-  "updatedAt": "2026-12-25T13:42:36.955Z",
+  "updatedAt": "2026-12-25T14:41:53.556Z",
   "trending": [
     {
       "name": "iPhone 16"
     },
     {
-      "name": "Samsung Galaxy S24"
-    },
-    {
-      "name": "boAt Airdopes 141"
-    },
-    {
-      "name": "MacBook Air M2"
+      "name": "Samsung Galaxy S25"
     },
     {
       "name": "Sony WH-1000XM5"
     },
     {
-      "name": "OnePlus 12R"
-    },
-    {
-      "name": "Redmi Note 13"
+      "name": "MacBook Air M3"
     },
     {
       "name": "Smart TV 55 inch"
+    },
+    {
+      "name": "OnePlus 12"
+    },
+    {
+      "name": "boAt Airdopes 141"
+    },
+    {
+      "name": "Realme Narzo 70"
+    },
+    {
+      "name": "iPad Air M2"
+    },
+    {
+      "name": "Xiaomi 14 Civi"
     }
   ],
   "biggestDrops": [
     {
-      "name": "Jmax MINI",
-      "price": 799,
-      "oldPrice": 1190,
-      "drop": 391,
-      "dropPercent": 33,
+      "name": "Redmi Note 13 5G (Stealth Black, 6GB RAM, 128GB Storage) Without Offer",
+      "price": 14729,
+      "oldPrice": 27590,
+      "drop": 12861,
+      "dropPercent": 47,
       "store": "Flipkart"
     },
     {
-      "name": "OnePlus 12R (Cool Blue, 256 GB)",
-      "price": 35290,
-      "oldPrice": 45990,
-      "drop": 10700,
-      "dropPercent": 23,
+      "name": "nike sb alleyoop skateboard shoes unisex",
+      "price": 3297,
+      "oldPrice": 4871,
+      "drop": 1574,
+      "dropPercent": 32,
+      "store": "Flipkart"
+    },
+    {
+      "name": "nike run defy running shoes men",
+      "price": 2397,
+      "oldPrice": 3196,
+      "drop": 799,
+      "dropPercent": 25,
+      "store": "Flipkart"
+    },
+    {
+      "name": "Mens Downshifter 14 Running Shoes",
+      "price": 3916,
+      "oldPrice": 4895,
+      "drop": 979,
+      "dropPercent": 20,
+      "store": "Amazon India"
+    },
+    {
+      "name": "boAt Airdopes 219, 40 Hours Battery, Best in Segment for Calling Bluetooth",
+      "price": 999,
+      "oldPrice": 1159,
+      "drop": 160,
+      "dropPercent": 14,
+      "store": "Flipkart"
+    },
+    {
+      "name": "boAt Airdopes 101v2, Flex Fit Tips, 13mm Drivers Bluetooth",
+      "price": 899,
+      "oldPrice": 999,
+      "drop": 100,
+      "dropPercent": 10,
+      "store": "Flipkart"
+    },
+    {
+      "name": "SONY WH-1000XM5 Wireless Noise Cancellation with AI Noise Reduction Bluetooth",
+      "price": 23499,
+      "oldPrice": 25989,
+      "drop": 2490,
+      "dropPercent": 10,
+      "store": "Flipkart"
+    },
+    {
+      "name": "Ai+ Nova 2 Power 5G (Blue Fusion, 128 GB)",
+      "price": 17999,
+      "oldPrice": 19999,
+      "drop": 2000,
+      "dropPercent": 10,
       "store": "Flipkart"
     },
     {
       "name": "boAt Airdopes Alpha,35H Battery, 13mm Drivers,ENx, App Support Bluetooth",
       "price": 999,
-      "oldPrice": 1299,
-      "drop": 300,
-      "dropPercent": 23,
-      "store": "Flipkart"
-    },
-    {
-      "name": "nike sb heritage vulc skateboard shoes unisex",
-      "price": 3297,
-      "oldPrice": 4121,
-      "drop": 824,
-      "dropPercent": 20,
-      "store": "Shopsy"
-    },
-    {
-      "name": "boAt Airdopes 141 Gen 2, 4 Mics ENx Tech,48H Battery,ASAP Charge,Low Latency,BT v5.4 Bluetooth",
-      "price": 1099,
-      "oldPrice": 1299,
-      "drop": 200,
-      "dropPercent": 15,
-      "store": "Shopsy"
-    },
-    {
-      "name": "boAt Airdopes 212,Translucent Lid, 50H Battery,ENx Tech, App Support Bluetooth",
-      "price": 899,
-      "oldPrice": 1059,
-      "drop": 160,
-      "dropPercent": 15,
-      "store": "Shopsy"
-    },
-    {
-      "name": "clymb cosko lace up walking outdoor waterproof running shoes men",
-      "price": 498,
-      "oldPrice": 581,
-      "drop": 83,
-      "dropPercent": 14,
-      "store": "Flipkart"
-    },
-    {
-      "name": "boAt Airdopes Prime Supreme,Spatial Audio,60H Battery,Quad Mic,ENx,ASAP Charge,BTv6.1 Bluetooth",
-      "price": 1499,
-      "oldPrice": 1699,
-      "drop": 200,
-      "dropPercent": 12,
-      "store": "Shopsy"
-    },
-    {
-      "name": "boAt Airdopes 161/163,ASAP Charge, 40 Hours Battery Bluetooth",
-      "price": 899,
-      "oldPrice": 999,
+      "oldPrice": 1099,
       "drop": 100,
-      "dropPercent": 10,
+      "dropPercent": 9,
       "store": "Shopsy"
     },
     {
-      "name": "Pine Kids Marvel Casual Shoes With Velcro Closure & Captain America Print - Blue",
-      "price": 1119.2,
-      "oldPrice": 1199.2,
-      "drop": 80,
-      "dropPercent": 7,
-      "store": "FirstCry"
+      "name": "TCL P6L 138 cm (55 inch) Ultra HD (4K) LED Smart Google TV 2026 Edition with MEMC Dolby Vision-Atmos A...",
+      "price": 29999,
+      "oldPrice": 32999,
+      "drop": 3000,
+      "dropPercent": 9,
+      "store": "Flipkart"
     }
   ],
   "mostWishlisted": [],
   "recentSearches": [
     "iPhone 16",
-    "Samsung Galaxy S24",
-    "boAt Airdopes 141",
-    "MacBook Air M2",
+    "Samsung Galaxy S25",
     "Sony WH-1000XM5",
-    "OnePlus 12R",
-    "Redmi Note 13",
-    "Smart TV 55 inch"
+    "MacBook Air M3",
+    "Smart TV 55 inch",
+    "OnePlus 12",
+    "boAt Airdopes 141",
+    "Realme Narzo 70",
+    "iPad Air M2",
+    "Xiaomi 14 Civi"
   ]
 }

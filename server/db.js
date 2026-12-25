@@ -29,11 +29,66 @@ const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 const PRICES_FILE = path.join(DATA_DIR, 'price_history.json');
 const MAX_PRICE_RECORDS = 5000;
 const DEDUPE_WINDOW_MS = 30 * 60 * 1000; // Suppress identical (product_key, store, price) within 30m
+const REMOTE_PUSH_MIN_INTERVAL_MS = 10000;
 
 let pricesCache = null;
 let flushTimer = null;
 let writeQueue = Promise.resolve();
 let dirty = false;
+
+// Optional remote persistence (reuses Upstash Redis REST env vars from catalog sync)
+let remoteConfigOverride = null;
+let remoteLastPushMs = 0;
+let remotePushTimer = null;
+let remotePushQueue = Promise.resolve();
+let remoteWarned = false;
+let remoteLastSyncedAt = null;
+
+export function setPriceHistoryRemoteForTests(cfg) {
+  remoteConfigOverride = cfg || null;
+  remoteLastPushMs = 0;
+  remoteWarned = false;
+  remoteLastSyncedAt = null;
+  if (remotePushTimer) {
+    clearTimeout(remotePushTimer);
+    remotePushTimer = null;
+  }
+}
+
+function getRemoteConfig() {
+  const source = remoteConfigOverride || {
+    url: process.env.UPSTASH_REDIS_REST_URL,
+    token: process.env.UPSTASH_REDIS_REST_TOKEN,
+    key: process.env.PRICE_HISTORY_REMOTE_KEY || 'haggle:price_history:v1',
+    fetchFn: globalThis.fetch
+  };
+  const rawUrl = String(source.url || '').trim().replace(/\/+$/, '');
+  const token = String(source.token || '').trim();
+  const key = String(source.key || 'haggle:price_history:v1').replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 120) || 'haggle:price_history:v1';
+  if (!rawUrl || !token || typeof source.fetchFn !== 'function') return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+    return { url: parsed.origin + parsed.pathname.replace(/\/+$/, ''), token, key, fetchFn: source.fetchFn };
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeHttpUrl(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().slice(0, 2048);
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password) {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 function ensureDataFiles() {
   if (!existsSync(DATA_DIR)) {
@@ -74,6 +129,145 @@ function readPrices() {
   }
 }
 
+async function pushPricesToRemote(snapshotJson) {
+  const remote = getRemoteConfig();
+  if (!remote) return false;
+
+  remotePushQueue = remotePushQueue.then(async () => {
+    try {
+      const res = await remote.fetchFn(remote.url, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${remote.token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(['SET', remote.key, snapshotJson]),
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined
+      });
+      if (!res.ok) {
+        if (!remoteWarned) {
+          remoteWarned = true;
+          console.warn(`[db.js] Remote price history push returned HTTP ${res.status}.`);
+        }
+        return false;
+      }
+      remoteLastPushMs = Date.now();
+      remoteLastSyncedAt = new Date(remoteLastPushMs).toISOString();
+      remoteWarned = false;
+      return true;
+    } catch (err) {
+      if (!remoteWarned) {
+        remoteWarned = true;
+        console.warn('[db.js] Remote price history push failed:', err?.message || err);
+      }
+      return false;
+    }
+  });
+  return remotePushQueue;
+}
+
+function scheduleRemotePush() {
+  if (!getRemoteConfig() || pricesCache === null) return;
+  const elapsed = Date.now() - remoteLastPushMs;
+  if (elapsed >= REMOTE_PUSH_MIN_INTERVAL_MS && !remotePushTimer) {
+    pushPricesToRemote(JSON.stringify(pricesCache.slice(-MAX_PRICE_RECORDS))).catch(() => {});
+    return;
+  }
+  if (remotePushTimer) return;
+  const waitMs = Math.max(500, REMOTE_PUSH_MIN_INTERVAL_MS - elapsed);
+  remotePushTimer = setTimeout(() => {
+    remotePushTimer = null;
+    if (pricesCache === null) return;
+    pushPricesToRemote(JSON.stringify(pricesCache.slice(-MAX_PRICE_RECORDS))).catch(() => {});
+  }, waitMs);
+  if (remotePushTimer.unref) remotePushTimer.unref();
+}
+
+/**
+ * Hydrates price_history.json from remote Upstash Redis snapshot on startup.
+ * Deduplicates by (product_key, store, price, recorded_at) and sorts chronologically.
+ */
+export async function hydratePriceHistoryFromRemote() {
+  const remote = getRemoteConfig();
+  if (!remote) return { ok: false, configured: false, added: 0 };
+
+  const prices = readPrices();
+  try {
+    const res = await remote.fetchFn(remote.url, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${remote.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', remote.key]),
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined
+    });
+    if (!res.ok) {
+      console.warn(`[db.js] Remote price history hydrate returned HTTP ${res.status}.`);
+      return { ok: false, configured: true, error: `HTTP ${res.status}`, added: 0 };
+    }
+    const payload = await res.json().catch(() => null);
+    const rawStr = payload && typeof payload.result === 'string' ? payload.result : null;
+    if (!rawStr) {
+      if (prices.length > 0) {
+        await pushPricesToRemote(JSON.stringify(prices.slice(-MAX_PRICE_RECORDS)));
+      }
+      return { ok: true, configured: true, added: 0, seededRemote: prices.length > 0 };
+    }
+
+    const remoteRows = JSON.parse(rawStr);
+    if (!Array.isArray(remoteRows)) {
+      return { ok: false, configured: true, error: 'Remote price history is not an array', added: 0 };
+    }
+
+    const seen = new Set(
+      prices.map(p => `${p.product_key || ''}|${String(p.store || '').toLowerCase()}|${p.price}|${p.recorded_at || ''}`)
+    );
+    let added = 0;
+    for (const row of remoteRows) {
+      if (!row || !Number.isFinite(Number(row.price)) || Number(row.price) <= 0 || !row.name) continue;
+      const cleanStr = (v) => String(v || '').replace(/\uFFFD/g, '').replace(/[\u0000-\u001F\u007F]/g, '').trim();
+      const name = cleanStr(row.name);
+      const store = cleanStr(row.store || 'Retailer') || 'Retailer';
+      const productKey = cleanStr(row.product_key) || normalizeProductKey(name);
+      const price = Number(row.price);
+      const recordedAt = typeof row.recorded_at === 'string' && Number.isFinite(Date.parse(row.recorded_at))
+        ? new Date(row.recorded_at).toISOString()
+        : new Date().toISOString();
+      const sig = `${productKey}|${store.toLowerCase()}|${price}|${recordedAt}`;
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      prices.push({
+        product_id: row.product_id ? cleanStr(row.product_id).slice(0, 140) : null,
+        platform_id: row.platform_id ? cleanStr(row.platform_id).toLowerCase().slice(0, 40) : null,
+        buy_url: sanitizeHttpUrl(row.buy_url),
+        product_key: productKey,
+        name,
+        store,
+        price,
+        currency: row.currency || 'INR',
+        recorded_at: recordedAt
+      });
+      added++;
+    }
+
+    remoteLastSyncedAt = new Date().toISOString();
+    remoteLastPushMs = Date.now();
+    if (added > 0) {
+      prices.sort((a, b) => Date.parse(a.recorded_at || '') - Date.parse(b.recorded_at || ''));
+      if (prices.length > MAX_PRICE_RECORDS) {
+        prices.splice(0, prices.length - MAX_PRICE_RECORDS);
+      }
+      scheduleFlush();
+      console.info(`[db.js] Hydrated ${added} price history point(s) from remote store.`);
+    }
+    return { ok: true, configured: true, added, total: prices.length };
+  } catch (err) {
+    console.warn('[db.js] Remote price history hydrate failed:', err?.message || err);
+    return { ok: false, configured: true, error: err?.message || 'network_error', added: 0 };
+  }
+}
+
 async function flushPricesAsync() {
   if (!dirty || pricesCache === null) return;
   dirty = false;
@@ -102,7 +296,8 @@ async function flushPricesAsync() {
     }
   });
 
-  return writeQueue;
+  await writeQueue;
+  scheduleRemotePush();
 }
 
 function scheduleFlush() {
@@ -207,8 +402,12 @@ export async function recordPrices(products = []) {
       continue;
     }
 
+    const rawPid = item.productId || item.id || null;
+    const rawPlatformId = item.platformId ? cleanText(item.platformId).toLowerCase().slice(0, 40) : null;
     prices.push({
-      product_id: item.productId ? String(item.productId) : null,
+      product_id: rawPid ? cleanText(rawPid).slice(0, 140) : null,
+      platform_id: rawPlatformId || null,
+      buy_url: sanitizeHttpUrl(item.buyUrl || item.url),
       product_key: productKey,
       name: cleanName,
       store: storeName,
@@ -291,7 +490,7 @@ const VARIANT_MODIFIERS = new Set([
   'pro', 'max', 'plus', 'ultra', 'mini', 'lite', 'fe', 'air', 'se', 'neo', 'edge', 'fold', 'flip'
 ]);
 
-function isVariantCompatible(keyA = '', keyB = '') {
+export function isVariantCompatible(keyA = '', keyB = '') {
   if (!keyA || !keyB) return false;
   if (keyA === keyB) return true;
 

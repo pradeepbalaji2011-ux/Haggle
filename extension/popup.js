@@ -15,6 +15,7 @@ const settingsForm = document.getElementById('settingsForm');
 const serverUrlInput = document.getElementById('serverUrlInput');
 const ingestTokenInput = document.getElementById('ingestTokenInput');
 const autoSyncCheckbox = document.getElementById('autoSyncCheckbox');
+const showInlineBadgeCheckbox = document.getElementById('showInlineBadgeCheckbox');
 const openAppBtn = document.getElementById('openAppBtn');
 const backupCatalogBtn = document.getElementById('backupCatalogBtn');
 const restoreCatalogBtn = document.getElementById('restoreCatalogBtn');
@@ -105,6 +106,7 @@ async function init() {
     serverUrlInput.value = state.config.serverUrl;
     ingestTokenInput.value = state.config.ingestToken;
     autoSyncCheckbox.checked = Boolean(state.config.autoSync);
+    if (showInlineBadgeCheckbox) showInlineBadgeCheckbox.checked = state.config.showInlineBadge !== false;
     if (!state.config.ingestToken) {
       settingsPanel.open = true;
       setStatusDot('warn', 'Token not configured');
@@ -170,10 +172,13 @@ syncNowBtn.addEventListener('click', async () => {
 
     if (res?.ok) {
       setStatusDot('ok', 'Synced');
-      showFeedback(`Synced ${res.accepted ?? 0} verified listing${res.accepted === 1 ? '' : 's'} to Haggle.`, 'ok');
+      const extras = [];
+      if (res.pricePointsRecorded > 0) extras.push(`${res.pricePointsRecorded} price pt${res.pricePointsRecorded === 1 ? '' : 's'}`);
+      if (res.alertsTriggered > 0) extras.push(`${res.alertsTriggered} alert${res.alertsTriggered === 1 ? '' : 's'} sent`);
+      showFeedback(`Synced ${res.accepted ?? 0} verified listing${res.accepted === 1 ? '' : 's'}${extras.length ? ` (${extras.join(', ')})` : ''}.`, 'ok');
       const state = await chrome.runtime.sendMessage({ type: 'HAGGLE_GET_TAB_STATE', tabId: activeTabId });
       totalSyncedVal.textContent = String(state?.local?.totalSynced || 0);
-      await refreshServerStats(currentServerUrl);
+      await refreshServerStats(currentServerUrl, ingestTokenInput.value.trim());
     } else {
       setStatusDot(res?.status === 'unconfigured' ? 'warn' : 'err', res?.error || 'Sync failed');
       showFeedback(res?.error || 'Could not sync this page.', 'err');
@@ -201,6 +206,7 @@ settingsForm.addEventListener('submit', async (e) => {
   const serverUrl = serverUrlInput.value.trim().replace(/\/+$/, '');
   const ingestToken = ingestTokenInput.value.trim();
   const autoSync = autoSyncCheckbox.checked;
+  const showInlineBadge = showInlineBadgeCheckbox ? showInlineBadgeCheckbox.checked : true;
 
   if (!serverUrl) return;
   try {
@@ -220,7 +226,7 @@ settingsForm.addEventListener('submit', async (e) => {
     return;
   }
 
-  await chrome.storage.sync.set({ serverUrl, ingestToken, autoSync });
+  await chrome.storage.sync.set({ serverUrl, ingestToken, autoSync, showInlineBadge });
   currentServerUrl = serverUrl;
 
   const check = await refreshServerStats(serverUrl, ingestToken);

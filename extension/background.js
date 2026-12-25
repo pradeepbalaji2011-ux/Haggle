@@ -11,16 +11,21 @@ const DEDUPE_WINDOW_MS = 15 * 60 * 1000;
 const recentlySent = new Map(); // key -> timestamp
 const tabProducts = new Map(); // tabId -> { products, pageUrl, updatedAt }
 
+const compareCache = new Map(); // key -> { ts, data }
+const COMPARE_CACHE_TTL_MS = 5 * 60 * 1000;
+
 async function getConfig() {
   const data = await chrome.storage.sync.get({
     serverUrl: DEFAULT_SERVER_URL,
     ingestToken: '',
-    autoSync: true
+    autoSync: true,
+    showInlineBadge: true
   });
   return {
     serverUrl: String(data.serverUrl || DEFAULT_SERVER_URL).trim().replace(/\/+$/, ''),
     ingestToken: String(data.ingestToken || '').trim(),
-    autoSync: data.autoSync !== false
+    autoSync: data.autoSync !== false,
+    showInlineBadge: data.showInlineBadge !== false
   };
 }
 
@@ -99,6 +104,8 @@ async function syncProducts(products, source = 'extension', force = false) {
 
     const state = await getLocalState();
     const accepted = Number(body.accepted || 0);
+    const pricePointsRecorded = Number(body.pricePointsRecorded || 0);
+    const alertsTriggered = Number(body.alertsTriggered || 0);
     const updatedRecent = [
       ...toSend.slice(0, 10).map(p => ({
         name: p.name,
@@ -111,14 +118,19 @@ async function syncProducts(products, source = 'extension', force = false) {
       ...(Array.isArray(state.recentItems) ? state.recentItems : [])
     ].slice(0, 20);
 
+    const extras = [];
+    if (pricePointsRecorded > 0) extras.push(`${pricePointsRecorded} price point${pricePointsRecorded === 1 ? '' : 's'} logged`);
+    if (alertsTriggered > 0) extras.push(`${alertsTriggered} alert email${alertsTriggered === 1 ? '' : 's'} sent`);
+    const summaryMsg = `Synced ${accepted} verified listing${accepted === 1 ? '' : 's'}${extras.length ? ` (${extras.join(', ')})` : ''}.`;
+
     await chrome.storage.local.set({
       totalSynced: (Number(state.totalSynced) || 0) + accepted,
       recentItems: updatedRecent,
       lastStatus: 'synced',
-      lastMessage: `Synced ${accepted} verified listing${accepted === 1 ? '' : 's'} to Haggle.`
+      lastMessage: summaryMsg
     });
 
-    return { ok: true, accepted, received: toSend.length };
+    return { ok: true, accepted, received: toSend.length, pricePointsRecorded, alertsTriggered };
   } catch (err) {
     const errMsg = err?.message || 'Network error reaching Haggle server.';
     await chrome.storage.local.set({
@@ -229,6 +241,48 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: true, stats: data, ingestStatus });
       } catch (err) {
         sendResponse({ ok: false, error: err?.message || 'Could not reach server.' });
+      }
+    })();
+    return true;
+  }
+
+  if (msg?.type === 'HAGGLE_COMPARE_CURRENT') {
+    (async () => {
+      const config = await getConfig();
+      if (!config.showInlineBadge) {
+        sendResponse({ ok: true, disabled: true });
+        return;
+      }
+      const query = String(msg.query || '').trim().slice(0, 200);
+      const price = Number(msg.price);
+      const platformId = String(msg.platformId || '').trim().toLowerCase();
+      if (!query || !config.serverUrl) {
+        sendResponse({ ok: false, error: 'Missing query or server URL' });
+        return;
+      }
+
+      const cacheKey = `${config.serverUrl}|${platformId}|${query.toLowerCase()}|${Number.isFinite(price) && price > 0 ? Math.round(price) : ''}`;
+      const hit = compareCache.get(cacheKey);
+      if (hit && (Date.now() - hit.ts) < COMPARE_CACHE_TTL_MS) {
+        sendResponse({ ok: true, serverUrl: config.serverUrl, ...hit.data });
+        return;
+      }
+
+      try {
+        const params = new URLSearchParams({ q: query });
+        if (Number.isFinite(price) && price > 0) params.set('price', String(price));
+        if (platformId) params.set('platformId', platformId);
+        const r = await fetch(`${config.serverUrl}/api/products/compare?${params.toString()}`);
+        const data = await r.json().catch(() => null);
+        if (!r.ok || !data?.ok) {
+          sendResponse({ ok: false, error: `HTTP ${r.status}` });
+          return;
+        }
+        if (compareCache.size > 100) compareCache.clear();
+        compareCache.set(cacheKey, { ts: Date.now(), data });
+        sendResponse({ ok: true, serverUrl: config.serverUrl, ...data });
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || 'Compare request failed' });
       }
     })();
     return true;

@@ -7,10 +7,14 @@
  * Never returns hardcoded fake/placeholder prices.
  */
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { searchShopping } from './providers/hybrid.js';
-import { filterRelevantProducts } from './relevance.js';
+import { filterRelevantProducts, queryHasAccessory, isProductAccessory } from './relevance.js';
 import { deduplicateProducts } from './dedupe.js';
 import { validateAndCleanBuyUrl } from './links.js';
+import { exportCatalogEntries } from './catalog.js';
+import { resolveDataDir } from './data-dir.js';
 
 const POPULAR_SEARCHES = [
   'iPhone 16',
@@ -129,6 +133,24 @@ export async function getFeaturedProducts() {
       };
     }
 
+    // Fallback / enrichment from persistent verified catalog (zero fabricated data)
+    const catalogEntries = exportCatalogEntries().filter(p => p && p.price > 0);
+    if (catalogEntries.length > 0) {
+      const mergedCatalog = deduplicateProducts(catalogEntries);
+      mergedCatalog.sort((a, b) => {
+        const aScore = (a.hasMultipleOffers ? 25 : 0) + (a.savings > 0 ? 15 : 0) + Math.min(a.top12Count || 0, 5) * 4 + (a.image ? 3 : 0) + (a.rating != null ? 1 : 0);
+        const bScore = (b.hasMultipleOffers ? 25 : 0) + (b.savings > 0 ? 15 : 0) + Math.min(b.top12Count || 0, 5) * 4 + (b.image ? 3 : 0) + (b.rating != null ? 1 : 0);
+        if (bScore !== aScore) return bScore - aScore;
+        return (b.savings || 0) - (a.savings || 0);
+      });
+      return {
+        products: mergedCatalog.slice(0, 16),
+        cached: true,
+        fromCatalog: true,
+        updatedAt: new Date().toISOString()
+      };
+    }
+
     return {
       products: [],
       cached: false,
@@ -141,4 +163,226 @@ export async function getFeaturedProducts() {
   });
 
   return featuredInFlight;
+}
+
+/**
+ * Pure builder for real cross-store matched deals and observed price drops.
+ */
+export function buildCrossStoreDeals({ catalogItems = [], featuredItems = [], trendingDrops = [] } = {}) {
+  const combined = [
+    ...(Array.isArray(featuredItems) ? featuredItems : []),
+    ...(Array.isArray(catalogItems) ? catalogItems : [])
+  ].filter(p => p && p.name && Number(p.lowestPrice ?? p.price) > 0);
+
+  const merged = deduplicateProducts(combined);
+  const storeSet = new Set();
+  for (const p of merged) {
+    if (Array.isArray(p.stores)) {
+      for (const s of p.stores) {
+        if (s.platformId) storeSet.add(s.platformId);
+      }
+    } else if (p.platformId) {
+      storeSet.add(p.platformId);
+    }
+  }
+
+  // 1. Multi-store matches across 2+ verified retailers
+  const multiStoreDeals = merged
+    .filter(p => (p.storeCount || p.stores?.length || 0) > 1)
+    .sort((a, b) => {
+      if ((b.savings || 0) !== (a.savings || 0)) return (b.savings || 0) - (a.savings || 0);
+      if ((b.storeCount || 0) !== (a.storeCount || 0)) return (b.storeCount || 0) - (a.storeCount || 0);
+      return (a.lowestPrice || a.price || 0) - (b.lowestPrice || b.price || 0);
+    })
+    .slice(0, 60);
+
+  // 2. Real observed price drops (from catalog highestPrice > price or trending.json)
+  const dropByName = new Map();
+  for (const p of merged) {
+    const low = Number(p.lowestPrice ?? p.price);
+    const high = Number(p.highestPrice);
+    if (Number.isFinite(low) && Number.isFinite(high) && high > low) {
+      const drop = high - low;
+      const dropPercent = Math.round((drop / high) * 100);
+      if (dropPercent >= 2 && dropPercent <= 75) {
+        dropByName.set(String(p.name).toLowerCase().trim(), {
+          ...p,
+          oldPrice: high,
+          drop,
+          dropPercent,
+          isObservedDrop: true
+        });
+      }
+    }
+  }
+  for (const td of (Array.isArray(trendingDrops) ? trendingDrops : [])) {
+    if (!td?.name || !td.price || !td.oldPrice) continue;
+    const key = String(td.name).toLowerCase().trim();
+    if (dropByName.has(key)) continue;
+    const pct = Number(td.dropPercent || Math.round(((td.oldPrice - td.price) / td.oldPrice) * 100));
+    if (pct >= 2 && pct <= 75) {
+      dropByName.set(key, {
+        id: `drop-${encodeURIComponent(key).slice(0, 48)}`,
+        name: td.name,
+        price: Number(td.price),
+        lowestPrice: Number(td.price),
+        highestPrice: Number(td.oldPrice),
+        oldPrice: Number(td.oldPrice),
+        savings: Number(td.drop || (td.oldPrice - td.price)),
+        drop: Number(td.drop || (td.oldPrice - td.price)),
+        dropPercent: pct,
+        store: td.store || 'Verified Store',
+        currency: 'INR',
+        storeCount: 1,
+        isObservedDrop: true
+      });
+    }
+  }
+  const priceDrops = Array.from(dropByName.values())
+    .sort((a, b) => (b.dropPercent || 0) - (a.dropPercent || 0))
+    .slice(0, 40);
+
+  // 3. Best priced catalog listings (prioritize multi-store, images, ratings)
+  const allDeals = [...merged]
+    .sort((a, b) => {
+      const aScore = (a.hasMultipleOffers ? 40 : 0) + (a.savings > 0 ? 20 : 0) + (a.image ? 4 : 0) + (a.rating != null ? 2 : 0) + (a.buyUrl ? 1 : 0);
+      const bScore = (b.hasMultipleOffers ? 40 : 0) + (b.savings > 0 ? 20 : 0) + (b.image ? 4 : 0) + (b.rating != null ? 2 : 0) + (b.buyUrl ? 1 : 0);
+      if (bScore !== aScore) return bScore - aScore;
+      return (b.savings || 0) - (a.savings || 0);
+    })
+    .slice(0, 80);
+
+  return {
+    multiStoreDeals,
+    priceDrops,
+    allDeals,
+    stats: {
+      totalProducts: merged.length,
+      multiStoreCount: multiStoreDeals.length,
+      dropCount: priceDrops.length,
+      storeCount: storeSet.size
+    }
+  };
+}
+
+/**
+ * Loads cross-store deals payload from persistent catalog, cached featured deals,
+ * and real observed drops in trending.json.
+ */
+export function getCrossStoreDealsPayload() {
+  const catalogItems = exportCatalogEntries();
+  const featuredItems = Array.isArray(featuredCache.products) ? featuredCache.products : [];
+  let trendingDrops = [];
+  try {
+    const trendingFile = path.join(resolveDataDir(process.env.DATA_DIR), 'trending.json');
+    const parsed = JSON.parse(readFileSync(trendingFile, 'utf8'));
+    if (Array.isArray(parsed?.biggestDrops)) trendingDrops = parsed.biggestDrops;
+  } catch {}
+
+  return {
+    ok: true,
+    updatedAt: new Date().toISOString(),
+    ...buildCrossStoreDeals({ catalogItems, featuredItems, trendingDrops })
+  };
+}
+
+/**
+ * Compares a single observed product page (e.g. from the Chrome extension)
+ * against verified catalog listings across Indian retailers.
+ * Zero live scraping, strict variant & price-ratio matching.
+ */
+export function compareProductAgainstCatalog({ query = '', price = null, platformId = '', catalogItems = null } = {}) {
+  const cleanQ = String(query || '').trim().slice(0, 200);
+  const currentPriceNum = Number(price);
+  const currentPrice = Number.isFinite(currentPriceNum) && currentPriceNum > 0 ? currentPriceNum : null;
+  const currentPlatform = String(platformId || '').toLowerCase().trim();
+
+  if (!cleanQ) {
+    return { ok: true, query: '', currentPrice, matchCount: 0, bestOffer: null, savings: 0, isCheaperElsewhere: false, offers: [] };
+  }
+
+  const source = Array.isArray(catalogItems) ? catalogItems : exportCatalogEntries();
+  const pricedCatalog = source.filter(p => p && p.name && Number(p.lowestPrice ?? p.price) > 0);
+  if (pricedCatalog.length === 0) {
+    return { ok: true, query: cleanQ, currentPrice, matchCount: 0, bestOffer: null, savings: 0, isCheaperElsewhere: false, offers: [] };
+  }
+
+  const wantsAccessory = queryHasAccessory(cleanQ);
+  const candidates = pricedCatalog.filter(p => {
+    if (!wantsAccessory && isProductAccessory(p.name)) return false;
+    if (currentPrice !== null) {
+      const pPrice = Number(p.lowestPrice ?? p.price);
+      if (!Number.isFinite(pPrice) || pPrice <= 0) return false;
+      const ratio = Math.max(pPrice, currentPrice) / Math.min(pPrice, currentPrice);
+      if (ratio > 3.5) return false;
+    }
+    return true;
+  });
+  if (candidates.length === 0) {
+    return { ok: true, query: cleanQ, currentPrice, matchCount: 0, bestOffer: null, savings: 0, isCheaperElsewhere: false, offers: [] };
+  }
+
+  // Synthesize current page item so deduplicateProducts clusters only true matches together
+  const SYNTHETIC_STORE = '__haggle_current__';
+  const syntheticItem = {
+    id: SYNTHETIC_STORE,
+    name: cleanQ,
+    price: currentPrice,
+    store: SYNTHETIC_STORE,
+    platformId: SYNTHETIC_STORE
+  };
+  const clusters = deduplicateProducts([syntheticItem, ...candidates]);
+  const targetCluster = clusters.find(c =>
+    Array.isArray(c.stores) && c.stores.some(s => s.id === SYNTHETIC_STORE || s.store === SYNTHETIC_STORE)
+  );
+
+  // Collect real offers from matched cluster (excluding synthetic marker and optionally current store)
+  const rawOffers = targetCluster && Array.isArray(targetCluster.stores)
+    ? targetCluster.stores.filter(s => s && s.id !== SYNTHETIC_STORE && s.store !== SYNTHETIC_STORE && Number(s.price) > 0)
+    : [];
+
+  const fallbackOffers = [];
+
+  const candidateOffers = (rawOffers.length > 0 ? rawOffers : fallbackOffers)
+    .filter(s => {
+      if (currentPrice === null) return true;
+      const ratio = Math.max(s.price, currentPrice) / Math.min(s.price, currentPrice);
+      return ratio <= 3.5;
+    })
+    .filter(s => !currentPlatform || String(s.platformId || '').toLowerCase() !== currentPlatform)
+    .sort((a, b) => a.price - b.price);
+
+  // Dedupe one offer per platform
+  const seenPlat = new Set();
+  const offers = [];
+  for (const off of candidateOffers) {
+    const key = off.platformId ? `plat:${off.platformId}` : String(off.store || '').toLowerCase();
+    if (seenPlat.has(key)) continue;
+    seenPlat.add(key);
+    offers.push({
+      store: off.store || 'Verified Store',
+      platformId: off.platformId || null,
+      price: Number(off.price),
+      buyUrl: off.buyUrl || null,
+      name: off.name || cleanQ,
+      badgeColor: off.badgeColor || '#0F52BA'
+    });
+    if (offers.length >= 4) break;
+  }
+
+  const bestOffer = offers[0] || null;
+  const savings = (bestOffer && currentPrice !== null && bestOffer.price < currentPrice)
+    ? Math.round(currentPrice - bestOffer.price)
+    : 0;
+
+  return {
+    ok: true,
+    query: cleanQ,
+    currentPrice,
+    matchCount: offers.length,
+    bestOffer,
+    savings,
+    isCheaperElsewhere: savings > 0,
+    offers
+  };
 }

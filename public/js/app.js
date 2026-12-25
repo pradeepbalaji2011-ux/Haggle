@@ -124,14 +124,12 @@ export async function router() {
     return;
   }
 
-  // Route 6: Deals Page — #/deals (renders home page and scrolls to live deals)
+  // Route 6: Deals Page — #/deals (dedicated cross-store matches & observed price drops)
   if (cleanHash === 'deals' || cleanHash.startsWith('deals')) {
     setHeaderSearch('');
-    document.title = 'Live Deals | Haggle';
-    await renderHomePage(appRoot);
-    setTimeout(() => {
-      document.getElementById('homeLiveDeals')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 100);
+    document.title = 'Cross-Store Deals & Drops | Haggle';
+    const { renderDealsPage } = await import('./pages/deals.js');
+    await renderDealsPage(appRoot);
     return;
   }
 

@@ -13,8 +13,9 @@ import { rateLimit } from 'express-rate-limit';
 import { searchShopping, searchPlatformProducts, getProductOffers, getProductDetail } from '../providers/hybrid.js';
 import { filterRelevantProducts } from '../relevance.js';
 import { deduplicateProducts } from '../dedupe.js';
-import { getFeaturedProducts } from '../featured.js';
+import { getFeaturedProducts, getCrossStoreDealsPayload, compareProductAgainstCatalog } from '../featured.js';
 import { recordPrices } from '../db.js';
+import { checkObservedPricesAgainstAlerts, scheduleTrendingRefresh } from '../chatbot/scheduler.js';
 import {
   upsertCatalogProducts,
   getCatalogByPlatform,
@@ -189,12 +190,16 @@ router.get('/search', searchRateLimiter, async (req, res) => {
     if (!work) {
       work = (async () => {
         const rawData = await searchShopping(q);
-        const rawProducts = rawData.products || [];
+        const liveProducts = rawData.products || [];
+        // Merge matching verified catalog entries (covers Myntra, Tata CLiQ, JioMart, etc. synced via extension)
+        const catalogMatch = searchCatalog(q, 40);
+        const catalogItems = Array.isArray(catalogMatch?.products) ? catalogMatch.products : [];
+        const rawProducts = [...liveProducts, ...catalogItems];
 
         // 1. Filter for query relevance (accessories & model modifiers)
         const relevantProducts = filterRelevantProducts(rawProducts, q);
 
-        // 2. Deduplicate and merge listings of the same product
+        // 2. Deduplicate and merge listings of the same product across stores
         const finalProducts = deduplicateProducts(relevantProducts);
 
         // 3. Prioritize products backed by Top 12 platforms & multi-store offers (without dropping secondary stores)
@@ -433,11 +438,22 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
 
 /**
  * GET /api/products/compare
+ * Supports both:
+ *  - ?q=...&price=...&platformId=...  (fast read-only catalog comparison for inline extension badge)
+ *  - ?productId=...                   (live offer comparison by product ID)
  */
 router.get('/compare', detailRateLimiter, async (req, res) => {
+  const q = String(req.query.q || '').trim().slice(0, 200);
+  if (q) {
+    const price = req.query.price != null ? Number(req.query.price) : null;
+    const platformId = String(req.query.platformId || '').trim().slice(0, 40);
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    return res.json(compareProductAgainstCatalog({ query: q, price, platformId }));
+  }
+
   const productId = String(req.query.productId || '').trim().slice(0, 160);
   if (!productId) {
-    return res.status(400).json({ error: 'Product ID required.' });
+    return res.status(400).json({ error: 'Product ID or query q required.' });
   }
 
   try {
@@ -549,6 +565,15 @@ router.get('/platform/:platformId', searchRateLimiter, async (req, res) => {
 });
 
 /**
+ * GET /api/products/deals
+ * Real cross-store matched deals and observed price drops across the verified catalog.
+ */
+router.get('/deals', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60');
+  res.json(getCrossStoreDealsPayload());
+});
+
+/**
  * GET /api/products/catalog/stats
  * Public summary of verified indexed product counts per Top 12 platform.
  */
@@ -563,7 +588,7 @@ router.get('/catalog/stats', (_req, res) => {
  * companion browser extensions syncing real verified product pages.
  * Requires CATALOG_INGEST_TOKEN (>= 16 chars) configured in server environment.
  */
-router.post('/catalog/ingest', ingestRateLimiter, (req, res) => {
+router.post('/catalog/ingest', ingestRateLimiter, async (req, res) => {
   const auth = verifyIngestToken(req);
   if (!auth.ok) {
     return res.status(auth.status).json({ ok: false, error: auth.error });
@@ -574,11 +599,24 @@ router.post('/catalog/ingest', ingestRateLimiter, (req, res) => {
   }
   const source = String(req.body?.source || 'ingest').trim().slice(0, 40);
   const accepted = upsertCatalogProducts(items, source);
-  const priced = items.filter(p => p && Number(p.price) > 0 && p.name && p.store);
+  const priced = items.filter(p => p && Number(p.lowestPrice ?? p.price) > 0 && (p.name || p.title) && p.store);
+
+  let pricePointsRecorded = 0;
+  let alertsTriggered = 0;
   if (priced.length > 0) {
-    recordPrices(priced).catch(() => {});
+    try {
+      pricePointsRecorded = await recordPrices(priced);
+      if (pricePointsRecorded > 0) {
+        scheduleTrendingRefresh();
+      }
+    } catch {}
+    try {
+      const alertRes = await checkObservedPricesAgainstAlerts(priced);
+      alertsTriggered = alertRes.sentCount || 0;
+    } catch {}
   }
-  res.json({ ok: true, received: items.length, accepted });
+
+  res.json({ ok: true, received: items.length, accepted, pricePointsRecorded, alertsTriggered });
 });
 
 /**
@@ -603,7 +641,7 @@ router.get('/catalog/export', ingestRateLimiter, (req, res) => {
  * Token-authenticated merge-restore of a catalog JSON backup (up to 4MB).
  * Never overwrites fresher local prices/timestamps.
  */
-router.post('/catalog/restore', ingestRateLimiter, express.json({ limit: '4mb' }), (req, res) => {
+router.post('/catalog/restore', ingestRateLimiter, express.json({ limit: '4mb' }), async (req, res) => {
   const auth = verifyIngestToken(req);
   if (!auth.ok) {
     return res.status(auth.status).json({ ok: false, error: auth.error });
@@ -614,7 +652,15 @@ router.post('/catalog/restore', ingestRateLimiter, express.json({ limit: '4mb' }
     return res.status(400).json({ ok: false, error: 'Provide a non-empty products array or backup file.' });
   }
   const result = restoreCatalogEntries(items, 'restore');
-  res.json({ ok: true, ...result });
+  const priced = items.filter(p => p && Number(p.lowestPrice ?? p.price) > 0 && (p.name || p.title) && p.store);
+  let pricePointsRecorded = 0;
+  if (priced.length > 0 && result.accepted > 0) {
+    try {
+      pricePointsRecorded = await recordPrices(priced.slice(0, 500));
+      if (pricePointsRecorded > 0) scheduleTrendingRefresh();
+    } catch {}
+  }
+  res.json({ ok: true, ...result, pricePointsRecorded });
 });
 
 export default router;

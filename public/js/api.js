@@ -133,6 +133,13 @@ export async function fetchCatalogStats() {
 }
 
 /**
+ * Fetch real cross-store matched deals and observed price drops
+ */
+export async function fetchCrossStoreDeals() {
+  return cachedGet('/api/products/deals', 60 * 1000);
+}
+
+/**
  * Fetch product detail and comparison offers
  */
 export async function fetchProductDetail(productId, params = {}) {

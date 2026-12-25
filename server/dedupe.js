@@ -80,6 +80,38 @@ export function extractColor(title = '') {
   return null;
 }
 
+const KNOWN_BRANDS = [
+  'apple', 'samsung', 'oneplus', 'sony', 'nike', 'adidas', 'puma', 'reebok',
+  'boat', 'jbl', 'philips', 'xiaomi', 'redmi', 'realme', 'vivo', 'oppo',
+  'nothing', 'motorola', 'google', 'lenovo', 'hp', 'dell', 'asus', 'acer',
+  'lg', 'bajaj', 'fossil', 'casio', 'titan', 'noise', 'skechers', 'asics',
+  'new balance', 'levis', 'zara', 'allen solly', 'peter england', 'us polo',
+  'tommy hilfiger', 'libas', 'biba', 'wrogn', 'hrx', 'lakme', 'maybelline',
+  'loreal', 'woodland', 'clarks', 'crocs', 'converse', 'vans', 'bose',
+  'sennheiser', 'marshall', 'anker', 'whirlpool', 'panasonic', 'bosch'
+];
+
+const VARIANT_MODIFIERS = new Set([
+  'pro', 'max', 'plus', 'ultra', 'mini', 'lite', 'fe', 'air', 'se', 'neo', 'edge', 'fold', 'flip'
+]);
+
+function inferBrand(title = '', rawBrand = '') {
+  const cleanBrand = String(rawBrand || '').toLowerCase().trim();
+  if (cleanBrand && cleanBrand !== 'other / unknown' && cleanBrand !== 'generic') {
+    return cleanBrand;
+  }
+  const lower = String(title || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
+  if (/\b(iphone|macbook|airpods|ipad|apple watch)\b/.test(lower)) return 'apple';
+  if (/\bgalaxy\b/.test(lower)) return 'samsung';
+  if (/\bpixel\b/.test(lower)) return 'google';
+  for (const b of KNOWN_BRANDS) {
+    if (new RegExp(`\\b${b.replace(/\s+/g, '\\s+')}\\b`).test(lower)) {
+      return b;
+    }
+  }
+  return '';
+}
+
 /**
  * Normalizes title into a core model identifier
  */
@@ -90,18 +122,24 @@ export function normalizeCoreModel(title = '', brand = '') {
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Remove storage
+  // Remove storage & RAM specs
   clean = clean.replace(/\b(16|32|64|128|256|512)\s*gb\b/g, '');
   clean = clean.replace(/\b([1-4])\s*tb\b/g, '');
   clean = clean.replace(/\b\d+\s*gb\s*ram\b/g, '');
+  clean = clean.replace(/\b\d+\s*gb\s*rom\b/g, '');
 
   // Remove color words
   for (const col of KNOWN_COLORS) {
     clean = clean.replace(new RegExp(`\\b${col}\\b`, 'g'), '');
   }
 
-  // Remove generic filler words & retailer marketing suffixes
-  clean = clean.replace(/\b(5g|4g|lte|sim|dual sim|smartphone|mobile phone|phone|unlocked|apple|samsung|official|with camera control|camera control|built for apple intelligence|works with airpods|india|new|latest)\b/g, '');
+  // Remove generic filler words & retailer marketing/warranty suffixes
+  clean = clean.replace(/\b(5g|4g|lte|sim|dual sim|smartphone|mobile phone|phone|unlocked|official|with camera control|camera control|built for apple intelligence|works with airpods|india|new|latest|with\s+\d+\s*year\s*warranty|\d+\s*year\s*warranty|brand warranty|warranty|with mic|exchange offer|best seller|pack of 1|free size|for men|for women|mens|womens|men|women|unisex|sale|offer|deal|original|genuine|authentic)\b/g, '');
+
+  if (brand && brand !== 'other / unknown') {
+    clean = clean.replace(new RegExp(`\\b${brand.replace(/\s+/g, '\\s+')}\\b`, 'g'), '');
+  }
+  clean = clean.replace(/\b(apple|samsung)\b/g, '');
   clean = clean.replace(/\s+/g, ' ').trim();
 
   return clean;
@@ -117,16 +155,80 @@ export function getProductCanonicalKey(product) {
   }
 
   const title = product.name || product.title || '';
-  let brand = (product.brand || '').toLowerCase().trim();
-  if (!brand || brand === 'other / unknown') {
-    const lowerTitle = title.toLowerCase();
-    if (/\b(iphone|macbook|airpods|ipad|apple watch)\b/.test(lowerTitle)) brand = 'apple';
-    else if (/\bgalaxy\b/.test(lowerTitle)) brand = 'samsung';
-  }
+  const brand = inferBrand(title, product.brand);
   const storage = extractStorage(title) || 'std';
   const coreModel = normalizeCoreModel(title, brand);
 
   return `${brand}|${coreModel}|${storage}`;
+}
+
+function getGroupStoreIds(items) {
+  const set = new Set();
+  for (const item of items) {
+    if (Array.isArray(item.stores) && item.stores.length > 0) {
+      for (const s of item.stores) {
+        const sid = s.platformId ? `plat:${String(s.platformId).toLowerCase()}` : String(s.store || '').toLowerCase().trim();
+        if (sid) set.add(sid);
+      }
+    } else {
+      const sid = item.platformId ? `plat:${String(item.platformId).toLowerCase()}` : String(item.store || '').toLowerCase().trim();
+      if (sid) set.add(sid);
+    }
+  }
+  return set;
+}
+
+function getGroupMedianPrice(items) {
+  const prices = [];
+  for (const item of items) {
+    const p = cleanPrice(item.lowestPrice ?? item.price);
+    if (p !== null) prices.push(p);
+  }
+  if (prices.length === 0) return null;
+  prices.sort((a, b) => a - b);
+  return prices[Math.floor(prices.length / 2)];
+}
+
+function canClusterGroupsCrossStore(metaA, metaB) {
+  // Require same known brand and same storage tier
+  if (!metaA.brand || metaA.brand !== metaB.brand) return false;
+  if (metaA.storage !== metaB.storage) return false;
+
+  // Must actually bridge different stores (avoid collapsing distinct SKUs within one store)
+  let hasDifferentStore = false;
+  for (const s of metaB.stores) {
+    if (!metaA.stores.has(s)) {
+      hasDifferentStore = true;
+      break;
+    }
+  }
+  if (!hasDifferentStore) return false;
+
+  // Strict variant-modifier parity (Pro vs base, Max vs Pro, etc.)
+  for (const mod of VARIANT_MODIFIERS) {
+    if (metaA.tokenSet.has(mod) !== metaB.tokenSet.has(mod)) return false;
+  }
+
+  // Strict standalone model-number parity (15 vs 16, 40 vs 41)
+  if (metaA.nums.length > 0 && metaB.nums.length > 0) {
+    if (metaA.nums.some(n => !metaB.tokenSet.has(n)) || metaB.nums.some(n => !metaA.tokenSet.has(n))) {
+      return false;
+    }
+  }
+
+  // Token overlap threshold
+  const minSize = Math.min(metaA.tokens.length, metaB.tokens.length);
+  if (minSize < 2) return false;
+  const overlap = metaB.tokens.filter(t => metaA.tokenSet.has(t)).length;
+  if (overlap < 2 || (overlap / minSize) < 0.75) return false;
+
+  // Price sanity guard (never merge a ₹499 accessory with a ₹70,000 product)
+  if (metaA.price !== null && metaB.price !== null) {
+    const ratio = Math.max(metaA.price, metaB.price) / Math.min(metaA.price, metaB.price);
+    if (ratio > 3.5) return false;
+  }
+
+  return true;
 }
 
 /**
@@ -157,17 +259,68 @@ export function deduplicateProducts(products = []) {
 
   for (const item of products) {
     if (!item) continue;
-    const key = getProductCanonicalKey(item);
+    const baseKey = getProductCanonicalKey(item);
+    const itemPrice = cleanPrice(item.lowestPrice ?? item.price);
 
-    if (!groups.has(key)) {
-      groups.set(key, []);
+    let targetKey = baseKey;
+    let slot = 0;
+    while (groups.has(targetKey)) {
+      const existingMedian = getGroupMedianPrice(groups.get(targetKey));
+      if (itemPrice === null || existingMedian === null) break;
+      const ratio = Math.max(itemPrice, existingMedian) / Math.min(itemPrice, existingMedian);
+      if (ratio <= 3.5) break;
+      slot++;
+      targetKey = `${baseKey}::split${slot}`;
     }
-    groups.get(key).push(item);
+
+    if (!groups.has(targetKey)) {
+      groups.set(targetKey, []);
+    }
+    groups.get(targetKey).push(item);
+  }
+
+  // Secondary cross-store clustering: merge groups from DIFFERENT stores that
+  // represent the exact same brand/storage/variant/model with strong token overlap.
+  const clusterList = [];
+  for (const [key, items] of groups.entries()) {
+    const sample = items[0] || {};
+    const title = sample.name || sample.title || '';
+    const brand = inferBrand(title, sample.brand);
+    const storage = extractStorage(title) || 'std';
+    const core = normalizeCoreModel(title, brand);
+    const tokens = core.split(/\s+/).filter(t => t.length >= 2 || /^\d+$/.test(t));
+    const meta = {
+      key,
+      brand,
+      storage,
+      tokens,
+      tokenSet: new Set(tokens),
+      nums: tokens.filter(t => /^\d+$/.test(t)),
+      stores: getGroupStoreIds(items),
+      price: getGroupMedianPrice(items),
+      items
+    };
+
+    let mergedInto = null;
+    for (const existing of clusterList) {
+      if (canClusterGroupsCrossStore(existing, meta)) {
+        mergedInto = existing;
+        break;
+      }
+    }
+    if (mergedInto) {
+      mergedInto.items.push(...items);
+      for (const s of meta.stores) mergedInto.stores.add(s);
+      mergedInto.price = getGroupMedianPrice(mergedInto.items);
+    } else {
+      clusterList.push(meta);
+    }
   }
 
   const mergedProducts = [];
 
-  for (const [key, items] of groups.entries()) {
+  for (const cluster of clusterList) {
+    const items = cluster.items;
     // Pick the primary representative item (prefer one with an image and clean title)
     const primary = items.find(i => i.image) || items[0];
 
@@ -239,11 +392,13 @@ export function deduplicateProducts(products = []) {
       return (b.buyUrl ? 1 : 0) - (a.buyUrl ? 1 : 0);
     });
 
-    // Compute lowest and highest price across valid store offers
+    // Compute lowest and highest price across valid store offers (strictly cross-store savings)
     const validPrices = mergedStores.map(s => s.price).filter(p => p !== null);
     const lowestPrice = validPrices.length > 0 ? Math.min(...validPrices) : cleanPrice(primary.price);
-    const highestPrice = validPrices.length > 0 ? Math.max(...validPrices) : lowestPrice;
-    const savings = (lowestPrice && highestPrice && highestPrice > lowestPrice) ? (highestPrice - lowestPrice) : 0;
+    const offerHigh = validPrices.length > 0 ? Math.max(...validPrices) : lowestPrice;
+    const observedHigh = items.reduce((mx, i) => Math.max(mx, cleanPrice(i.highestPrice) || 0), 0);
+    const highestPrice = Math.max(offerHigh || 0, observedHigh) || lowestPrice;
+    const savings = (lowestPrice && offerHigh && offerHigh > lowestPrice) ? (offerHigh - lowestPrice) : 0;
 
     // The primary buy link should match the lowest-price offer (preferring one with a buyUrl at that same price)
     const bestOffer = (lowestPrice !== null
