@@ -163,7 +163,7 @@ function renderAuthForm(container) {
                 />
                 <button type="button" id="togglePasswordVisibility" class="password-toggle-btn" aria-label="Show or hide password" title="Show / hide password">👁</button>
               </div>
-              <span id="signupPasswordHint" class="field-hint" style="display:none;">Use at least 6 characters.</span>
+              <span id="signupPasswordHint" class="field-hint" style="display:none;">Use at least 8 characters with a letter and a number.</span>
               <div id="forgotPasswordRow" style="text-align:right; margin-top:4px;">
                 <a href="/forgot-password.html" style="font-size:0.8rem; color:#059669; text-decoration:none; font-weight:600;">Forgot password?</a>
               </div>
@@ -265,7 +265,7 @@ function renderAuthForm(container) {
     const confirmPassword = container.querySelector('#authConfirmPassword')?.value || '';
     const name = (container.querySelector('#authName')?.value || '').trim();
 
-    if (!email || !email.includes('@')) {
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
       showAlert(alertBox, 'Please enter a valid email address.');
       return;
     }
@@ -274,8 +274,12 @@ function renderAuthForm(container) {
       return;
     }
     if (isSignUp) {
-      if (password.length < 6) {
-        showAlert(alertBox, 'Password must be at least 6 characters long.');
+      if (password.length < 8) {
+        showAlert(alertBox, 'Password must be at least 8 characters long.');
+        return;
+      }
+      if (!/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
+        showAlert(alertBox, 'Password must contain at least one letter and one number.');
         return;
       }
       if (password !== confirmPassword) {
@@ -299,11 +303,18 @@ function renderAuthForm(container) {
 
       if (res && res.token) {
         AuthState.setToken(res.token);
-        // Merge any guest wishlist items into the user's saved account wishlist
-        await Wishlist.syncGuestToServer();
-        // Sync user state and render logged in profile (loads old wishlist + details)
-        await AuthState.syncCurrentUser();
-        renderProfilePage(container);
+        // Merge any guest wishlist items & price alerts into the user's account
+        await Promise.all([
+          Wishlist.syncGuestToServer(),
+          PriceAlerts.syncGuestToServer()
+        ]);
+        // Sync once and render profile directly without a duplicate /api/me request
+        const syncedUser = await AuthState.syncCurrentUser();
+        if (syncedUser) {
+          await renderLoggedInProfile(container, syncedUser);
+        } else {
+          renderAuthForm(container);
+        }
       } else {
         throw new Error('Authentication response missing token');
       }
@@ -641,12 +652,15 @@ async function renderLoggedInProfile(container, user) {
     if (changeBtn) changeBtn.disabled = true;
 
     try {
-      await updateProfile(token, { currentPassword, newPassword, confirmPassword });
-      alertBox.textContent = '✓ Password updated successfully! A confirmation email is on its way.';
+      const res = await updateProfile(token, { currentPassword, newPassword, confirmPassword });
+      if (res && res.token) {
+        AuthState.setToken(res.token);
+      }
+      alertBox.textContent = '✓ Password updated! Other devices were signed out and a confirmation email is on its way.';
       alertBox.className = 'settings-alert success';
       alertBox.style.display = 'block';
       changePwdForm.reset();
-      setTimeout(() => { alertBox.style.display = 'none'; }, 4000);
+      setTimeout(() => { alertBox.style.display = 'none'; }, 5000);
     } catch (err) {
       alertBox.textContent = err.message || 'Failed to change password.';
       alertBox.className = 'settings-alert error';

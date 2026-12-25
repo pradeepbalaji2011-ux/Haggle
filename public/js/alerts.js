@@ -98,5 +98,50 @@ export const PriceAlerts = {
     if (!productId) return false;
     const alerts = await this.getAlerts();
     return alerts.some(a => String(a.id || a.productId) === String(productId));
+  },
+
+  /**
+   * Merges any guest localStorage price alerts into the authenticated user's
+   * account alerts on Sign In / Create Account without overwriting saved alerts.
+   */
+  async syncGuestToServer() {
+    const token = AuthState.getToken();
+    if (!token) return;
+    let guestAlerts = [];
+    try {
+      const local = localStorage.getItem(GUEST_ALERTS_KEY);
+      guestAlerts = local ? JSON.parse(local) : [];
+      if (!Array.isArray(guestAlerts) || guestAlerts.length === 0) return;
+    } catch {
+      return;
+    }
+
+    try {
+      const data = await fetchAlerts(token);
+      const serverIds = new Set((data?.alerts || []).map(a => String(a.id || a.productId)));
+      let syncedAny = false;
+      const remaining = [];
+      for (const alert of guestAlerts) {
+        const pid = String(alert.productId || alert.id || '');
+        const target = Number(alert.targetPrice);
+        if (!pid || !Number.isFinite(target) || target <= 0 || serverIds.has(pid)) continue;
+        try {
+          await addPriceAlert(token, alert);
+          syncedAny = true;
+        } catch {
+          remaining.push(alert);
+        }
+      }
+      if (remaining.length > 0) {
+        localStorage.setItem(GUEST_ALERTS_KEY, JSON.stringify(remaining));
+      } else {
+        localStorage.removeItem(GUEST_ALERTS_KEY);
+      }
+      if (syncedAny) {
+        window.dispatchEvent(new CustomEvent('alerts-changed'));
+      }
+    } catch (err) {
+      console.warn('Could not sync guest price alerts to server:', err);
+    }
   }
 };

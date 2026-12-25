@@ -87,10 +87,25 @@ async function sendViaWebhook(to, subject, html, text) {
   const webhookUrl = getWebhookUrl();
   if (!webhookUrl) return false;
 
+  let webhookSecret = getWebhookSecret();
+  if (!webhookSecret && !sendViaWebhook._warnedNoSecret) {
+    sendViaWebhook._warnedNoSecret = true;
+    console.warn('[mailer] Notice: MAIL_WEBHOOK_SECRET is empty. Set it in env to authenticate your email webhook.');
+  }
+
   try {
     const parsed = new URL(webhookUrl);
-    if (parsed.protocol !== 'https:') {
-      console.warn('[mailer] Refusing insecure non-HTTPS GMAIL_WEBHOOK_URL');
+    const host = parsed.hostname.toLowerCase();
+    const isPrivateHost = host === 'localhost'
+      || host === '127.0.0.1'
+      || host === '::1'
+      || host === '[::1]'
+      || host === '169.254.169.254'
+      || /^10\./.test(host)
+      || /^192\.168\./.test(host)
+      || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || isPrivateHost) {
+      console.warn('[mailer] Refusing unsafe GMAIL_WEBHOOK_URL');
       return false;
     }
   } catch {
@@ -138,11 +153,19 @@ async function sendViaWebhook(to, subject, html, text) {
 /**
  * Sends email via Nodemailer SMTP fallback
  */
-async function sendViaSmtp(to, subject, html, text) {
+async function sendViaSmtp(to, subject, html, text, options = {}) {
   const { user, pass } = getSmtpCredentials();
   if (!user || !pass) return false;
 
   const transporter = getTransporter();
+  const headers = {
+    'Auto-Submitted': 'auto-generated',
+    'X-Auto-Response-Suppress': 'OOF, AutoReply'
+  };
+  if (options.urgent) {
+    headers['Importance'] = 'high';
+    headers['Priority'] = 'urgent';
+  }
 
   try {
     const info = await transporter.sendMail({
@@ -153,12 +176,7 @@ async function sendViaSmtp(to, subject, html, text) {
       subject,
       text: text || htmlToPlainText(html),
       html,
-      headers: {
-        'Auto-Submitted': 'auto-generated',
-        'X-Auto-Response-Suppress': 'OOF, AutoReply',
-        'Importance': 'high',
-        'Priority': 'urgent'
-      }
+      headers
     });
     console.info(`[mailer] ✓ Email delivered via SMTP — "${subject}" [msgId: ${info.messageId}]`);
     return true;
@@ -181,9 +199,9 @@ async function sendViaSmtp(to, subject, html, text) {
  * @param {string} [text]
  * @returns {Promise<boolean>}
  */
-export async function sendMail(to, subject, html, text = '') {
+export async function sendMail(to, subject, html, text = '', options = {}) {
   const safeTo = sanitizeEmailHeader(to, 254);
-  if (!safeTo || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(safeTo)) {
+  if (!safeTo || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(safeTo)) {
     console.warn('[mailer] Invalid recipient email');
     return false;
   }
@@ -198,7 +216,7 @@ export async function sendMail(to, subject, html, text = '') {
   }
 
   // 2. Fallback to direct SMTP (Port 587)
-  const smtpSuccess = await sendViaSmtp(safeTo, safeSubject, html, plainText);
+  const smtpSuccess = await sendViaSmtp(safeTo, safeSubject, html, plainText, options);
   if (smtpSuccess) return true;
 
   console.error(`[mailer] ✗ All email delivery channels failed — "${safeSubject}"`);
@@ -219,14 +237,16 @@ export async function verifyMailerConnection() {
     console.warn('[mailer] Notice: Neither GMAIL_WEBHOOK_URL nor EMAIL_PASS is configured. Email delivery will be skipped.');
     return false;
   }
+  const transporter = getTransporter();
   try {
-    const transporter = getTransporter();
     await transporter.verify();
     console.log('[mailer] ✓ Direct SMTP connection verified (smtp.gmail.com:587)');
     return true;
   } catch (err) {
     console.warn(`[mailer] SMTP pre-check notice: ${err.message}.`);
     return false;
+  } finally {
+    try { transporter.close(); } catch {}
   }
 }
 

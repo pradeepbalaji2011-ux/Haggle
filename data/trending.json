@@ -1,35 +1,29 @@
 {
-  "updatedAt": "2026-12-25T14:41:53.556Z",
+  "updatedAt": "2026-12-25T14:57:37.846Z",
   "trending": [
     {
       "name": "iPhone 16"
     },
     {
-      "name": "Samsung Galaxy S25"
-    },
-    {
-      "name": "Sony WH-1000XM5"
-    },
-    {
-      "name": "MacBook Air M3"
-    },
-    {
-      "name": "Smart TV 55 inch"
-    },
-    {
-      "name": "OnePlus 12"
+      "name": "Samsung Galaxy S24"
     },
     {
       "name": "boAt Airdopes 141"
     },
     {
-      "name": "Realme Narzo 70"
+      "name": "MacBook Air M2"
     },
     {
-      "name": "iPad Air M2"
+      "name": "Sony WH-1000XM5"
     },
     {
-      "name": "Xiaomi 14 Civi"
+      "name": "OnePlus 12R"
+    },
+    {
+      "name": "Redmi Note 13"
+    },
+    {
+      "name": "Smart TV 55 inch"
     }
   ],
   "biggestDrops": [
@@ -42,6 +36,14 @@
       "store": "Flipkart"
     },
     {
+      "name": "Samsung Galaxy S24 Ultra 5G (Titanium Black, 256 GB)",
+      "price": 78899,
+      "oldPrice": 119999,
+      "drop": 41100,
+      "dropPercent": 34,
+      "store": "Shopsy"
+    },
+    {
       "name": "nike sb alleyoop skateboard shoes unisex",
       "price": 3297,
       "oldPrice": 4871,
@@ -50,59 +52,27 @@
       "store": "Flipkart"
     },
     {
-      "name": "nike run defy running shoes men",
-      "price": 2397,
-      "oldPrice": 3196,
-      "drop": 799,
-      "dropPercent": 25,
-      "store": "Flipkart"
-    },
-    {
-      "name": "Mens Downshifter 14 Running Shoes",
-      "price": 3916,
-      "oldPrice": 4895,
-      "drop": 979,
+      "name": "nike sb heritage vulc skateboard shoes unisex",
+      "price": 3297,
+      "oldPrice": 4121,
+      "drop": 824,
       "dropPercent": 20,
-      "store": "Amazon India"
+      "store": "Shopsy"
     },
     {
-      "name": "boAt Airdopes 219, 40 Hours Battery, Best in Segment for Calling Bluetooth",
-      "price": 999,
-      "oldPrice": 1159,
-      "drop": 160,
-      "dropPercent": 14,
-      "store": "Flipkart"
+      "name": "Samsung Galaxy S24 Exynos 5G (Onyx Black, 128 GB)",
+      "price": 49999,
+      "oldPrice": 56990,
+      "drop": 6991,
+      "dropPercent": 12,
+      "store": "Shopsy"
     },
     {
-      "name": "boAt Airdopes 101v2, Flex Fit Tips, 13mm Drivers Bluetooth",
+      "name": "boAt Airdopes 161/163,ASAP Charge, 40 Hours Battery Bluetooth",
       "price": 899,
       "oldPrice": 999,
       "drop": 100,
       "dropPercent": 10,
-      "store": "Flipkart"
-    },
-    {
-      "name": "SONY WH-1000XM5 Wireless Noise Cancellation with AI Noise Reduction Bluetooth",
-      "price": 23499,
-      "oldPrice": 25989,
-      "drop": 2490,
-      "dropPercent": 10,
-      "store": "Flipkart"
-    },
-    {
-      "name": "Ai+ Nova 2 Power 5G (Blue Fusion, 128 GB)",
-      "price": 17999,
-      "oldPrice": 19999,
-      "drop": 2000,
-      "dropPercent": 10,
-      "store": "Flipkart"
-    },
-    {
-      "name": "boAt Airdopes Alpha,35H Battery, 13mm Drivers,ENx, App Support Bluetooth",
-      "price": 999,
-      "oldPrice": 1099,
-      "drop": 100,
-      "dropPercent": 9,
       "store": "Shopsy"
     },
     {
@@ -111,20 +81,42 @@
       "oldPrice": 32999,
       "drop": 3000,
       "dropPercent": 9,
-      "store": "Flipkart"
+      "store": "Shopsy"
+    },
+    {
+      "name": "Haier 190 L Direct Cool Single Door 2 Star Refrigerator  with Fast Ice Making, Easy Clean Back, Large ...",
+      "price": 13390,
+      "oldPrice": 14690,
+      "drop": 1300,
+      "dropPercent": 9,
+      "store": "Shopsy"
+    },
+    {
+      "name": "nike boys girls strap walking shoes",
+      "price": 4695,
+      "oldPrice": 5095,
+      "drop": 400,
+      "dropPercent": 8,
+      "store": "Shopsy"
+    },
+    {
+      "name": "Pine Kids Marvel Casual Shoes With Velcro Closure & Captain America Print - Blue",
+      "price": 1119.2,
+      "oldPrice": 1199.2,
+      "drop": 80,
+      "dropPercent": 7,
+      "store": "FirstCry"
     }
   ],
   "mostWishlisted": [],
   "recentSearches": [
     "iPhone 16",
-    "Samsung Galaxy S25",
-    "Sony WH-1000XM5",
-    "MacBook Air M3",
-    "Smart TV 55 inch",
-    "OnePlus 12",
+    "Samsung Galaxy S24",
     "boAt Airdopes 141",
-    "Realme Narzo 70",
-    "iPad Air M2",
-    "Xiaomi 14 Civi"
+    "MacBook Air M2",
+    "Sony WH-1000XM5",
+    "OnePlus 12R",
+    "Redmi Note 13",
+    "Smart TV 55 inch"
   ]
 }

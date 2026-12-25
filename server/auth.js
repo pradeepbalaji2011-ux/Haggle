@@ -150,6 +150,24 @@ const otpRateLimiter = rateLimit({
   message: { error: 'Too many requests. Please wait 15 minutes and try again.' }
 });
 
+// Registration rate limiter: 10 accounts per 15 minutes per IP (prevents email bombing)
+const registerRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many sign-up attempts. Please wait 15 minutes and try again.' }
+});
+
+// Profile password-change rate limiter: 10 requests per 15 minutes per IP
+const profilePasswordRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many profile update attempts. Please wait 15 minutes and try again.' }
+});
+
 // ─── Session Helpers ───────────────────────────────────────────────────────────
 
 /**
@@ -200,7 +218,7 @@ export async function requireAuth(req, res, next) {
 /**
  * POST /api/auth/register
  */
-router.post('/register', async (req, res) => {
+router.post('/register', registerRateLimiter, async (req, res) => {
   try {
     const { name, email, password } = req.body || {};
 
@@ -212,12 +230,15 @@ router.post('/register', async (req, res) => {
     }
 
     const cleanEmail = normalizeEmail(email);
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.length > 254) {
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail) || cleanEmail.length > 254) {
       return res.status(400).json({ error: 'Please enter a valid email address.' });
     }
 
-    if (password.length < 6 || password.length > 128) {
-      return res.status(400).json({ error: 'Password must be between 6 and 128 characters long.' });
+    if (password.length < 8 || password.length > 128) {
+      return res.status(400).json({ error: 'Password must be between 8 and 128 characters long.' });
+    }
+    if (!/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
+      return res.status(400).json({ error: 'Password must contain at least one letter and one number.' });
     }
 
     const existingUser = await getUserByEmail(cleanEmail);
@@ -248,8 +269,7 @@ router.post('/register', async (req, res) => {
     });
 
     // Send welcome email asynchronously — never blocks response
-    const rawUserName = name && typeof name === 'string' && name.trim() ? name.trim() : cleanEmail.split('@')[0];
-    const userName = sanitizeSubjectName(rawUserName, 'Shopper');
+    const userName = sanitizeSubjectName(user.name || cleanEmail.split('@')[0], 'Shopper');
     sendMail(cleanEmail, `Welcome to Haggle, ${userName}!`, getWelcomeEmailHtml(userName, SITE_URL))
       .then(sent => { if (sent) markWelcomeEmailSent(cleanEmail); })
       .catch(() => {}); // already handled inside sendMail
@@ -393,7 +413,7 @@ router.get('/profile', handleMeEndpoint);
 /**
  * PUT /api/auth/profile — Update name or password
  */
-router.put('/profile', requireAuth, async (req, res) => {
+router.put('/profile', requireAuth, profilePasswordRateLimiter, async (req, res) => {
   try {
     const { name, currentPassword, newPassword, confirmPassword } = req.body || {};
     const user = await getUserById(req.userId);
@@ -407,16 +427,24 @@ router.put('/profile', requireAuth, async (req, res) => {
     }
 
     if (newPassword !== undefined && newPassword !== '') {
+      const pwdCheckKey = `pwdchg|${user.id}`;
+      const rateCheck = checkLoginRateLimit(pwdCheckKey);
+      if (!rateCheck.allowed) {
+        return res.status(429).json({ error: rateCheck.error });
+      }
       if (typeof newPassword !== 'string' || typeof currentPassword !== 'string' || !currentPassword) {
         return res.status(400).json({ error: 'Current password is required to set a new password.' });
       }
       if (currentPassword.length > 128) {
+        recordFailedLogin(pwdCheckKey);
         return res.status(400).json({ error: 'Wrong password' });
       }
       const match = await bcrypt.compare(currentPassword, user.passwordHash || user.password || '');
       if (!match) {
+        recordFailedLogin(pwdCheckKey);
         return res.status(400).json({ error: 'Wrong password' });
       }
+      resetLoginAttempts(pwdCheckKey);
       if (newPassword.length < 8 || newPassword.length > 128) {
         return res.status(400).json({ error: 'New password must be between 8 and 128 characters long.' });
       }
@@ -431,10 +459,14 @@ router.put('/profile', requireAuth, async (req, res) => {
     }
 
     const updatedUser = await updateProfile(req.userId, updates);
+    const refreshedToken = passwordChanged
+      ? jwt.sign({ id: updatedUser.id, email: updatedUser.email, tv: updatedUser.tokenVersion || 0 }, JWT_SECRET, { expiresIn: TOKEN_EXPIRY })
+      : undefined;
 
     res.json({
       success: true,
       message: 'Profile updated successfully',
+      ...(refreshedToken ? { token: refreshedToken } : {}),
       user: {
         id: updatedUser.id,
         name: updatedUser.name,
@@ -444,7 +476,7 @@ router.put('/profile', requireAuth, async (req, res) => {
     });
 
     if (passwordChanged) {
-      sendMail(updatedUser.email, 'Your Haggle password was changed', getPasswordChangedEmailHtml()).catch(() => {});
+      sendMail(updatedUser.email, 'Your Haggle password was changed', getPasswordChangedEmailHtml(), '', { urgent: true }).catch(() => {});
     }
   } catch (err) {
     console.error('Update profile error:', err);
@@ -495,8 +527,18 @@ router.post('/forgot-password', otpRateLimiter, async (req, res) => {
     }
 
     const cleanEmail = normalizeEmail(email);
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
       return res.json(GENERIC_RESPONSE);
+    }
+
+    // If email service is not configured globally, return 503 before cooldown/lookup (no lockout or enumeration)
+    if (!isMailerConfigured()) {
+      console.error('[auth] Cannot send OTP email: neither GMAIL_WEBHOOK_URL nor EMAIL_USER/EMAIL_PASS is configured.');
+      return res.status(503).json({
+        success: false,
+        emailConfigured: false,
+        error: 'Email service is not configured yet on the server. Please contact support.'
+      });
     }
 
     // Track cooldown uniformly for both registered and unregistered emails to prevent enumeration
@@ -507,16 +549,6 @@ router.post('/forgot-password', otpRateLimiter, async (req, res) => {
       return res.status(429).json({ error: `Please wait ${waitSecs} seconds before requesting another OTP.` });
     }
     recordOtpCooldown(cleanEmail, now);
-
-    // If email service is not configured globally, return 503 before user lookup (no enumeration)
-    if (!isMailerConfigured()) {
-      console.error('[auth] Cannot send OTP email: neither GMAIL_WEBHOOK_URL nor EMAIL_USER/EMAIL_PASS is configured.');
-      return res.status(503).json({
-        success: false,
-        emailConfigured: false,
-        error: 'Email service is not configured yet on the server. Please contact support.'
-      });
-    }
 
     const user = await getUserByEmail(cleanEmail);
     if (!user) {
@@ -534,7 +566,7 @@ router.post('/forgot-password', otpRateLimiter, async (req, res) => {
     storeOtpForUser(cleanEmail, otpHash, expiresAt);
 
     // Dispatch email without leaking delivery status to prevent account enumeration
-    sendMail(cleanEmail, 'Your Haggle password reset code', getOtpEmailHtml(otp))
+    sendMail(cleanEmail, 'Your Haggle password reset code', getOtpEmailHtml(otp), '', { urgent: true })
       .then(delivered => {
         if (!delivered) {
           console.error('[auth] OTP email delivery failed. Check Gmail App Password / GMAIL_WEBHOOK_URL.');
@@ -686,6 +718,16 @@ router.post('/forgot-password-whatsapp', otpRateLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Please enter a valid mobile number with country code (e.g. 919876543210).' });
     }
 
+    const hasMeta = Boolean((process.env.WHATSAPP_TOKEN || '').trim() && (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim());
+    const hasCallMeBot = Boolean((process.env.CALLMEBOT_APIKEY || '').trim());
+    if (!hasMeta && !hasCallMeBot) {
+      return res.status(503).json({
+        success: false,
+        whatsappConfigured: false,
+        error: 'WhatsApp OTP gateway is not configured on the server yet.'
+      });
+    }
+
     const cleanEmail = (typeof email === 'string' && email.length <= 254) ? normalizeEmail(email) : '';
     if (cleanEmail) {
       const lastSent = otpCooldowns.get(cleanEmail);
@@ -695,16 +737,6 @@ router.post('/forgot-password-whatsapp', otpRateLimiter, async (req, res) => {
         return res.status(429).json({ error: `Please wait ${waitSecs} seconds before requesting another OTP.` });
       }
       recordOtpCooldown(cleanEmail, now);
-    }
-
-    const hasMeta = Boolean((process.env.WHATSAPP_TOKEN || '').trim() && (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim());
-    const hasCallMeBot = Boolean((process.env.CALLMEBOT_APIKEY || '').trim());
-    if (!hasMeta && !hasCallMeBot) {
-      return res.status(503).json({
-        success: false,
-        whatsappConfigured: false,
-        error: 'WhatsApp OTP gateway is not configured on the server yet.'
-      });
     }
 
     const user = cleanEmail ? await getUserByEmail(cleanEmail) : null;
@@ -834,7 +866,7 @@ router.post('/reset-password', otpRateLimiter, async (req, res) => {
     res.json({ success: true, message: 'Password updated successfully. Please log in with your new password.' });
 
     // Send confirmation email (fire-and-forget)
-    sendMail(email, 'Your Haggle password was changed', getPasswordChangedEmailHtml()).catch(() => {});
+    sendMail(email, 'Your Haggle password was changed', getPasswordChangedEmailHtml(), '', { urgent: true }).catch(() => {});
 
   } catch (err) {
     console.error('Reset password error:', err);

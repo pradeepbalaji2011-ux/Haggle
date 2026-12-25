@@ -16,6 +16,7 @@ import { retrieveProductData } from './retrieval.js';
 import { sendMail, getPriceDropEmailHtml } from '../mailer.js';
 import { normalizeProductKey, isVariantCompatible } from '../db.js';
 import { searchCatalog } from '../catalog.js';
+import { queryHasAccessory, isProductAccessory } from '../relevance.js';
 import { resolveDataDir } from '../data-dir.js';
 
 const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
@@ -180,8 +181,14 @@ export async function checkAndSendPriceAlerts(fetchProductFn = retrieveProductDa
       }
       if (products.length === 0) continue;
 
+      const alertKey = normalizeProductKey(alert.name);
+      const wantsAccessory = queryHasAccessory(alert.name);
       let bestOffer = null;
       for (const p of products) {
+        const pName = p?.name || p?.title || '';
+        if (!wantsAccessory && isProductAccessory(pName)) continue;
+        const pKey = normalizeProductKey(pName);
+        if (alertKey && pKey && !isVariantCompatible(alertKey, pKey)) continue;
         const pPrice = Number(p.lowestPrice ?? p.price);
         if (Number.isFinite(pPrice) && pPrice > 0 && (!bestOffer || pPrice < bestOffer.price)) {
           bestOffer = { price: pPrice, store: p.store || 'Verified Store', buyUrl: p.buyUrl || '' };
@@ -216,6 +223,7 @@ export async function checkAndSendPriceAlerts(fetchProductFn = retrieveProductDa
       if (targetAlert) {
         targetAlert.lastNotifiedAt = note.notifiedAt;
         targetAlert.lastNotifiedPrice = note.notifiedPrice;
+        targetUser.updatedAt = note.notifiedAt;
         dirty = true;
       }
     }
@@ -340,6 +348,7 @@ export async function checkObservedPricesAgainstAlerts(observedProducts = [], se
       if (targetAlert) {
         targetAlert.lastNotifiedAt = note.notifiedAt;
         targetAlert.lastNotifiedPrice = note.notifiedPrice;
+        targetUser.updatedAt = note.notifiedAt;
         dirty = true;
       }
     }

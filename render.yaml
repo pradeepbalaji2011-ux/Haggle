@@ -23,6 +23,10 @@ services:
         sync: false
       - key: UPSTASH_REDIS_REST_TOKEN
         sync: false
+      - key: USERS_REMOTE_KEY
+        value: haggle:users:v1
+      - key: USERS_ENCRYPTION_KEY
+        sync: false
       - key: ADMIN_EMAIL
         sync: false
       - key: EMAIL_USER

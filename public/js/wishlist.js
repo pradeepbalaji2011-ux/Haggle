@@ -113,13 +113,22 @@ export const Wishlist = {
       const data = await fetchWishlist(token);
       const serverIds = new Set((data?.wishlist || []).map(i => String(i.id || i.productId)));
       let syncedAny = false;
+      const remaining = [];
       for (const item of guestItems) {
         const pid = String(item.id || item.productId || '');
         if (!pid || serverIds.has(pid)) continue;
-        await addToWishlist(token, item);
-        syncedAny = true;
+        try {
+          await addToWishlist(token, item);
+          syncedAny = true;
+        } catch {
+          remaining.push(item);
+        }
       }
-      localStorage.removeItem(GUEST_WISHLIST_KEY);
+      if (remaining.length > 0) {
+        localStorage.setItem(GUEST_WISHLIST_KEY, JSON.stringify(remaining));
+      } else {
+        localStorage.removeItem(GUEST_WISHLIST_KEY);
+      }
       if (syncedAny) {
         window.dispatchEvent(new CustomEvent('wishlist-changed'));
       }

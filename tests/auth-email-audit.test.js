@@ -1,0 +1,160 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import http from 'node:http';
+import authRouter from '../server/auth.js';
+import { setUsersFileForTests, getAllUsers } from '../server/users.js';
+import { sendMail } from '../server/mailer.js';
+import { checkAndSendPriceAlerts } from '../server/chatbot/scheduler.js';
+
+function startTestApp() {
+  const app = express();
+  app.use(express.json());
+  app.use('/api/auth', authRouter);
+  const server = http.createServer(app);
+  return new Promise(resolve => {
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, baseUrl: `http://127.0.0.1:${addr.port}` });
+    });
+  });
+}
+
+test('Auth audit: register enforces 8+ char letter+number policy and valid email TLD', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'haggle-auth-audit-'));
+  setUsersFileForTests(path.join(tmpDir, 'users.json'));
+  const { server, baseUrl } = await startTestApp();
+
+  try {
+    // Reject weak 6-char password
+    const rWeak = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Test', email: 'a@example.com', password: '123456' })
+    });
+    assert.equal(rWeak.status, 400);
+
+    // Reject 8-char letters-only password
+    const rNoNum = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Test', email: 'a@example.com', password: 'abcdefgh' })
+    });
+    assert.equal(rNoNum.status, 400);
+
+    // Reject invalid single-char TLD email
+    const rBadEmail = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Test', email: 'bad@domain.x', password: 'Password1' })
+    });
+    assert.equal(rBadEmail.status, 400);
+
+    // Accept strong registration
+    const rOk = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Neha', email: 'neha@example.com', password: 'Password1' })
+    });
+    assert.equal(rOk.status, 200);
+    const regData = await rOk.json();
+    assert.ok(regData.token);
+
+    // Password change returns refreshed JWT and revokes old token
+    const rPwd = await fetch(`${baseUrl}/api/auth/profile`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${regData.token}`
+      },
+      body: JSON.stringify({
+        currentPassword: 'Password1',
+        newPassword: 'Password2',
+        confirmPassword: 'Password2'
+      })
+    });
+    assert.equal(rPwd.status, 200);
+    const pwdData = await rPwd.json();
+    assert.ok(pwdData.token, 'Must return refreshed token after password change');
+    assert.notEqual(pwdData.token, regData.token);
+
+    // Old token must be rejected
+    const rOld = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { 'Authorization': `Bearer ${regData.token}` }
+    });
+    assert.equal(rOld.status, 401);
+
+    // New token must remain authenticated
+    const rNew = await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { 'Authorization': `Bearer ${pwdData.token}` }
+    });
+    assert.equal(rNew.status, 200);
+  } finally {
+    server.close();
+    setUsersFileForTests(null);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Email audit: rejects invalid recipients, private webhook URLs, and bogus accessory/variant alerts', async () => {
+  const prevUrl = process.env.GMAIL_WEBHOOK_URL;
+  const prevUser = process.env.EMAIL_USER;
+  const prevPass = process.env.EMAIL_PASS;
+
+  try {
+    // Reject invalid recipient
+    assert.equal(await sendMail('invalid@x.y', 'Test', '<p>hi</p>'), false);
+
+    // Refuse private/loopback webhook URL
+    process.env.GMAIL_WEBHOOK_URL = 'https://127.0.0.1/hook';
+    delete process.env.EMAIL_USER;
+    delete process.env.EMAIL_PASS;
+    assert.equal(await sendMail('user@example.com', 'Test', '<p>hi</p>'), false);
+
+    // Scheduled alert check blocks accessories and wrong variants
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'haggle-alert-guard-'));
+    try {
+      const usersFile = path.join(tmpDir, 'users.json');
+      fs.writeFileSync(usersFile, JSON.stringify([{
+        id: 'u_guard',
+        name: 'Dev',
+        email: 'dev@example.com',
+        passwordHash: 'hash',
+        priceAlerts: [{
+          id: 'p_ip16',
+          productId: 'p_ip16',
+          name: 'Apple iPhone 16 128GB Black',
+          currentPrice: 74900,
+          targetPrice: 70000,
+          store: 'Amazon India'
+        }]
+      }]), 'utf8');
+      setUsersFileForTests(usersFile);
+
+      let sent = 0;
+      const count = await checkAndSendPriceAlerts(
+        async () => ({
+          products: [
+            { name: 'Apple iPhone 16 Silicone Case Cover', price: 499, store: 'Flipkart' },
+            { name: 'Apple iPhone 16 Pro 128GB Black', price: 65000, store: 'Tata CLiQ' }
+          ]
+        }),
+        async () => { sent++; return true; },
+        2
+      );
+      assert.equal(count, 0);
+      assert.equal(sent, 0);
+      assert.equal(getAllUsers()[0].priceAlerts[0].lastNotifiedAt, undefined);
+    } finally {
+      setUsersFileForTests(null);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  } finally {
+    if (prevUrl !== undefined) process.env.GMAIL_WEBHOOK_URL = prevUrl; else delete process.env.GMAIL_WEBHOOK_URL;
+    if (prevUser !== undefined) process.env.EMAIL_USER = prevUser; else delete process.env.EMAIL_USER;
+    if (prevPass !== undefined) process.env.EMAIL_PASS = prevPass; else delete process.env.EMAIL_PASS;
+  }
+});

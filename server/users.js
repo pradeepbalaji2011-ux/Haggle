@@ -13,14 +13,371 @@ import path from 'node:path';
 import { resolveDataDir } from './data-dir.js';
 
 const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
-const USERS_FILE = path.join(DATA_DIR, 'users.json');
+let usersFilePath = path.join(DATA_DIR, 'users.json');
+
+// Optional remote persistence (Upstash Redis REST API — reuses existing env vars)
+let remoteConfigOverride = null; // used in unit tests
+let remoteLastSyncedAt = null;
+let remotePushQueue = Promise.resolve();
+let remotePendingSnapshot = null;
+let remotePushTimer = null;
+let remoteWarned = false;
+const REMOTE_PUSH_DEBOUNCE_MS = 250;
+
+export function setUsersFileForTests(customPath) {
+  if (remotePushTimer) {
+    clearTimeout(remotePushTimer);
+    remotePushTimer = null;
+  }
+  remotePendingSnapshot = null;
+  remoteLastSyncedAt = null;
+  remoteWarned = false;
+  usersFilePath = customPath || path.join(DATA_DIR, 'users.json');
+}
+
+export function setUsersRemoteConfigForTests(cfg) {
+  remoteConfigOverride = cfg || null;
+  remoteLastSyncedAt = null;
+  remoteWarned = false;
+}
+
+function getRemoteConfig() {
+  const source = remoteConfigOverride || {
+    url: process.env.UPSTASH_REDIS_REST_URL,
+    token: process.env.UPSTASH_REDIS_REST_TOKEN,
+    key: process.env.USERS_REMOTE_KEY || 'haggle:users:v1',
+    encryptionKey: process.env.USERS_ENCRYPTION_KEY || '',
+    fetchFn: globalThis.fetch
+  };
+  const rawUrl = String(source.url || '').trim().replace(/\/+$/, '');
+  const token = String(source.token || '').trim();
+  const key = String(source.key || 'haggle:users:v1')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, 120) || 'haggle:users:v1';
+  const rawEncKey = String(source.encryptionKey || '').trim();
+  const encryptionKey = rawEncKey.length >= 16
+    ? crypto.createHash('sha256').update(rawEncKey).digest()
+    : null;
+  if (!rawUrl || !token || typeof source.fetchFn !== 'function') {
+    return null;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+      return null;
+    }
+    return {
+      url: parsed.origin + parsed.pathname.replace(/\/+$/, ''),
+      token,
+      key,
+      encryptionKey,
+      fetchFn: source.fetchFn
+    };
+  } catch {
+    return null;
+  }
+}
+
+function encodeSnapshotPayload(jsonStr, encryptionKey) {
+  if (!encryptionKey) return jsonStr;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey, iv);
+  const encrypted = Buffer.concat([cipher.update(jsonStr, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return JSON.stringify({
+    v: 1,
+    alg: 'aes-256-gcm',
+    iv: iv.toString('base64'),
+    tag: tag.toString('base64'),
+    data: encrypted.toString('base64')
+  });
+}
+
+function decodeSnapshotPayload(rawStr, encryptionKey) {
+  const parsed = JSON.parse(rawStr);
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && parsed.alg === 'aes-256-gcm' && parsed.iv && parsed.tag && parsed.data) {
+    if (!encryptionKey) {
+      throw new Error('USERS_ENCRYPTION_KEY is required to read encrypted remote users snapshot');
+    }
+    const iv = Buffer.from(parsed.iv, 'base64');
+    const tag = Buffer.from(parsed.tag, 'base64');
+    const data = Buffer.from(parsed.data, 'base64');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', encryptionKey, iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+    const rows = JSON.parse(decrypted);
+    return Array.isArray(rows) ? rows : null;
+  }
+  return null;
+}
+
+function parseIsoMs(val) {
+  if (typeof val !== 'string' || !val.trim()) return 0;
+  const ms = Date.parse(val);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function sanitizeUserRecord(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const id = clampString(String(raw.id || ''), 120);
+  const email = normalizeEmail(raw.email);
+  const passwordHash = typeof raw.passwordHash === 'string' && raw.passwordHash.trim()
+    ? raw.passwordHash.trim()
+    : '';
+  if (!id || !email || !passwordHash) return null;
+
+  const wishlist = Array.isArray(raw.wishlist)
+    ? raw.wishlist.slice(0, MAX_WISHLIST_ITEMS).map(item => {
+        if (!item || typeof item !== 'object') return null;
+        const pid = clampString(String(item.id || item.productId || item.product_id || ''), 160);
+        if (!pid) return null;
+        return {
+          id: pid,
+          productId: pid,
+          name: clampString(item.name || item.title, 240, 'Product'),
+          price: sanitizePriceField(item.price),
+          addedPrice: sanitizePriceField(item.addedPrice ?? item.price),
+          store: clampString(item.store, 80, 'Retailer'),
+          image: sanitizeHttpUrl(item.image),
+          buyUrl: sanitizeHttpUrl(item.buyUrl || item.buy_url),
+          savedAt: typeof item.savedAt === 'string' && parseIsoMs(item.savedAt) > 0
+            ? new Date(item.savedAt).toISOString()
+            : new Date().toISOString()
+        };
+      }).filter(Boolean)
+    : [];
+
+  const priceAlerts = Array.isArray(raw.priceAlerts)
+    ? raw.priceAlerts.slice(0, MAX_PRICE_ALERTS).map(item => {
+        if (!item || typeof item !== 'object') return null;
+        const pid = clampString(String(item.id || item.productId || ''), 160);
+        const target = Number(item.targetPrice);
+        if (!pid || !Number.isFinite(target) || target <= 0 || target > 100000000) return null;
+        return {
+          id: pid,
+          productId: pid,
+          name: clampString(item.name || item.title, 240, 'Product'),
+          currentPrice: item.currentPrice != null && Number.isFinite(Number(item.currentPrice)) ? Number(item.currentPrice) : null,
+          targetPrice: target,
+          store: clampString(item.store, 80, 'Retailer'),
+          image: sanitizeHttpUrl(item.image),
+          buyUrl: sanitizeHttpUrl(item.buyUrl),
+          createdAt: typeof item.createdAt === 'string' && parseIsoMs(item.createdAt) > 0
+            ? new Date(item.createdAt).toISOString()
+            : new Date().toISOString(),
+          lastNotifiedAt: typeof item.lastNotifiedAt === 'string' && parseIsoMs(item.lastNotifiedAt) > 0
+            ? new Date(item.lastNotifiedAt).toISOString()
+            : undefined,
+          lastNotifiedPrice: item.lastNotifiedPrice != null && Number.isFinite(Number(item.lastNotifiedPrice))
+            ? Number(item.lastNotifiedPrice)
+            : undefined
+        };
+      }).filter(Boolean)
+    : [];
+
+  const createdAt = typeof raw.createdAt === 'string' && parseIsoMs(raw.createdAt) > 0
+    ? new Date(raw.createdAt).toISOString()
+    : new Date().toISOString();
+  const updatedAt = typeof raw.updatedAt === 'string' && parseIsoMs(raw.updatedAt) > 0
+    ? new Date(raw.updatedAt).toISOString()
+    : createdAt;
+
+  return {
+    id,
+    name: clampString(raw.name, 100, email.split('@')[0]),
+    email,
+    passwordHash,
+    tokenVersion: Number.isInteger(raw.tokenVersion) && raw.tokenVersion >= 0 ? raw.tokenVersion : 0,
+    wishlist,
+    priceAlerts,
+    welcomeEmailSent: Boolean(raw.welcomeEmailSent),
+    otpHash: typeof raw.otpHash === 'string' ? raw.otpHash : null,
+    otpExpiry: raw.otpExpiry || null,
+    otpAttempts: Number.isInteger(raw.otpAttempts) && raw.otpAttempts >= 0 ? raw.otpAttempts : 0,
+    resetToken: typeof raw.resetToken === 'string' ? raw.resetToken : null,
+    resetTokenExpiry: raw.resetTokenExpiry || null,
+    createdAt,
+    updatedAt
+  };
+}
+
+function pushUsersSnapshotToRemote(jsonStr) {
+  const remote = getRemoteConfig();
+  if (!remote) return Promise.resolve(false);
+
+  remotePushQueue = remotePushQueue.then(async () => {
+    try {
+      const payload = encodeSnapshotPayload(jsonStr, remote.encryptionKey);
+      const res = await remote.fetchFn(remote.url, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${remote.token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(['SET', remote.key, payload]),
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined
+      });
+      if (!res.ok) {
+        if (!remoteWarned) {
+          remoteWarned = true;
+          console.warn(`[users.js] Remote users snapshot push returned HTTP ${res.status}.`);
+        }
+        return false;
+      }
+      remoteLastSyncedAt = new Date().toISOString();
+      remoteWarned = false;
+      return true;
+    } catch (err) {
+      if (!remoteWarned) {
+        remoteWarned = true;
+        console.warn('[users.js] Remote users snapshot push failed:', err?.message || 'network_error');
+      }
+      return false;
+    }
+  });
+  return remotePushQueue;
+}
+
+function scheduleRemotePush(jsonStr) {
+  if (!getRemoteConfig()) return;
+  remotePendingSnapshot = jsonStr;
+  if (remotePushTimer) return;
+  remotePushTimer = setTimeout(() => {
+    remotePushTimer = null;
+    if (remotePendingSnapshot === null) return;
+    const snap = remotePendingSnapshot;
+    remotePendingSnapshot = null;
+    pushUsersSnapshotToRemote(snap).catch(() => {});
+  }, REMOTE_PUSH_DEBOUNCE_MS);
+  if (remotePushTimer.unref) remotePushTimer.unref();
+}
+
+export async function flushUsersRemotePush() {
+  if (remotePushTimer) {
+    clearTimeout(remotePushTimer);
+    remotePushTimer = null;
+  }
+  if (remotePendingSnapshot !== null) {
+    const snap = remotePendingSnapshot;
+    remotePendingSnapshot = null;
+    await pushUsersSnapshotToRemote(snap);
+  }
+  await remotePushQueue;
+}
+
+export function getUsersPersistenceStatus() {
+  const remote = getRemoteConfig();
+  return {
+    mode: remote ? 'remote-redis' : 'local-disk',
+    remoteConfigured: Boolean(remote),
+    encryptedAtRest: Boolean(remote && remote.encryptionKey),
+    remoteLastSyncedAt
+  };
+}
+
+/**
+ * Hydrates user accounts, wishlists, and price alerts from Upstash Redis on startup.
+ * Merges per user by updatedAt so newer edits (including deletions & alert cooldowns) win.
+ */
+export async function hydrateUsersFromRemote() {
+  const remote = getRemoteConfig();
+  if (!remote) return { ok: false, configured: false, added: 0, updated: 0 };
+
+  const localUsers = getAllUsers();
+  try {
+    const res = await remote.fetchFn(remote.url, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${remote.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', remote.key]),
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined
+    });
+    if (!res.ok) {
+      console.warn(`[users.js] Remote users hydrate returned HTTP ${res.status}.`);
+      return { ok: false, configured: true, error: `HTTP ${res.status}`, added: 0, updated: 0 };
+    }
+    const payload = await res.json().catch(() => null);
+    const rawStr = payload && typeof payload.result === 'string' ? payload.result : null;
+
+    if (!rawStr) {
+      if (localUsers.length > 0) {
+        await pushUsersSnapshotToRemote(JSON.stringify(localUsers));
+      }
+      return { ok: true, configured: true, added: 0, updated: 0, seededRemote: localUsers.length > 0 };
+    }
+
+    const remoteRows = decodeSnapshotPayload(rawStr, remote.encryptionKey);
+    if (!Array.isArray(remoteRows)) {
+      return { ok: false, configured: true, error: 'Remote users snapshot is invalid', added: 0, updated: 0 };
+    }
+
+    const byKey = new Map();
+    const keyOf = (u) => normalizeEmail(u.email) || `id:${u.id}`;
+    for (const u of localUsers) {
+      byKey.set(keyOf(u), u);
+    }
+
+    let added = 0;
+    let updated = 0;
+    let shouldPushBack = false;
+
+    for (const rawRow of remoteRows) {
+      const cleanRemote = sanitizeUserRecord(rawRow);
+      if (!cleanRemote) continue;
+      const key = keyOf(cleanRemote);
+      const existing = byKey.get(key);
+      if (!existing) {
+        byKey.set(key, cleanRemote);
+        added++;
+        continue;
+      }
+
+      const localMs = parseIsoMs(existing.updatedAt || existing.createdAt);
+      const remoteMs = parseIsoMs(cleanRemote.updatedAt || cleanRemote.createdAt);
+      if (remoteMs > localMs) {
+        byKey.set(key, {
+          ...cleanRemote,
+          tokenVersion: Math.max(Number(existing.tokenVersion || 0), Number(cleanRemote.tokenVersion || 0))
+        });
+        updated++;
+      } else if (localMs > remoteMs) {
+        shouldPushBack = true;
+      }
+    }
+
+    if (localUsers.length > remoteRows.length) {
+      shouldPushBack = true;
+    }
+
+    const merged = Array.from(byKey.values());
+    if (added > 0 || updated > 0) {
+      saveAllUsers(merged, { skipRemoteSync: true });
+      console.info(`[users.js] Hydrated ${added} new and ${updated} updated user record(s) from remote store.`);
+    }
+
+    remoteLastSyncedAt = new Date().toISOString();
+    if (shouldPushBack) {
+      await pushUsersSnapshotToRemote(JSON.stringify(merged));
+    }
+
+    return { ok: true, configured: true, added, updated, total: merged.length };
+  } catch (err) {
+    console.warn('[users.js] Remote users hydrate failed:', err?.message || 'network_error');
+    return { ok: false, configured: true, error: err?.message || 'network_error', added: 0, updated: 0 };
+  }
+}
 
 export function ensureDataDirectory() {
-  if (!existsSync(DATA_DIR)) {
-    mkdirSync(DATA_DIR, { recursive: true });
+  const dir = path.dirname(usersFilePath);
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true });
   }
-  if (!existsSync(USERS_FILE)) {
-    writeFileSync(USERS_FILE, '[]', 'utf8');
+  if (!existsSync(usersFilePath)) {
+    writeFileSync(usersFilePath, '[]', 'utf8');
   }
 }
 
@@ -82,7 +439,7 @@ function hashResetToken(token) {
 export function getAllUsers() {
   ensureDataDirectory();
   try {
-    const raw = readFileSync(USERS_FILE, 'utf8');
+    const raw = readFileSync(usersFilePath, 'utf8');
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) {
       throw new Error('users.json root value is not an array');
@@ -91,7 +448,7 @@ export function getAllUsers() {
   } catch (err) {
     console.warn('[users.js] Could not parse users.json, attempting backup recovery:', err.message);
     try {
-      const bakFile = `${USERS_FILE}.bak`;
+      const bakFile = `${usersFilePath}.bak`;
       if (existsSync(bakFile)) {
         const bakRaw = readFileSync(bakFile, 'utf8');
         const recovered = JSON.parse(bakRaw);
@@ -108,28 +465,29 @@ export function getAllUsers() {
 }
 
 /**
- * Writes users atomically to disk using temp file + rename and maintains a .bak file
+ * Writes users atomically to disk using temp file + rename and maintains a .bak file.
+ * Also queues a remote Upstash Redis snapshot push when configured.
  */
-export function saveAllUsers(users) {
+export function saveAllUsers(users, { skipRemoteSync = false } = {}) {
   ensureDataDirectory();
-  const tempFile = `${USERS_FILE}.${process.pid}.${Date.now()}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  const tempFile = `${usersFilePath}.${process.pid}.${Date.now()}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  const payload = JSON.stringify(users, null, 2);
   try {
-    const payload = JSON.stringify(users, null, 2);
     writeFileSync(tempFile, payload, 'utf8');
 
     // Create backup before replacing
-    if (existsSync(USERS_FILE)) {
+    if (existsSync(usersFilePath)) {
       try {
-        copyFileSync(USERS_FILE, `${USERS_FILE}.bak`);
+        copyFileSync(usersFilePath, `${usersFilePath}.bak`);
       } catch {}
     }
 
     // Atomic replace
     try {
-      renameSync(tempFile, USERS_FILE);
+      renameSync(tempFile, usersFilePath);
     } catch {
       // Windows lock fallback
-      copyFileSync(tempFile, USERS_FILE);
+      copyFileSync(tempFile, usersFilePath);
       try { unlinkSync(tempFile); } catch {}
     }
   } catch (err) {
@@ -138,6 +496,10 @@ export function saveAllUsers(users) {
       if (existsSync(tempFile)) unlinkSync(tempFile);
     } catch {}
     throw err;
+  }
+
+  if (!skipRemoteSync) {
+    scheduleRemotePush(JSON.stringify(users));
   }
 }
 
@@ -285,6 +647,7 @@ export async function addWishlistItem(userId, product) {
   }
 
   users[idx].wishlist = list;
+  users[idx].updatedAt = new Date().toISOString();
   saveAllUsers(users);
 
   return getWishlist(userId);
@@ -301,6 +664,7 @@ export async function removeWishlistItem(userId, productId) {
   const prodId = String(productId);
   const list = Array.isArray(users[idx].wishlist) ? users[idx].wishlist : [];
   users[idx].wishlist = list.filter(p => String(p.id || p.productId || p.product_id) !== prodId);
+  users[idx].updatedAt = new Date().toISOString();
   saveAllUsers(users);
 
   return getWishlist(userId);
@@ -363,6 +727,7 @@ export async function setPriceAlert(userId, alertData) {
   }
 
   users[idx].priceAlerts = alerts;
+  users[idx].updatedAt = new Date().toISOString();
   saveAllUsers(users);
 
   return getPriceAlerts(userId);
@@ -379,6 +744,7 @@ export async function removePriceAlert(userId, productId) {
   const prodId = String(productId);
   const alerts = Array.isArray(users[idx].priceAlerts) ? users[idx].priceAlerts : [];
   users[idx].priceAlerts = alerts.filter(a => String(a.id || a.productId) !== prodId);
+  users[idx].updatedAt = new Date().toISOString();
   saveAllUsers(users);
 
   return getPriceAlerts(userId);

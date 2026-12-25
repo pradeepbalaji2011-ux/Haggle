@@ -14,7 +14,7 @@ import { getFeaturedProducts } from './featured.js';
 import { getScrapersHealth } from './providers/html-scraper.js';
 import { getHybridProviderStatus, searchPlatformProducts } from './providers/hybrid.js';
 import { TOP_PLATFORMS } from './platforms.js';
-import { ensureDataDirectory } from './users.js';
+import { ensureDataDirectory, hydrateUsersFromRemote, getUsersPersistenceStatus, flushUsersRemotePush } from './users.js';
 import { startTrendingUpdater } from './chatbot/trending-updater.js';
 import { startPriceScheduler } from './chatbot/scheduler.js';
 import { isMailerConfigured } from './mailer.js';
@@ -176,6 +176,7 @@ app.get('/api/health', (_req, res) => {
     engine: 'haggle-modular',
     provider: providerStatus.mode,
     providerStatus,
+    usersPersistence: getUsersPersistenceStatus(),
     emailConfigured: isMailerConfigured(),
     scrapers,
     notice: blocked.length > 0
@@ -282,7 +283,8 @@ async function startServer() {
     ensureDataDirectory();
     console.log('✓ Haggle database and storage initialized.');
 
-    // Hydrate catalog & price history from optional remote Upstash Redis snapshot before warm-up
+    // Hydrate users/wishlists/alerts, catalog & price history from optional remote Upstash Redis snapshot before warm-up
+    await hydrateUsersFromRemote().catch(() => {});
     await hydrateCatalogFromRemote().catch(() => {});
     await hydratePriceHistoryFromRemote().catch(() => {});
 
@@ -296,6 +298,7 @@ async function startServer() {
     });
 
     const shutdown = () => {
+      flushUsersRemotePush().catch(() => {});
       server.close(() => process.exit(0));
       setTimeout(() => process.exit(0), 5000).unref();
     };
