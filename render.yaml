@@ -6,10 +6,6 @@ services:
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /api/health
-    disk:
-      name: haggle-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
@@ -18,9 +14,15 @@ services:
       - key: SITE_URL
         value: https://haggle-2mki.onrender.com
       - key: DATA_DIR
-        value: /var/data
+        value: ./data
       - key: JWT_SECRET
         generateValue: true
+      - key: CATALOG_INGEST_TOKEN
+        sync: false
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
       - key: ADMIN_EMAIL
         sync: false
       - key: EMAIL_USER

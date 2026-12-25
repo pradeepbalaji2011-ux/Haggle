@@ -16,6 +16,9 @@ const serverUrlInput = document.getElementById('serverUrlInput');
 const ingestTokenInput = document.getElementById('ingestTokenInput');
 const autoSyncCheckbox = document.getElementById('autoSyncCheckbox');
 const openAppBtn = document.getElementById('openAppBtn');
+const backupCatalogBtn = document.getElementById('backupCatalogBtn');
+const restoreCatalogBtn = document.getElementById('restoreCatalogBtn');
+const restoreFileInput = document.getElementById('restoreFileInput');
 
 let activeTabId = null;
 let currentProducts = [];
@@ -244,6 +247,89 @@ settingsForm.addEventListener('submit', async (e) => {
         : (check.error || 'Saved settings, but could not reach Haggle server at that URL.'),
       'err'
     );
+  }
+});
+
+backupCatalogBtn?.addEventListener('click', async () => {
+  const serverUrl = (serverUrlInput.value || currentServerUrl || '').trim().replace(/\/+$/, '');
+  const ingestToken = ingestTokenInput.value.trim();
+  if (!serverUrl || !ingestToken) {
+    showFeedback('Save your Server URL and Ingest Token first to download a backup.', 'err');
+    return;
+  }
+  backupCatalogBtn.disabled = true;
+  showFeedback('Downloading verified catalog backup...');
+  try {
+    const res = await fetch(`${serverUrl}/api/products/catalog/export`, {
+      headers: { 'Authorization': `Bearer ${ingestToken}` }
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showFeedback(data.error || `Backup failed (HTTP ${res.status}).`, 'err');
+      return;
+    }
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `haggle-catalog-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    showFeedback(`Backed up ${data.count ?? 0} verified listings.`, 'ok');
+  } catch (err) {
+    showFeedback(err?.message || 'Could not download backup.', 'err');
+  } finally {
+    backupCatalogBtn.disabled = false;
+  }
+});
+
+restoreCatalogBtn?.addEventListener('click', () => {
+  const serverUrl = (serverUrlInput.value || currentServerUrl || '').trim().replace(/\/+$/, '');
+  const ingestToken = ingestTokenInput.value.trim();
+  if (!serverUrl || !ingestToken) {
+    showFeedback('Save your Server URL and Ingest Token first to restore a backup.', 'err');
+    return;
+  }
+  restoreFileInput?.click();
+});
+
+restoreFileInput?.addEventListener('change', async () => {
+  const file = restoreFileInput.files?.[0];
+  restoreFileInput.value = '';
+  if (!file) return;
+  const serverUrl = (serverUrlInput.value || currentServerUrl || '').trim().replace(/\/+$/, '');
+  const ingestToken = ingestTokenInput.value.trim();
+  restoreCatalogBtn.disabled = true;
+  showFeedback('Restoring catalog backup...');
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const products = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.products) ? parsed.products : []);
+    if (products.length === 0) {
+      showFeedback('Selected JSON file contains no product listings.', 'err');
+      return;
+    }
+    const res = await fetch(`${serverUrl}/api/products/catalog/restore`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${ingestToken}`
+      },
+      body: JSON.stringify({ products })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showFeedback(data.error || `Restore failed (HTTP ${res.status}).`, 'err');
+      return;
+    }
+    showFeedback(`Restored! Added ${data.added ?? 0}, updated ${data.updated ?? 0} (${data.totalProducts ?? 0} total).`, 'ok');
+    await refreshServerStats(serverUrl, ingestToken);
+  } catch (err) {
+    showFeedback(err?.message || 'Invalid backup JSON file.', 'err');
+  } finally {
+    restoreCatalogBtn.disabled = false;
   }
 });
 

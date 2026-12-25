@@ -19,14 +19,21 @@ import { startTrendingUpdater } from './chatbot/trending-updater.js';
 import { startPriceScheduler } from './chatbot/scheduler.js';
 import { isMailerConfigured } from './mailer.js';
 import { getPriceHistoryStats } from './db.js';
-import { getCatalogStats, upsertCatalogProducts } from './catalog.js';
+import { getCatalogStats, upsertCatalogProducts, hydrateCatalogFromRemote } from './catalog.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '256kb' }));
+const jsonBodyParser = express.json({ limit: '256kb' });
+app.use((req, res, next) => {
+  // /api/products/catalog/restore uses its own token-gated 4mb parser
+  if (req.method === 'POST' && req.path === '/api/products/catalog/restore') {
+    return next();
+  }
+  return jsonBodyParser(req, res, next);
+});
 
 // Ensure all responses default to charset=utf-8
 app.use((_req, res, next) => {
@@ -274,6 +281,9 @@ async function startServer() {
   try {
     ensureDataDirectory();
     console.log('✓ Haggle database and storage initialized.');
+
+    // Hydrate catalog from optional remote Upstash Redis snapshot before warm-up
+    await hydrateCatalogFromRemote().catch(() => {});
 
     // Start background trending & price tracker scheduler
     startTrendingUpdater();

@@ -8,14 +8,21 @@
  */
 
 import crypto from 'node:crypto';
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { searchShopping, searchPlatformProducts, getProductOffers, getProductDetail } from '../providers/hybrid.js';
 import { filterRelevantProducts } from '../relevance.js';
 import { deduplicateProducts } from '../dedupe.js';
 import { getFeaturedProducts } from '../featured.js';
 import { recordPrices } from '../db.js';
-import { upsertCatalogProducts, getCatalogByPlatform, searchCatalog, getCatalogStats } from '../catalog.js';
+import {
+  upsertCatalogProducts,
+  getCatalogByPlatform,
+  searchCatalog,
+  getCatalogStats,
+  exportCatalogEntries,
+  restoreCatalogEntries
+} from '../catalog.js';
 import { TOP_PLATFORMS, TOTAL_PLATFORMS } from '../platforms.js';
 
 const router = Router();
@@ -572,6 +579,42 @@ router.post('/catalog/ingest', ingestRateLimiter, (req, res) => {
     recordPrices(priced).catch(() => {});
   }
   res.json({ ok: true, received: items.length, accepted });
+});
+
+/**
+ * GET /api/products/catalog/export
+ * Token-authenticated full backup download of verified catalog listings.
+ */
+router.get('/catalog/export', ingestRateLimiter, (req, res) => {
+  const auth = verifyIngestToken(req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({ ok: false, error: auth.error });
+  }
+  const products = exportCatalogEntries();
+  const exportedAt = new Date().toISOString();
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="haggle-catalog-backup.json"');
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, exportedAt, count: products.length, products });
+});
+
+/**
+ * POST /api/products/catalog/restore
+ * Token-authenticated merge-restore of a catalog JSON backup (up to 4MB).
+ * Never overwrites fresher local prices/timestamps.
+ */
+router.post('/catalog/restore', ingestRateLimiter, express.json({ limit: '4mb' }), (req, res) => {
+  const auth = verifyIngestToken(req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({ ok: false, error: auth.error });
+  }
+  const raw = req.body;
+  const items = Array.isArray(raw) ? raw : (Array.isArray(raw?.products) ? raw.products : []);
+  if (items.length === 0) {
+    return res.status(400).json({ ok: false, error: 'Provide a non-empty products array or backup file.' });
+  }
+  const result = restoreCatalogEntries(items, 'restore');
+  res.json({ ok: true, ...result });
 });
 
 export default router;

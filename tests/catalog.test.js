@@ -2,15 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import {
   setCatalogFileForTests,
+  setRemoteConfigForTests,
   normalizeCatalogEntry,
   upsertCatalogProducts,
   getCatalogByPlatform,
   searchCatalog,
   getCatalogStats,
-  flushCatalogNow
+  flushCatalogNow,
+  hydrateCatalogFromRemote,
+  pushCatalogToRemoteNow,
+  exportCatalogEntries,
+  restoreCatalogEntries
 } from '../server/catalog.js';
 
 function createTempCatalog() {
@@ -127,4 +132,172 @@ test('Catalog: strips U+FFFD and control characters and blocks non-HTTP schemes'
   assert.equal(entry.name, 'Philips Air Fryer HD9200');
   assert.equal(entry.buyUrl, null);
   assert.equal(entry.image, null);
+});
+
+test('Catalog: loads seed snapshot on cold start and lets newer local prices win', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'haggle-catalog-seed-test-'));
+  const file = path.join(dir, 'catalog.json');
+  const seedFile = path.join(dir, 'catalog.seed.json');
+  try {
+    writeFileSync(seedFile, JSON.stringify([
+      {
+        name: 'Tata CLiQ Watch A',
+        price: 5999,
+        store: 'Tata CLiQ',
+        platformId: 'tatacliq',
+        buyUrl: 'https://www.tatacliq.com/watch-a/p-mp0001',
+        firstSeenAt: '2026-12-20T10:00:00.000Z',
+        lastUpdatedAt: '2026-12-20T10:00:00.000Z'
+      },
+      {
+        name: 'Myntra Sneaker B',
+        price: 2999,
+        store: 'Myntra',
+        platformId: 'myntra',
+        buyUrl: 'https://www.myntra.com/shoes/brand/sneaker-b/999/buy',
+        firstSeenAt: '2026-12-20T10:00:00.000Z',
+        lastUpdatedAt: '2026-12-20T10:00:00.000Z'
+      }
+    ]), 'utf8');
+
+    // Simulate local catalog having a newer price for Watch A only
+    writeFileSync(file, JSON.stringify([
+      {
+        name: 'Tata CLiQ Watch A',
+        price: 5499,
+        store: 'Tata CLiQ',
+        platformId: 'tatacliq',
+        buyUrl: 'https://www.tatacliq.com/watch-a/p-mp0001',
+        firstSeenAt: '2026-12-20T10:00:00.000Z',
+        lastUpdatedAt: '2026-12-25T10:00:00.000Z'
+      }
+    ]), 'utf8');
+
+    setCatalogFileForTests(file, seedFile);
+    const stats = getCatalogStats();
+    assert.equal(stats.totalProducts, 2);
+    assert.equal(stats.persistence.seedCount, 2);
+
+    const tc = getCatalogByPlatform('tatacliq');
+    assert.equal(tc.products[0].price, 5499);
+    assert.equal(tc.products[0].lowestPrice, 5499);
+    assert.equal(tc.products[0].highestPrice, 5999);
+
+    const myntra = getCatalogByPlatform('myntra');
+    assert.equal(myntra.products.length, 1);
+    assert.equal(myntra.products[0].price, 2999);
+  } finally {
+    setCatalogFileForTests(null);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Catalog: hydrates from and pushes to remote Upstash Redis REST store safely', async () => {
+  const tmp = createTempCatalog();
+  const calls = [];
+  const remoteItem = {
+    name: 'JioMart Basmati Rice 5kg',
+    price: 649,
+    store: 'JioMart',
+    platformId: 'jiomart',
+    buyUrl: 'https://www.jiomart.com/p/groceries/basmati-5kg/12345',
+    firstSeenAt: '2026-12-24T12:00:00.000Z',
+    lastUpdatedAt: '2026-12-24T12:00:00.000Z'
+  };
+
+  try {
+    // Non-HTTPS URL must be rejected
+    setRemoteConfigForTests({
+      url: 'http://insecure.example.com',
+      token: 'secret-token-123456',
+      fetchFn: async () => { throw new Error('Should not be called'); }
+    });
+    assert.equal(getCatalogStats().persistence.remoteConfigured, false);
+
+    // Valid HTTPS mock
+    let remoteValue = JSON.stringify([remoteItem]);
+    setRemoteConfigForTests({
+      url: 'https://mock-upstash.example.com',
+      token: 'mock-token-123456',
+      key: 'haggle:test:catalog',
+      fetchFn: async (url, init) => {
+        const body = JSON.parse(init.body);
+        calls.push({ url, cmd: body[0], key: body[1] });
+        if (body[0] === 'GET') {
+          return { ok: true, json: async () => ({ result: remoteValue }) };
+        }
+        if (body[0] === 'SET') {
+          remoteValue = body[2];
+          return { ok: true, json: async () => ({ result: 'OK' }) };
+        }
+        return { ok: false, status: 400 };
+      }
+    });
+
+    assert.equal(getCatalogStats().persistence.remoteConfigured, true);
+    const hy = await hydrateCatalogFromRemote();
+    assert.equal(hy.ok, true);
+    assert.equal(hy.added, 1);
+    assert.equal(getCatalogByPlatform('jiomart').products.length, 1);
+
+    // Push updated catalog upstream
+    upsertCatalogProducts([{
+      name: 'Nykaa Matte Lipstick',
+      price: 599,
+      store: 'Nykaa',
+      buyUrl: 'https://www.nykaa.com/nykaa-matte-lipstick/p/4567'
+    }], 'extension');
+    const pushed = await pushCatalogToRemoteNow();
+    assert.equal(pushed.ok, true);
+    assert.equal(pushed.count, 2);
+    const savedRemote = JSON.parse(remoteValue);
+    assert.equal(savedRemote.length, 2);
+    assert.ok(calls.some(c => c.cmd === 'GET' && c.key === 'haggle:test:catalog'));
+    assert.ok(calls.some(c => c.cmd === 'SET' && c.key === 'haggle:test:catalog'));
+  } finally {
+    setRemoteConfigForTests(null);
+    setCatalogFileForTests(null);
+    rmSync(tmp.dir, { recursive: true, force: true });
+  }
+});
+
+test('Catalog: export omits internal keys and restore never downgrades newer prices', () => {
+  const tmp = createTempCatalog();
+  try {
+    upsertCatalogProducts([{
+      name: 'FirstCry Wooden Toy Set',
+      price: 799,
+      store: 'FirstCry',
+      buyUrl: 'https://www.firstcry.com/brand/wooden-toy-set/1111/product-detail'
+    }], 'live');
+
+    const exported = exportCatalogEntries();
+    assert.equal(exported.length, 1);
+    assert.equal('_key' in exported[0], false);
+
+    // Attempt to restore an OLDER higher price + one brand-new item
+    const res = restoreCatalogEntries([
+      {
+        name: 'FirstCry Wooden Toy Set',
+        price: 999,
+        store: 'FirstCry',
+        buyUrl: 'https://www.firstcry.com/brand/wooden-toy-set/1111/product-detail',
+        lastUpdatedAt: '2020-01-01T00:00:00.000Z'
+      },
+      {
+        name: 'Snapdeal Bluetooth Speaker',
+        price: 1299,
+        store: 'Snapdeal',
+        buyUrl: 'https://www.snapdeal.com/product/bluetooth-speaker/987654'
+      }
+    ], 'restore');
+
+    assert.equal(res.added, 1);
+    assert.equal(getCatalogByPlatform('firstcry').products[0].price, 799);
+    assert.equal(getCatalogByPlatform('firstcry').products[0].highestPrice, 999);
+    assert.equal(getCatalogByPlatform('snapdeal').products.length, 1);
+  } finally {
+    setCatalogFileForTests(null);
+    rmSync(tmp.dir, { recursive: true, force: true });
+  }
 });

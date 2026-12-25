@@ -49,13 +49,15 @@ describe('Group 3 - Deployment on Render', () => {
     assert.ok(indexJs.includes('getScrapersHealth'), 'index.js must use getScrapersHealth for /api/health');
   });
 
-  it('render.yaml exists and defines persistent disk and required env vars', () => {
+  it('render.yaml exists and defines persistence and required env vars', () => {
     assert.ok(existsSync(path.join(ROOT, 'render.yaml')), 'render.yaml must exist');
     const yaml = readFileSync(path.join(ROOT, 'render.yaml'), 'utf8');
-    assert.ok(yaml.includes('/var/data'), 'render.yaml must mount persistent disk at /var/data');
     assert.ok(yaml.includes('JWT_SECRET'));
     assert.ok(yaml.includes('DATA_DIR'));
     assert.ok(yaml.includes('SITE_URL'));
+    assert.ok(yaml.includes('CATALOG_INGEST_TOKEN'));
+    assert.ok(yaml.includes('UPSTASH_REDIS_REST_URL'));
+    assert.ok(yaml.includes('UPSTASH_REDIS_REST_TOKEN'));
   });
 });
 

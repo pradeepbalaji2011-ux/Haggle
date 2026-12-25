@@ -17,16 +17,21 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, renameSync, unlinkSync } from 'node:fs';
 import { writeFile, copyFile, rename, unlink } from 'node:fs/promises';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { resolveDataDir } from './data-dir.js';
 import { TOP_PLATFORMS, matchPlatform } from './platforms.js';
 import { validateAndCleanBuyUrl } from './links.js';
 import { filterRelevantProducts } from './relevance.js';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_SEED_FILE = path.join(__dirname, '../data/catalog.seed.json');
 const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 let catalogFilePath = path.join(DATA_DIR, 'catalog.json');
+let seedFilePathOverride = undefined; // undefined = auto (local dir seed or REPO_SEED_FILE), null = disabled
 const MAX_CATALOG_ENTRIES = 3000;
 const FLUSH_DEBOUNCE_MS = 1200;
+const REMOTE_PUSH_MIN_INTERVAL_MS = 5000;
 
 const PLATFORM_BY_ID = new Map(TOP_PLATFORMS.map(p => [p.id, p]));
 
@@ -34,15 +39,81 @@ let catalogMap = null; // Map<canonicalKey, entry>
 let flushTimer = null;
 let writeQueue = Promise.resolve();
 let dirty = false;
+let loadedSeedCount = 0;
 
-export function setCatalogFileForTests(customPath) {
+// Optional remote persistence (Upstash Redis REST API)
+let remoteConfigOverride = null; // used in unit tests
+let remoteLastSyncedAt = null;
+let remoteLastPushMs = 0;
+let remotePushTimer = null;
+let remotePushQueue = Promise.resolve();
+let remoteWarned = false;
+
+export function setCatalogFileForTests(customPath, seedPath = null) {
   if (flushTimer) {
     clearTimeout(flushTimer);
     flushTimer = null;
   }
+  if (remotePushTimer) {
+    clearTimeout(remotePushTimer);
+    remotePushTimer = null;
+  }
   dirty = false;
   catalogMap = null;
+  loadedSeedCount = 0;
+  remoteLastSyncedAt = null;
+  remoteLastPushMs = 0;
+  remoteWarned = false;
   catalogFilePath = customPath || path.join(DATA_DIR, 'catalog.json');
+  seedFilePathOverride = customPath ? seedPath : undefined;
+}
+
+export function setRemoteConfigForTests(cfg) {
+  remoteConfigOverride = cfg || null;
+  remoteLastSyncedAt = null;
+  remoteLastPushMs = 0;
+  remoteWarned = false;
+}
+
+function getRemoteConfig() {
+  const source = remoteConfigOverride || {
+    url: process.env.UPSTASH_REDIS_REST_URL,
+    token: process.env.UPSTASH_REDIS_REST_TOKEN,
+    key: process.env.CATALOG_REMOTE_KEY || 'haggle:catalog:v1',
+    fetchFn: globalThis.fetch
+  };
+  const rawUrl = String(source.url || '').trim().replace(/\/+$/, '');
+  const token = String(source.token || '').trim();
+  const key = cleanText(source.key || 'haggle:catalog:v1', 120) || 'haggle:catalog:v1';
+  if (!rawUrl || !token || typeof source.fetchFn !== 'function') {
+    return null;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+      return null;
+    }
+    return { url: parsed.origin + parsed.pathname.replace(/\/+$/, ''), token, key, fetchFn: source.fetchFn };
+  } catch {
+    return null;
+  }
+}
+
+function parseIsoMs(value) {
+  if (typeof value !== 'string' || !value.trim()) return 0;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function resolveSeedFilePath() {
+  if (seedFilePathOverride === null) return null;
+  if (typeof seedFilePathOverride === 'string') {
+    return existsSync(seedFilePathOverride) ? seedFilePathOverride : null;
+  }
+  const siblingSeed = path.join(path.dirname(catalogFilePath), 'catalog.seed.json');
+  if (existsSync(siblingSeed)) return siblingSeed;
+  if (existsSync(REPO_SEED_FILE)) return REPO_SEED_FILE;
+  return null;
 }
 
 function cleanText(raw, maxLen = 240) {
@@ -95,9 +166,85 @@ function buildCanonicalKey(platformId, buyUrl, name) {
   return `name:${platformId}:${slug}`;
 }
 
+function mergeEntryByFreshness(map, incoming, fallbackSource = 'restore') {
+  const entry = normalizeCatalogEntry(incoming, incoming?.source || fallbackSource);
+  if (!entry) return { status: 'invalid' };
+
+  const inFirst = parseIsoMs(incoming?.firstSeenAt) > 0 ? new Date(incoming.firstSeenAt).toISOString() : entry.firstSeenAt;
+  const inLast = parseIsoMs(incoming?.lastUpdatedAt) > 0 ? new Date(incoming.lastUpdatedAt).toISOString() : entry.lastUpdatedAt;
+  const inLowRaw = Number(incoming?.lowestPrice);
+  const inHighRaw = Number(incoming?.highestPrice);
+  const inLow = Number.isFinite(inLowRaw) && inLowRaw > 0 && inLowRaw <= 50000000 ? inLowRaw : entry.lowestPrice;
+  const inHigh = Number.isFinite(inHighRaw) && inHighRaw > 0 && inHighRaw <= 50000000 ? inHighRaw : entry.highestPrice;
+
+  const existing = map.get(entry._key);
+  if (!existing) {
+    map.set(entry._key, {
+      ...entry,
+      lowestPrice: inLow != null && entry.price != null ? Math.min(entry.price, inLow) : (entry.price ?? inLow ?? null),
+      highestPrice: inHigh != null && entry.price != null ? Math.max(entry.price, inHigh) : (entry.price ?? inHigh ?? null),
+      firstSeenAt: inFirst,
+      lastUpdatedAt: inLast
+    });
+    return { status: 'added' };
+  }
+
+  const existingLastMs = parseIsoMs(existing.lastUpdatedAt);
+  const incomingLastMs = parseIsoMs(inLast);
+  const incomingIsNewer = incomingLastMs > existingLastMs;
+
+  const mergedLowCandidates = [existing.lowestPrice, existing.price, inLow, entry.price].filter(v => v != null && v > 0);
+  const mergedHighCandidates = [existing.highestPrice, existing.price, inHigh, entry.price].filter(v => v != null && v > 0);
+  const earliestCandidates = [existing.firstSeenAt, inFirst].filter(Boolean).sort();
+
+  if (!incomingIsNewer) {
+    // Still backfill missing image/url/rating/price range without downgrading fresher price
+    const patched = {
+      ...existing,
+      image: existing.image || entry.image || null,
+      buyUrl: existing.buyUrl || entry.buyUrl || null,
+      rating: existing.rating ?? entry.rating ?? null,
+      reviews: existing.reviews ?? entry.reviews ?? null,
+      price: existing.price ?? entry.price ?? null,
+      lowestPrice: mergedLowCandidates.length > 0 ? Math.min(...mergedLowCandidates) : null,
+      highestPrice: mergedHighCandidates.length > 0 ? Math.max(...mergedHighCandidates) : null,
+      firstSeenAt: earliestCandidates[0] || existing.firstSeenAt
+    };
+    const changed = patched.image !== existing.image
+      || patched.buyUrl !== existing.buyUrl
+      || patched.price !== existing.price
+      || patched.lowestPrice !== existing.lowestPrice
+      || patched.highestPrice !== existing.highestPrice;
+    if (changed) map.set(entry._key, patched);
+    return { status: changed ? 'updated' : 'skipped_older' };
+  }
+
+  map.set(entry._key, {
+    ...existing,
+    name: entry.name.length >= existing.name.length ? entry.name : existing.name,
+    brand: (entry.brand && entry.brand !== 'Other / Unknown') ? entry.brand : existing.brand,
+    image: entry.image || existing.image || null,
+    buyUrl: entry.buyUrl || existing.buyUrl || null,
+    price: entry.price ?? existing.price ?? null,
+    lowestPrice: mergedLowCandidates.length > 0 ? Math.min(...mergedLowCandidates) : null,
+    highestPrice: mergedHighCandidates.length > 0 ? Math.max(...mergedHighCandidates) : null,
+    rating: entry.rating ?? existing.rating ?? null,
+    reviews: entry.reviews ?? existing.reviews ?? null,
+    productId: entry.productId || existing.productId || null,
+    pageToken: entry.pageToken || existing.pageToken || null,
+    delivery: (entry.delivery && entry.delivery !== 'Check on platform') ? entry.delivery : existing.delivery,
+    inStock: entry.inStock,
+    source: entry.source,
+    firstSeenAt: earliestCandidates[0] || existing.firstSeenAt || inFirst,
+    lastUpdatedAt: inLast
+  });
+  return { status: 'updated' };
+}
+
 function loadCatalog() {
   if (catalogMap !== null) return catalogMap;
   catalogMap = new Map();
+  loadedSeedCount = 0;
   ensureCatalogStorage();
 
   const tryRead = (filePath) => {
@@ -107,6 +254,21 @@ function loadCatalog() {
     return parsed;
   };
 
+  // 1. Load committed seed snapshot first (protects Render Free restarts)
+  const seedFile = resolveSeedFilePath();
+  if (seedFile) {
+    try {
+      const seedRows = tryRead(seedFile);
+      for (const row of seedRows) {
+        const result = mergeEntryByFreshness(catalogMap, row, 'seed');
+        if (result.status === 'added') loadedSeedCount++;
+      }
+    } catch (err) {
+      console.warn('[catalog.js] Could not read catalog.seed.json:', err.message);
+    }
+  }
+
+  // 2. Overlay local catalog.json (newer local prices always win)
   let rows = [];
   try {
     rows = tryRead(catalogFilePath);
@@ -124,8 +286,7 @@ function loadCatalog() {
 
   for (const row of rows) {
     if (!row || !row.platformId || !PLATFORM_BY_ID.has(row.platformId) || !row.name) continue;
-    const key = row._key || buildCanonicalKey(row.platformId, row.buyUrl, row.name);
-    catalogMap.set(key, { ...row, _key: key });
+    mergeEntryByFreshness(catalogMap, row, row.source || 'live');
   }
 
   return catalogMap;
@@ -144,6 +305,155 @@ function pruneIfNeeded(map) {
   map.clear();
   for (const [k, v] of entries.slice(0, MAX_CATALOG_ENTRIES)) {
     map.set(k, v);
+  }
+}
+
+async function pushSnapshotToRemote(snapshotJson) {
+  const remote = getRemoteConfig();
+  if (!remote) return false;
+
+  remotePushQueue = remotePushQueue.then(async () => {
+    try {
+      const res = await remote.fetchFn(remote.url, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${remote.token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(['SET', remote.key, snapshotJson]),
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined
+      });
+      if (!res.ok) {
+        if (!remoteWarned) {
+          remoteWarned = true;
+          console.warn(`[catalog.js] Remote snapshot push returned HTTP ${res.status}.`);
+        }
+        return false;
+      }
+      remoteLastPushMs = Date.now();
+      remoteLastSyncedAt = new Date(remoteLastPushMs).toISOString();
+      remoteWarned = false;
+      return true;
+    } catch (err) {
+      if (!remoteWarned) {
+        remoteWarned = true;
+        console.warn('[catalog.js] Remote snapshot push failed:', err?.message || err);
+      }
+      return false;
+    }
+  });
+
+  return remotePushQueue;
+}
+
+function scheduleRemotePush(force = false) {
+  if (!getRemoteConfig()) return;
+  if (force) {
+    if (remotePushTimer) {
+      clearTimeout(remotePushTimer);
+      remotePushTimer = null;
+    }
+    const map = loadCatalog();
+    pruneIfNeeded(map);
+    const snapshot = JSON.stringify(Array.from(map.values()).map(stripInternalKey));
+    pushSnapshotToRemote(snapshot).catch(() => {});
+    return;
+  }
+
+  const elapsed = Date.now() - remoteLastPushMs;
+  if (elapsed >= REMOTE_PUSH_MIN_INTERVAL_MS && !remotePushTimer) {
+    const map = loadCatalog();
+    pruneIfNeeded(map);
+    const snapshot = JSON.stringify(Array.from(map.values()).map(stripInternalKey));
+    pushSnapshotToRemote(snapshot).catch(() => {});
+    return;
+  }
+
+  if (remotePushTimer) return;
+  const waitMs = Math.max(500, REMOTE_PUSH_MIN_INTERVAL_MS - elapsed);
+  remotePushTimer = setTimeout(() => {
+    remotePushTimer = null;
+    if (catalogMap === null) return;
+    pruneIfNeeded(catalogMap);
+    const snapshot = JSON.stringify(Array.from(catalogMap.values()).map(stripInternalKey));
+    pushSnapshotToRemote(snapshot).catch(() => {});
+  }, waitMs);
+  if (remotePushTimer.unref) remotePushTimer.unref();
+}
+
+export async function pushCatalogToRemoteNow() {
+  const remote = getRemoteConfig();
+  if (!remote) return { ok: false, reason: 'not_configured' };
+  const map = loadCatalog();
+  pruneIfNeeded(map);
+  const snapshot = JSON.stringify(Array.from(map.values()).map(stripInternalKey));
+  const ok = await pushSnapshotToRemote(snapshot);
+  return { ok, count: map.size, syncedAt: remoteLastSyncedAt };
+}
+
+/**
+ * Hydrates catalog from Upstash Redis REST snapshot on server startup.
+ * Merges non-destructively (keeps newer prices/timestamps from either source).
+ */
+export async function hydrateCatalogFromRemote() {
+  const remote = getRemoteConfig();
+  if (!remote) return { ok: false, configured: false, merged: 0 };
+
+  const map = loadCatalog();
+  try {
+    const res = await remote.fetchFn(remote.url, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${remote.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', remote.key]),
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined
+    });
+    if (!res.ok) {
+      console.warn(`[catalog.js] Remote snapshot hydrate returned HTTP ${res.status}.`);
+      return { ok: false, configured: true, error: `HTTP ${res.status}`, merged: 0 };
+    }
+    const payload = await res.json().catch(() => null);
+    const rawStr = payload && typeof payload.result === 'string' ? payload.result : null;
+
+    if (!rawStr) {
+      // Remote is empty — seed it from our current local/seed catalog
+      if (map.size > 0) {
+        const snapshot = JSON.stringify(Array.from(map.values()).map(stripInternalKey));
+        await pushSnapshotToRemote(snapshot);
+      }
+      return { ok: true, configured: true, merged: 0, seededRemote: map.size > 0 };
+    }
+
+    const remoteRows = JSON.parse(rawStr);
+    if (!Array.isArray(remoteRows)) {
+      return { ok: false, configured: true, error: 'Remote snapshot is not an array', merged: 0 };
+    }
+
+    let added = 0;
+    let updated = 0;
+    for (const row of remoteRows) {
+      const r = mergeEntryByFreshness(map, row, row?.source || 'remote');
+      if (r.status === 'added') added++;
+      else if (r.status === 'updated') updated++;
+    }
+
+    remoteLastSyncedAt = new Date().toISOString();
+    remoteLastPushMs = Date.now();
+    if (added > 0 || updated > 0) {
+      scheduleFlush();
+      console.info(`[catalog.js] Hydrated ${added} new and ${updated} updated listing(s) from remote store.`);
+    }
+    // If local/seed had more entries than remote, sync union back upstream
+    if (map.size > remoteRows.length) {
+      const snapshot = JSON.stringify(Array.from(map.values()).map(stripInternalKey));
+      await pushSnapshotToRemote(snapshot);
+    }
+    return { ok: true, configured: true, added, updated, total: map.size };
+  } catch (err) {
+    console.warn('[catalog.js] Remote snapshot hydrate failed:', err?.message || err);
+    return { ok: false, configured: true, error: err?.message || 'network_error', merged: 0 };
   }
 }
 
@@ -178,7 +488,8 @@ async function flushCatalogAsync() {
     }
   });
 
-  return writeQueue;
+  await writeQueue;
+  scheduleRemotePush(false);
 }
 
 function scheduleFlush() {
@@ -410,7 +721,52 @@ export function searchCatalog(query = '', limit = 40) {
 }
 
 /**
- * Returns indexed product counts overall and per Top 12 platform.
+ * Exports all verified catalog entries without internal storage keys.
+ */
+export function exportCatalogEntries() {
+  const map = loadCatalog();
+  const list = Array.from(map.values()).map(stripInternalKey);
+  sortCatalogEntries(list);
+  return list;
+}
+
+/**
+ * Safely merges a backup snapshot into the catalog without overwriting
+ * newer local prices or timestamps.
+ */
+export function restoreCatalogEntries(items, source = 'restore') {
+  if (!Array.isArray(items) || items.length === 0) {
+    return { received: 0, accepted: 0, added: 0, updated: 0, skippedOlder: 0 };
+  }
+  const map = loadCatalog();
+  let added = 0;
+  let updated = 0;
+  let skippedOlder = 0;
+
+  for (const raw of items.slice(0, MAX_CATALOG_ENTRIES)) {
+    const res = mergeEntryByFreshness(map, raw, source);
+    if (res.status === 'added') added++;
+    else if (res.status === 'updated') updated++;
+    else if (res.status === 'skipped_older') skippedOlder++;
+  }
+
+  const accepted = added + updated;
+  if (accepted > 0) {
+    scheduleFlush();
+    scheduleRemotePush(true);
+  }
+  return {
+    received: items.length,
+    accepted,
+    added,
+    updated,
+    skippedOlder,
+    totalProducts: map.size
+  };
+}
+
+/**
+ * Returns indexed product counts overall and per Top 12 platform, plus safe persistence status.
  */
 export function getCatalogStats() {
   const map = loadCatalog();
@@ -431,10 +787,17 @@ export function getCatalogStats() {
     }
   }
 
+  const remoteConfigured = Boolean(getRemoteConfig());
   return {
     totalProducts: map.size,
     pricedProducts: pricedCount,
     byPlatform,
-    lastUpdatedAt: newestUpdatedAt
+    lastUpdatedAt: newestUpdatedAt,
+    persistence: {
+      mode: remoteConfigured ? 'remote-redis' : 'local-file',
+      remoteConfigured,
+      remoteLastSyncedAt,
+      seedCount: loadedSeedCount
+    }
   };
 }
