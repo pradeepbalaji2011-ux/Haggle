@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-25T12:56:15.192Z",
+  "updatedAt": "2026-12-25T13:42:36.955Z",
   "trending": [
     {
       "name": "iPhone 16"
@@ -28,6 +28,30 @@
   ],
   "biggestDrops": [
     {
+      "name": "Jmax MINI",
+      "price": 799,
+      "oldPrice": 1190,
+      "drop": 391,
+      "dropPercent": 33,
+      "store": "Flipkart"
+    },
+    {
+      "name": "OnePlus 12R (Cool Blue, 256 GB)",
+      "price": 35290,
+      "oldPrice": 45990,
+      "drop": 10700,
+      "dropPercent": 23,
+      "store": "Flipkart"
+    },
+    {
+      "name": "boAt Airdopes Alpha,35H Battery, 13mm Drivers,ENx, App Support Bluetooth",
+      "price": 999,
+      "oldPrice": 1299,
+      "drop": 300,
+      "dropPercent": 23,
+      "store": "Flipkart"
+    },
+    {
       "name": "nike sb heritage vulc skateboard shoes unisex",
       "price": 3297,
       "oldPrice": 4121,
@@ -41,6 +65,30 @@
       "oldPrice": 1299,
       "drop": 200,
       "dropPercent": 15,
+      "store": "Shopsy"
+    },
+    {
+      "name": "boAt Airdopes 212,Translucent Lid, 50H Battery,ENx Tech, App Support Bluetooth",
+      "price": 899,
+      "oldPrice": 1059,
+      "drop": 160,
+      "dropPercent": 15,
+      "store": "Shopsy"
+    },
+    {
+      "name": "clymb cosko lace up walking outdoor waterproof running shoes men",
+      "price": 498,
+      "oldPrice": 581,
+      "drop": 83,
+      "dropPercent": 14,
+      "store": "Flipkart"
+    },
+    {
+      "name": "boAt Airdopes Prime Supreme,Spatial Audio,60H Battery,Quad Mic,ENx,ASAP Charge,BTv6.1 Bluetooth",
+      "price": 1499,
+      "oldPrice": 1699,
+      "drop": 200,
+      "dropPercent": 12,
       "store": "Shopsy"
     },
     {

@@ -126,6 +126,13 @@ export async function fetchFeaturedProducts() {
 }
 
 /**
+ * Fetch real verified catalog counts per Top 12 platform
+ */
+export async function fetchCatalogStats() {
+  return cachedGet('/api/products/catalog/stats', 60 * 1000);
+}
+
+/**
  * Fetch product detail and comparison offers
  */
 export async function fetchProductDetail(productId, params = {}) {

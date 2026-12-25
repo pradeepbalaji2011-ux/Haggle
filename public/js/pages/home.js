@@ -6,7 +6,7 @@
  * directory, and 12 verified Indian retailers index.
  */
 
-import { fetchFeaturedProducts } from '../api.js';
+import { fetchFeaturedProducts, fetchCatalogStats } from '../api.js';
 import { escapeHtml } from '../product-card.js';
 import { formatPrice } from '../config.js';
 import { proxyImg, IMG_FALLBACK, IMG_PERF_ATTRS } from '../img.js';
@@ -224,9 +224,10 @@ export async function renderHomePage(container) {
 
           <div class="hg-retailer-grid">
             ${RETAILER_ITEMS.map(store => `
-              <a href="#/platform/${encodeURIComponent(store.id)}" class="hg-retailer-tile">
+              <a href="#/platform/${encodeURIComponent(store.id)}" class="hg-retailer-tile" data-platform-id="${escapeHtml(store.id)}">
                 <span class="hg-retailer-dot" style="background-color:${store.color};" aria-hidden="true"></span>
                 <span class="hg-retailer-name">${escapeHtml(store.name)}</span>
+                <span class="hg-retailer-count" data-count-for="${escapeHtml(store.id)}"></span>
               </a>
             `).join('')}
           </div>
@@ -267,6 +268,9 @@ export async function renderHomePage(container) {
       }
     });
   });
+
+  // Hydrate real indexed product counts on the 12 retailer tiles (non-blocking)
+  hydrateRetailerCounts(container);
 
   // Load real cached featured deals
   const viewport = container.querySelector('#homeShuffleViewport');
@@ -321,6 +325,32 @@ export async function renderHomePage(container) {
     }
     if (prevBtn) prevBtn.disabled = true;
     if (nextBtn) nextBtn.disabled = true;
+  }
+}
+
+async function hydrateRetailerCounts(container) {
+  try {
+    const stats = await fetchCatalogStats();
+    const byPlatform = stats && typeof stats.byPlatform === 'object' ? stats.byPlatform : null;
+    if (!byPlatform) return;
+
+    container.querySelectorAll('.hg-retailer-count[data-count-for]').forEach(el => {
+      const id = el.getAttribute('data-count-for');
+      const count = Number(byPlatform[id] || 0);
+      if (count > 0) {
+        el.textContent = count.toLocaleString('en-IN');
+        el.classList.add('has-count');
+        const tile = el.closest('.hg-retailer-tile');
+        if (tile) {
+          tile.title = `${count.toLocaleString('en-IN')} indexed listing${count === 1 ? '' : 's'}`;
+        }
+      } else {
+        el.textContent = '';
+        el.classList.remove('has-count');
+      }
+    });
+  } catch {
+    // Silent: counts are progressive enhancement only
   }
 }
 

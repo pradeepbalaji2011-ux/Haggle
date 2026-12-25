@@ -272,8 +272,100 @@
     };
   }
 
+  const PRODUCT_URL_PATTERNS = {
+    amazon: /\/(dp|gp\/product)\/[A-Z0-9]{8,12}/i,
+    flipkart: /\/p\/itm/i,
+    shopsy: /\/p\/itm/i,
+    myntra: /\/\d{6,}\/buy/i,
+    ajio: /\/p\/[a-z0-9_-]{4,}/i,
+    tatacliq: /\/p-mp\d+/i,
+    jiomart: /\/p\/[a-z0-9_-]+\/\d{5,}/i,
+    nykaa: /\/p\/\d{4,}/i,
+    meesho: /\/p\/[a-z0-9]{4,}/i,
+    snapdeal: /\/product\/[^/]+\/\d+/i,
+    firstcry: /\/\d{5,}\/product-detail/i,
+    indiamart: /\/proddetail\//i
+  };
+
+  function isRealProductUrl(url, platformId) {
+    if (!url) return false;
+    const pat = PRODUCT_URL_PATTERNS[platformId];
+    return pat ? pat.test(url) : false;
+  }
+
+  function extractListingCardsByHeuristic(platform) {
+    const results = [];
+    const seen = new Set();
+    const links = document.querySelectorAll('a[href]');
+
+    for (const link of links) {
+      if (results.length >= 30) break;
+      const buyUrl = safeAbsUrl(link.getAttribute('href'));
+      if (!buyUrl || seen.has(buyUrl) || !isRealProductUrl(buyUrl, platform.id)) continue;
+
+      // Climb up 1-4 parent containers to locate the enclosing product card with price + title
+      let card = link;
+      let price = null;
+      let image = null;
+      let title = '';
+
+      for (let depth = 0; depth < 5 && card && card !== document.body; depth++) {
+        const text = card.textContent || '';
+        const priceMatches = text.match(/(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d{1,2})?)/gi);
+        // Stop climbing if container holds too many unrelated prices (> 8 means grid wrapper)
+        if (priceMatches && priceMatches.length > 8) break;
+
+        if (!price && priceMatches && priceMatches.length > 0) {
+          const pm = priceMatches[0].match(/([\d,]+(?:\.\d{1,2})?)/);
+          if (pm) price = parseINR(pm[1]);
+        }
+        if (!image) {
+          const img = card.querySelector('img[src], img[data-src]');
+          const cand = safeAbsUrl(img?.getAttribute('src') || img?.getAttribute('data-src'));
+          if (cand && !/sprite|icon|logo|placeholder|blank\.gif/i.test(cand)) {
+            image = cand;
+          }
+        }
+        if (!title) {
+          const titleEl = card.querySelector(
+            'h2, h3, h4, .nameCls, .product-product, .product-title, .brand, [class*="name"], [class*="title"], [class*="Title"], [class*="Name"]'
+          );
+          const candidateTitle = cleanText(
+            titleEl?.textContent ||
+            link.getAttribute('title') ||
+            card.querySelector('img[alt]')?.getAttribute('alt') ||
+            '',
+            200
+          );
+          if (candidateTitle && candidateTitle.length >= 5 && !/^₹|^\d+%?\s*off$/i.test(candidateTitle)) {
+            title = candidateTitle;
+          }
+        }
+        if (price && title && image) break;
+        card = card.parentElement;
+      }
+
+      if (!title || title.length < 5 || !price) continue;
+      seen.add(buyUrl);
+      results.push({
+        name: title,
+        brand: '',
+        image,
+        price,
+        rating: null,
+        reviews: null,
+        inStock: true,
+        buyUrl,
+        store: platform.name,
+        platformId: platform.id
+      });
+    }
+
+    return results;
+  }
+
   function extractListingCards(platform) {
-    // Passively read real visible product cards on search / category pages (up to 25)
+    // Passively read real visible product cards on search / category pages (up to 30)
     const results = [];
     const seen = new Set();
 
@@ -282,21 +374,21 @@
       flipkart: ['div[data-id]'],
       shopsy: ['div[data-id]'],
       myntra: ['li.product-base'],
-      ajio: ['div.item.rilrtl-products-list__item'],
+      ajio: ['div.item.rilrtl-products-list__item', 'div.preview', '[role="gridcell"]'],
       snapdeal: ['div.product-tuple-listing'],
       firstcry: ['div.list_block'],
-      jiomart: ['li.ais-InfiniteHits-item', 'div.plp-card-container'],
-      nykaa: ['div.productWrapper'],
+      jiomart: ['li.ais-InfiniteHits-item', 'div.plp-card-container', 'div.jm-col-4'],
+      nykaa: ['div.productWrapper', 'div.css-d5z3ro'],
       meesho: ['a[href*="/p/"]'],
-      tatacliq: ['div.ProductModule__dummyDiv'],
-      indiamart: ['div.card']
+      tatacliq: ['div.ProductModule__dummyDiv', 'div[class*="ProductModule"]', 'div[class*="Grid__element"]'],
+      indiamart: ['div.card', 'div[class*="prd-card"]']
     };
 
     const cardSelectors = selectorsByPlatform[platform.id] || [];
     for (const sel of cardSelectors) {
       const cards = document.querySelectorAll(sel);
       for (const card of cards) {
-        if (results.length >= 25) break;
+        if (results.length >= 30) break;
         const linkEl = card.tagName === 'A' ? card : card.querySelector('a[href]');
         const buyUrl = safeAbsUrl(linkEl?.getAttribute('href'));
         if (!buyUrl || seen.has(buyUrl)) continue;
@@ -304,13 +396,15 @@
         const imgEl = card.querySelector('img');
         const image = safeAbsUrl(imgEl?.getAttribute('src') || imgEl?.getAttribute('data-src'));
 
-        const titleEl = card.querySelector('h2, h3, .product-product, .nameCls, .product-title, .li_txt1 a, .KzDlHZ, .WKTcLC, .s1Q9rs, [class*="title"], [class*="name"]');
-        const title = cleanText(titleEl?.textContent || imgEl?.getAttribute('alt') || '', 200);
+        const titleEl = card.querySelector(
+          'h2, h3, .product-product, .nameCls, .product-title, .li_txt1 a, .KzDlHZ, .WKTcLC, .s1Q9rs, [class*="name"], [class*="title"], [class*="Title"], [class*="Name"]'
+        );
+        const title = cleanText(titleEl?.textContent || linkEl?.getAttribute('title') || imgEl?.getAttribute('alt') || '', 200);
         if (!title || title.length < 5) continue;
 
         // Extract visible ₹ price inside card text
         const text = card.textContent || '';
-        const priceMatch = text.match(/(?:₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i);
+        const priceMatch = text.match(/(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d{1,2})?)/i);
         const price = priceMatch ? parseINR(priceMatch[1]) : null;
         if (!price) continue;
 
@@ -328,10 +422,11 @@
           platformId: platform.id
         });
       }
-      if (results.length > 0) break;
+      if (results.length > 0) return results;
     }
 
-    return results;
+    // Universal fallback: climb DOM from real product URLs when hashed CSS classes change
+    return extractListingCardsByHeuristic(platform);
   }
 
   function extractProducts() {
@@ -379,15 +474,17 @@
     return false;
   });
 
-  // Initial passive scan after dynamic price tags settle
+  // Initial passive scan (+ follow-up scan for late-hydrating SPAs like AJIO/JioMart/Tata CLiQ)
   setTimeout(() => emitDetected(false), 1800);
+  setTimeout(() => emitDetected(false), 4500);
 
-  // Detect SPA navigation URL changes (Myntra, Flipkart, AJIO, Meesho, Nykaa)
+  // Detect SPA navigation URL changes (Myntra, Flipkart, AJIO, JioMart, Tata CLiQ, Meesho, Nykaa)
   let lastHref = window.location.href;
   setInterval(() => {
     if (window.location.href !== lastHref) {
       lastHref = window.location.href;
       setTimeout(() => emitDetected(false), 2000);
+      setTimeout(() => emitDetected(false), 4500);
     }
   }, 1500);
 })();

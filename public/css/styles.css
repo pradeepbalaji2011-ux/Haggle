@@ -8593,9 +8593,25 @@ h1, h2, h3, h4 {
 }
 
 .hg-retailer-name {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.hg-retailer-count {
+  display: none;
+  margin-left: auto;
+  flex-shrink: 0;
+  font-family: var(--font-mono, 'IBM Plex Mono', monospace);
+  font-size: 0.72rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.hg-retailer-count.has-count {
+  display: inline;
 }
 
 /* ---------- Unified Buttons & Primary Actions (kill neon pink-purple overrides) ---------- */

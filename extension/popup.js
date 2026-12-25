@@ -73,15 +73,16 @@ function renderDetected(products) {
   detectedPreview.append(titleEl, metaEl);
 }
 
-async function refreshServerStats(serverUrl) {
+async function refreshServerStats(serverUrl, ingestToken = '') {
   if (!serverUrl) return { ok: false, error: 'Missing server URL.' };
   const res = await chrome.runtime.sendMessage({
     type: 'HAGGLE_TEST_CONNECTION',
-    serverUrl
+    serverUrl,
+    ingestToken
   });
   if (res?.ok && res.stats) {
     serverCatalogVal.textContent = String(res.stats.totalProducts ?? 0);
-    return { ok: true, stats: res.stats };
+    return { ok: true, stats: res.stats, ingestStatus: res.ingestStatus };
   }
   serverCatalogVal.textContent = '—';
   return { ok: false, error: res?.error || 'Could not reach Haggle server at that URL.' };
@@ -132,7 +133,15 @@ async function init() {
   renderDetected(products);
 
   if (currentServerUrl) {
-    refreshServerStats(currentServerUrl).catch(() => {});
+    refreshServerStats(currentServerUrl, ingestTokenInput.value.trim()).then(check => {
+      if (check?.ok && check.ingestStatus === 'missing_server_token') {
+        setStatusDot('warn', 'Server token missing');
+        showFeedback('Server connected, but CATALOG_INGEST_TOKEN is NOT set on Render yet. Add it in Render Environment and redeploy.', 'err');
+      } else if (check?.ok && check.ingestStatus === 'invalid_token') {
+        setStatusDot('err', 'Token mismatch');
+        showFeedback('Ingest token does not match CATALOG_INGEST_TOKEN on the server.', 'err');
+      }
+    }).catch(() => {});
   }
 }
 
@@ -211,15 +220,21 @@ settingsForm.addEventListener('submit', async (e) => {
   await chrome.storage.sync.set({ serverUrl, ingestToken, autoSync });
   currentServerUrl = serverUrl;
 
-  const check = await refreshServerStats(serverUrl);
+  const check = await refreshServerStats(serverUrl, ingestToken);
   if (check.ok && check.stats) {
-    setStatusDot(ingestToken ? 'ok' : 'warn', ingestToken ? 'Connected' : 'Add token to sync');
-    showFeedback(
-      ingestToken
-        ? `Connected! Haggle catalog currently holds ${check.stats.totalProducts} verified listings.`
-        : `Connected to Haggle (${check.stats.totalProducts} listings), but add your token to enable syncing.`,
-      'ok'
-    );
+    if (check.ingestStatus === 'ready') {
+      setStatusDot('ok', 'Connected & sync unlocked');
+      showFeedback(`Connected & sync unlocked! Catalog currently holds ${check.stats.totalProducts} verified listings.`, 'ok');
+    } else if (check.ingestStatus === 'missing_server_token') {
+      setStatusDot('warn', 'Server token missing');
+      showFeedback(`Connected (${check.stats.totalProducts} listings), BUT CATALOG_INGEST_TOKEN is NOT set on your server yet. Add it in Render → Environment to enable syncing.`, 'err');
+    } else if (check.ingestStatus === 'invalid_token') {
+      setStatusDot('err', 'Token mismatch');
+      showFeedback('Connected to server, but your Ingest Token does not match CATALOG_INGEST_TOKEN on the server.', 'err');
+    } else {
+      setStatusDot('warn', 'Add token to sync');
+      showFeedback(`Connected (${check.stats.totalProducts} listings). Add your CATALOG_INGEST_TOKEN to enable syncing.`, 'ok');
+    }
   } else {
     setStatusDot('err', 'Connection failed');
     const is404 = /\b404\b/.test(check.error || '');

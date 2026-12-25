@@ -189,6 +189,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === 'HAGGLE_TEST_CONNECTION') {
     (async () => {
       const serverUrl = String(msg.serverUrl || DEFAULT_SERVER_URL).trim().replace(/\/+$/, '');
+      const ingestToken = typeof msg.ingestToken === 'string' ? msg.ingestToken.trim() : '';
       try {
         const r = await fetch(`${serverUrl}/api/products/catalog/stats`);
         const data = await r.json().catch(() => ({}));
@@ -196,7 +197,36 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: false, error: `HTTP ${r.status} from ${serverUrl}` });
           return;
         }
-        sendResponse({ ok: true, stats: data });
+
+        // Probe ingest auth so the popup immediately knows whether syncing is truly unlocked
+        let ingestStatus = 'unchecked';
+        if (ingestToken) {
+          try {
+            const probe = await fetch(`${serverUrl}/api/products/catalog/ingest`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${ingestToken}`
+              },
+              body: JSON.stringify({ products: [] })
+            });
+            if (probe.status === 400) {
+              ingestStatus = 'ready'; // Auth passed, empty array rejected cleanly
+            } else if (probe.status === 503) {
+              ingestStatus = 'missing_server_token';
+            } else if (probe.status === 401 || probe.status === 403) {
+              ingestStatus = 'invalid_token';
+            } else {
+              ingestStatus = `http_${probe.status}`;
+            }
+          } catch {
+            ingestStatus = 'network_error';
+          }
+        } else {
+          ingestStatus = 'no_local_token';
+        }
+
+        sendResponse({ ok: true, stats: data, ingestStatus });
       } catch (err) {
         sendResponse({ ok: false, error: err?.message || 'Could not reach server.' });
       }

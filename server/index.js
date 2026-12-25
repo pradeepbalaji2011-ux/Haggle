@@ -12,13 +12,14 @@ import ttsRouter from './routes/tts.js';
 import imagesRouter from './routes/images.js';
 import { getFeaturedProducts } from './featured.js';
 import { getScrapersHealth } from './providers/html-scraper.js';
-import { getHybridProviderStatus } from './providers/hybrid.js';
+import { getHybridProviderStatus, searchPlatformProducts } from './providers/hybrid.js';
 import { TOP_PLATFORMS } from './platforms.js';
 import { ensureDataDirectory } from './users.js';
 import { startTrendingUpdater } from './chatbot/trending-updater.js';
 import { startPriceScheduler } from './chatbot/scheduler.js';
 import { isMailerConfigured } from './mailer.js';
 import { getPriceHistoryStats } from './db.js';
+import { getCatalogStats, upsertCatalogProducts } from './catalog.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -225,6 +226,50 @@ app.use((err, _req, res, _next) => {
 
 const port = Number(process.env.PORT || 3000);
 
+const LIVE_WARMUP_PLATFORMS = ['amazon', 'flipkart', 'ajio', 'shopsy', 'firstcry'];
+
+function sleep(ms) {
+  return new Promise(resolve => {
+    const t = setTimeout(resolve, ms);
+    if (typeof t.unref === 'function') t.unref();
+  });
+}
+
+function scheduleCatalogWarmup() {
+  const timer = setTimeout(async () => {
+    try {
+      const stats = getCatalogStats();
+      const missing = LIVE_WARMUP_PLATFORMS.filter(id => !(stats.byPlatform?.[id] > 0));
+      if (missing.length === 0) return;
+
+      let warmed = 0;
+      for (let i = 0; i < missing.length; i++) {
+        const platformId = missing[i];
+        try {
+          const result = await searchPlatformProducts(platformId, '');
+          const products = Array.isArray(result?.products) ? result.products : [];
+          if (products.length > 0) {
+            const added = upsertCatalogProducts(products, 'warmup');
+            warmed += added.added || 0;
+          }
+        } catch {
+          // Non-fatal: continue warming remaining platforms
+        }
+        if (i < missing.length - 1) {
+          await sleep(2000);
+        }
+      }
+
+      if (warmed > 0) {
+        console.info(`[warmup] Indexed ${warmed} initial live listing(s) for: ${missing.join(', ')}`);
+      }
+    } catch {
+      // Never crash server from background warm-up
+    }
+  }, 5000);
+  if (typeof timer.unref === 'function') timer.unref();
+}
+
 async function startServer() {
   try {
     ensureDataDirectory();
@@ -236,6 +281,7 @@ async function startServer() {
 
     const server = app.listen(port, '0.0.0.0', () => {
       console.log(`Haggle running at http://localhost:${port}`);
+      scheduleCatalogWarmup();
     });
 
     const shutdown = () => {
