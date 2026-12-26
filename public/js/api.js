@@ -303,3 +303,39 @@ export async function unlinkWhatsApp(token) {
     headers: { 'Authorization': `Bearer ${token}` }
   });
 }
+
+/**
+ * Safe public status for Haggle Companion extension download & sync page (#/extension)
+ */
+export async function fetchExtensionStatus() {
+  return cachedGet('/api/extension/status', 30 * 1000);
+}
+
+const AFFILIATE_GO_HOSTS = [
+  'amazon.in', 'flipkart.com', 'meesho.com', 'shopsy.in', 'indiamart.com',
+  'myntra.com', 'ajio.com', 'nykaa.com', 'nykaaman.com', 'tatacliq.com',
+  'jiomart.com', 'firstcry.com', 'snapdeal.com'
+];
+
+/**
+ * Routes approved Indian retailer outbound URLs through /api/go so direct
+ * affiliate tags, CueLinks fallback, and click tracking apply consistently.
+ */
+export function buildAffiliateGoUrl(rawUrl, platformId = '') {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const approved = AFFILIATE_GO_HOSTS.some(d => host === d || host.endsWith(`.${d}`));
+    if (!approved) return parsed.toString();
+    const qs = new URLSearchParams({ url: parsed.toString() });
+    if (platformId) qs.set('platform', String(platformId).toLowerCase());
+    return `/api/go?${qs.toString()}`;
+  } catch {
+    return '';
+  }
+}
+

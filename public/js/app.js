@@ -133,6 +133,15 @@ export async function router() {
     return;
   }
 
+  // Route 7: Chrome Extension Download & Live Sync Status — #/extension
+  if (cleanHash === 'extension' || cleanHash.startsWith('extension')) {
+    setHeaderSearch('');
+    document.title = 'Chrome Extension & Sync Status | Haggle';
+    const { renderExtensionPage } = await import('./pages/extension.js');
+    await renderExtensionPage(appRoot);
+    return;
+  }
+
   // Default Route: Home Page — #/ or empty
   setHeaderSearch('');
   document.title = 'Haggle — Compare Real Prices Across 12 Indian Stores';
@@ -285,6 +294,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Sync authentication with /api/me (single source of truth)
   await AuthState.syncCurrentUser();
+
+  // Map clean SEO entry URLs (from sitemap.xml / direct links) into hash routes
+  if (!window.location.hash || window.location.hash === '#') {
+    const p = window.location.pathname.replace(/\/+$/, '');
+    if (p === '/deals' || p === '/extension' || p === '/contact' || p === '/wishlist' || p === '/alerts') {
+      window.history.replaceState(null, '', '/#' + p);
+    } else if (/^\/platform\/[a-z0-9-]+$/i.test(p)) {
+      window.history.replaceState(null, '', '/#' + p);
+    }
+  }
 
   // Route current page
   router();

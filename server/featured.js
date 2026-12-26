@@ -27,32 +27,32 @@ const POPULAR_SEARCHES = [
   'Philips Air Fryer'
 ];
 
-// Cache for 6 hours (21,600,000 ms)
+// Cache for 6 hours (21,600,000 ms) for live results; 5 min for catalog fallback
 const FEATURED_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const FEATURED_FALLBACK_TTL_MS = 5 * 60 * 1000;
 
 let featuredCache = {
   products: [],
-  timestamp: 0
+  timestamp: 0,
+  fromCatalog: false
 };
 let featuredInFlight = null;
 
-/**
- * Loads featured products across popular searches via Hybrid provider with 6h caching
- */
-export async function getFeaturedProducts() {
-  const now = Date.now();
+function buildCatalogFeaturedFallback() {
+  const catalogEntries = exportCatalogEntries().filter(p => p && p.price > 0);
+  if (catalogEntries.length === 0) return [];
+  const mergedCatalog = deduplicateProducts(catalogEntries);
+  mergedCatalog.sort((a, b) => {
+    const aScore = (a.hasMultipleOffers ? 25 : 0) + (a.savings > 0 ? 15 : 0) + Math.min(a.top12Count || 0, 5) * 4 + (a.image ? 3 : 0) + (a.rating != null ? 1 : 0);
+    const bScore = (b.hasMultipleOffers ? 25 : 0) + (b.savings > 0 ? 15 : 0) + Math.min(b.top12Count || 0, 5) * 4 + (b.image ? 3 : 0) + (b.rating != null ? 1 : 0);
+    if (bScore !== aScore) return bScore - aScore;
+    return (b.savings || 0) - (a.savings || 0);
+  });
+  return mergedCatalog.slice(0, 16);
+}
 
-  if (featuredCache.products.length > 0 && (now - featuredCache.timestamp < FEATURED_CACHE_TTL_MS)) {
-    return {
-      products: featuredCache.products,
-      cached: true,
-      updatedAt: new Date(featuredCache.timestamp).toISOString()
-    };
-  }
-
-  if (featuredInFlight) {
-    return featuredInFlight;
-  }
+function refreshFeaturedLive() {
+  if (featuredInFlight) return featuredInFlight;
 
   featuredInFlight = (async () => {
     try {
@@ -113,7 +113,8 @@ export async function getFeaturedProducts() {
       if (allFound.length > 0) {
         featuredCache = {
           products: allFound,
-          timestamp: Date.now()
+          timestamp: Date.now(),
+          fromCatalog: false
         };
         return {
           products: allFound,
@@ -129,25 +130,24 @@ export async function getFeaturedProducts() {
       return {
         products: featuredCache.products,
         cached: true,
+        fromCatalog: featuredCache.fromCatalog,
         updatedAt: new Date(featuredCache.timestamp).toISOString()
       };
     }
 
-    // Fallback / enrichment from persistent verified catalog (zero fabricated data)
-    const catalogEntries = exportCatalogEntries().filter(p => p && p.price > 0);
-    if (catalogEntries.length > 0) {
-      const mergedCatalog = deduplicateProducts(catalogEntries);
-      mergedCatalog.sort((a, b) => {
-        const aScore = (a.hasMultipleOffers ? 25 : 0) + (a.savings > 0 ? 15 : 0) + Math.min(a.top12Count || 0, 5) * 4 + (a.image ? 3 : 0) + (a.rating != null ? 1 : 0);
-        const bScore = (b.hasMultipleOffers ? 25 : 0) + (b.savings > 0 ? 15 : 0) + Math.min(b.top12Count || 0, 5) * 4 + (b.image ? 3 : 0) + (b.rating != null ? 1 : 0);
-        if (bScore !== aScore) return bScore - aScore;
-        return (b.savings || 0) - (a.savings || 0);
-      });
+    // Fallback from persistent verified catalog (cached for 5 min so repeated hits stay fast)
+    const fallbackProducts = buildCatalogFeaturedFallback();
+    if (fallbackProducts.length > 0) {
+      featuredCache = {
+        products: fallbackProducts,
+        timestamp: Date.now(),
+        fromCatalog: true
+      };
       return {
-        products: mergedCatalog.slice(0, 16),
+        products: fallbackProducts,
         cached: true,
         fromCatalog: true,
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date(featuredCache.timestamp).toISOString()
       };
     }
 
@@ -163,6 +163,56 @@ export async function getFeaturedProducts() {
   });
 
   return featuredInFlight;
+}
+
+/**
+ * Loads featured products across popular searches via Hybrid provider with 6h caching.
+ * When cache is cold or stale and verified catalog entries exist, returns them immediately
+ * while refreshing live results in the background so home page loads stay snappy.
+ */
+export async function getFeaturedProducts() {
+  const now = Date.now();
+  const activeTtl = featuredCache.fromCatalog ? FEATURED_FALLBACK_TTL_MS : FEATURED_CACHE_TTL_MS;
+
+  if (featuredCache.products.length > 0 && (now - featuredCache.timestamp < activeTtl)) {
+    return {
+      products: featuredCache.products,
+      cached: true,
+      ...(featuredCache.fromCatalog ? { fromCatalog: true } : {}),
+      updatedAt: new Date(featuredCache.timestamp).toISOString()
+    };
+  }
+
+  // If we have stale cached products, serve them instantly and refresh asynchronously
+  if (featuredCache.products.length > 0) {
+    refreshFeaturedLive().catch(() => {});
+    return {
+      products: featuredCache.products,
+      cached: true,
+      stale: true,
+      ...(featuredCache.fromCatalog ? { fromCatalog: true } : {}),
+      updatedAt: new Date(featuredCache.timestamp).toISOString()
+    };
+  }
+
+  // Cold start: if verified catalog already has real priced products, serve right away & warm live cache
+  const instantCatalog = buildCatalogFeaturedFallback();
+  if (instantCatalog.length > 0) {
+    featuredCache = {
+      products: instantCatalog,
+      timestamp: now,
+      fromCatalog: true
+    };
+    refreshFeaturedLive().catch(() => {});
+    return {
+      products: instantCatalog,
+      cached: true,
+      fromCatalog: true,
+      updatedAt: new Date(now).toISOString()
+    };
+  }
+
+  return refreshFeaturedLive();
 }
 
 /**

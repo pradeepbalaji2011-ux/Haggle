@@ -1025,9 +1025,7 @@ router.post('/forgot-password-whatsapp', otpRateLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Please enter a valid mobile number with country code (e.g. 919876543210).' });
     }
 
-    const hasMeta = Boolean((process.env.WHATSAPP_TOKEN || '').trim() && (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim());
-    const hasCallMeBot = Boolean((process.env.CALLMEBOT_APIKEY || '').trim());
-    if (!hasMeta && !hasCallMeBot) {
+    if (!isWhatsAppGatewayConfigured()) {
       return res.status(503).json({
         success: false,
         whatsappConfigured: false,
@@ -1066,8 +1064,8 @@ router.post('/forgot-password-whatsapp', otpRateLimiter, async (req, res) => {
     const otpHash = await bcrypt.hash(otp, 8);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
-    const waResult = await sendWhatsAppOtp(registeredDigits, otp);
-    if (waResult.ok) {
+    const waResult = await dispatchWhatsAppOtp(registeredDigits, otp, 'reset');
+    if (waResult && waResult.ok) {
       storeOtpForUser(cleanEmail, otpHash, expiresAt);
     } else {
       console.warn('[whatsapp] OTP delivery failed for verified account.');

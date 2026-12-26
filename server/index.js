@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
+import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import productsRouter from './routes/products.js';
@@ -20,7 +21,9 @@ import { startPriceScheduler } from './chatbot/scheduler.js';
 import { isMailerConfigured, getMailerStatus } from './mailer.js';
 import { getPriceHistoryStats, hydratePriceHistoryFromRemote } from './db.js';
 import { getCatalogStats, upsertCatalogProducts, hydrateCatalogFromRemote } from './catalog.js';
-import { startAutoRefreshScheduler } from './refresh-queue.js';
+import { startAutoRefreshScheduler, getRefreshStatus } from './refresh-queue.js';
+import { resolveSiteOrigin, buildRobotsTxt, buildSitemapXml } from './seo.js';
+import { applyAffiliateTag, resolveApprovedOutboundUrl, recordOutboundClick, getAffiliateStatus } from './affiliate.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -45,7 +48,6 @@ app.use((_req, res, next) => {
 // Baseline security headers on every response (user-data hardening)
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
   next();
@@ -65,36 +67,52 @@ app.use((req, res, next) => {
   const isCompressible = () => {
     if (res.getHeader('Content-Encoding') || res.statusCode === 204 || res.statusCode === 304) return false;
     const ct = String(res.getHeader('Content-Type') || '');
+    if (/^text\/event-stream/i.test(ct)) return false;
     return /^(text\/|application\/(json|javascript|xml|svg\+xml))/i.test(ct);
   };
 
+  const toBuffer = (chunk, enc) => {
+    if (chunk === undefined || chunk === null) return null;
+    if (Buffer.isBuffer(chunk)) return chunk;
+    return typeof enc === 'string' ? Buffer.from(chunk, enc) : Buffer.from(String(chunk));
+  };
+
   res.write = (chunk, encoding, cb) => {
+    const callback = typeof encoding === 'function' ? encoding : cb;
+    const enc = typeof encoding === 'string' ? encoding : undefined;
     if (shouldBuffer === null) shouldBuffer = isCompressible();
-    if (!shouldBuffer) return origWrite(chunk, encoding, cb);
-    if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding));
-    if (typeof cb === 'function') cb();
+    if (!shouldBuffer) return enc ? origWrite(chunk, enc, callback) : origWrite(chunk, callback);
+    const buf = toBuffer(chunk, enc);
+    if (buf) chunks.push(buf);
+    if (typeof callback === 'function') callback();
     return true;
   };
 
   res.end = (chunk, encoding, cb) => {
+    const callback = typeof encoding === 'function' ? encoding : cb;
+    const enc = typeof encoding === 'string' ? encoding : undefined;
     if (shouldBuffer === null) shouldBuffer = isCompressible();
-    if (!shouldBuffer) return origEnd(chunk, encoding, cb);
-    if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding));
+    if (!shouldBuffer) {
+      if (chunk === undefined) return origEnd(callback);
+      return enc ? origEnd(chunk, enc, callback) : origEnd(chunk, callback);
+    }
+    const buf = toBuffer(chunk, enc);
+    if (buf) chunks.push(buf);
     const body = Buffer.concat(chunks);
     if (body.length < 1024 || res.headersSent) {
       if (!res.headersSent) res.setHeader('Content-Length', body.length);
-      return origEnd(body, cb);
+      return origEnd(body, callback);
     }
     zlib.gzip(body, { level: 6 }, (err, compressed) => {
       if (err || compressed.length >= body.length || res.headersSent) {
         if (!res.headersSent) res.setHeader('Content-Length', body.length);
-        return origEnd(body, cb);
+        return origEnd(body, callback);
       }
       res.removeHeader('Content-Length');
       res.setHeader('Content-Encoding', 'gzip');
       res.setHeader('Vary', 'Accept-Encoding');
       res.setHeader('Content-Length', compressed.length);
-      origEnd(compressed, cb);
+      origEnd(compressed, callback);
     });
   };
 
@@ -163,6 +181,72 @@ app.get('/api/stats', (_req, res) => {
   }
 });
 
+// Safe affiliate outbound redirect (strictly allowlisted to the 12 approved Indian retailers)
+app.get('/api/go', (req, res) => {
+  const rawUrl = String(req.query.url || '');
+  const platformHint = String(req.query.platform || '');
+  const approved = resolveApprovedOutboundUrl(rawUrl, platformHint);
+  if (!approved) {
+    return res.status(400).json({ ok: false, error: 'Destination must be an approved Indian shopping platform.' });
+  }
+  const tagged = applyAffiliateTag(approved.url, approved.platform.id);
+  recordOutboundClick(approved.platform.id);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  res.redirect(302, tagged);
+});
+
+// Safe, non-secret affiliate coverage & click summary
+app.get('/api/affiliate/status', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, ...getAffiliateStatus() });
+});
+
+// Safe public status endpoint for the Haggle Companion download & sync page (#/extension)
+app.get('/api/extension/status', (_req, res) => {
+  let version = '1.2.0';
+  let zipSizeBytes = 0;
+  try {
+    const manifestPath = path.join(__dirname, '../extension/manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    if (manifest && typeof manifest.version === 'string') version = manifest.version;
+  } catch {}
+  try {
+    const zipPath = path.join(__dirname, '../public/downloads/haggle-companion-extension.zip');
+    zipSizeBytes = fs.statSync(zipPath).size;
+  } catch {}
+
+  const catalog = getCatalogStats();
+  const refresh = getRefreshStatus();
+  const affiliate = getAffiliateStatus();
+
+  res.setHeader('Cache-Control', 'public, max-age=30');
+  res.json({
+    ok: true,
+    version,
+    downloadUrl: '/downloads/haggle-companion-extension.zip',
+    zipSizeBytes,
+    catalogTotal: catalog.totalProducts || 0,
+    catalogByPlatform: catalog.byPlatform || {},
+    refresh: {
+      running: Boolean(refresh.running),
+      autoRefreshEnabled: Boolean(refresh.autoRefreshEnabled),
+      intervalMinutes: refresh.intervalMinutes,
+      queueCounts: refresh.queueCounts,
+      lastRunAt: refresh.lastRun?.lastRunAt || null,
+      lastQueriesChecked: refresh.lastRun?.queriesChecked || 0,
+      lastAccepted: refresh.lastRun?.accepted || 0,
+      lastAlertsTriggered: refresh.lastRun?.alertsTriggered || 0
+    },
+    affiliate: {
+      configuredCount: affiliate.configuredCount,
+      directCount: affiliate.directCount,
+      totalPlatforms: affiliate.totalPlatforms,
+      cuelinksConfigured: affiliate.cuelinksConfigured
+    }
+  });
+});
+
 // Health check endpoint
 app.get('/api/health', (_req, res) => {
   const scrapers = getScrapersHealth();
@@ -180,6 +264,11 @@ app.get('/api/health', (_req, res) => {
     usersPersistence: getUsersPersistenceStatus(),
     emailConfigured: isMailerConfigured(),
     emailStatus: getMailerStatus(),
+    affiliateCoverage: {
+      configuredCount: getAffiliateStatus().configuredCount,
+      totalPlatforms: TOP_PLATFORMS.length,
+      cuelinksConfigured: getAffiliateStatus().cuelinksConfigured
+    },
     scrapers,
     notice: blocked.length > 0
       ? `Some stores are temporarily unavailable (${blocked.join(', ')}). Responding stores: ${responding.join(', ') || 'none'}`
@@ -195,6 +284,19 @@ app.use('/api/*', (_req, res) => {
 // Never fall through to the SPA shell for sensitive/internal paths — return hard 404
 app.all(/^\/(data|server|node_modules|\.env|\.git)(\/|$)/i, (_req, res) => {
   res.status(404).json({ error: 'Not found' });
+});
+
+// SEO: dynamic robots.txt & sitemap.xml (uses SITE_URL / APP_URL or request origin)
+app.get('/robots.txt', (req, res) => {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(buildRobotsTxt(resolveSiteOrigin(req)));
+});
+
+app.get('/sitemap.xml', (req, res) => {
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(buildSitemapXml(resolveSiteOrigin(req), TOP_PLATFORMS));
 });
 
 // Static files & frontend SPA fallback

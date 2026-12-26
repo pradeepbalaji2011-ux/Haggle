@@ -2,7 +2,7 @@
  * server/links.js — Buy URL Resolver, Sanitizer, and Validator
  *
  * Validates that buy URLs:
- * 1. Belong to one of the 20 approved Indian platforms.
+ * 1. Belong to one of the 12 approved Indian platforms.
  * 2. Have an exact product path (never home page, never bare search, never bare category).
  * 3. Resolves and strips Google ad tracking redirects.
  * 4. Applies official affiliate tags through server/affiliate.js.
@@ -196,7 +196,7 @@ export function validateAndCleanBuyUrl(rawUrl, storeName = '') {
     return { valid: false, cleanUrl: null, platform: null, reason: 'MALFORMED_URL' };
   }
 
-  // 2. Match against Top 20 approved platforms
+  // 2. Match against Top 12 approved platforms
   const platform = matchPlatform(unwrapped, storeName);
   if (!platform) {
     return { valid: false, cleanUrl: null, platform: null, reason: 'STORE_NOT_IN_TOP_20' };

@@ -444,16 +444,29 @@ class HaggleAssistant {
       .slice(0, 300);
 
     // Try Piper TTS first (server-side offline) unless already known unavailable
-    if (this.serverTtsAvailable !== false) {
+    if (this.serverTtsAvailable === undefined) {
+      try {
+        const statusRes = await fetch('/api/tts/status');
+        if (statusRes.ok) {
+          const statusData = await statusRes.json().catch(() => ({}));
+          this.serverTtsAvailable = Boolean(statusData.available);
+        } else {
+          this.serverTtsAvailable = false;
+        }
+      } catch {
+        this.serverTtsAvailable = false;
+      }
+    }
+
+    if (this.serverTtsAvailable === true) {
       try {
         const res = await fetch('/api/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: plainText })
         });
-
-        if (res.ok) {
-          this.serverTtsAvailable = true;
+        const ct = String(res.headers.get('content-type') || '');
+        if (res.ok && ct.includes('audio/')) {
           const blob = await res.blob();
           const url = URL.createObjectURL(blob);
           if (this.currentAudio) { this.currentAudio.pause(); this.currentAudio = null; }
@@ -462,9 +475,7 @@ class HaggleAssistant {
           this.currentAudio.onended = () => URL.revokeObjectURL(url);
           return;
         }
-        if (res.status === 503 || res.status === 404) {
-          this.serverTtsAvailable = false;
-        }
+        this.serverTtsAvailable = false;
       } catch { /* fall through to browser TTS */ }
     }
 

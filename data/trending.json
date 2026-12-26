@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-26T15:05:52.543Z",
+  "updatedAt": "2026-12-26T17:49:40.969Z",
   "trending": [
     {
       "name": "iPhone 16"
@@ -28,20 +28,20 @@
   ],
   "biggestDrops": [
     {
-      "name": "Redmi Note 13 5G (Stealth Black, 6GB RAM, 128GB Storage) Without Offer",
-      "price": 14729,
-      "oldPrice": 27590,
-      "drop": 12861,
-      "dropPercent": 47,
+      "name": "nike boys girls slip walking shoes",
+      "price": 3495,
+      "oldPrice": 5595,
+      "drop": 2100,
+      "dropPercent": 38,
       "store": "Flipkart"
     },
     {
-      "name": "nike sb heritage vulc skateboard shoes unisex",
-      "price": 3297,
-      "oldPrice": 4121,
-      "drop": 824,
+      "name": "Mens Winflo 12 Running Shoes",
+      "price": 7196,
+      "oldPrice": 8995,
+      "drop": 1799,
       "dropPercent": 20,
-      "store": "Flipkart"
+      "store": "Amazon India"
     },
     {
       "name": "boAt Airdopes 141 Gen 2, 4 Mics ENx Tech,48H Battery,ASAP Charge,Low Latency,BT v5.4 Bluetooth",
@@ -52,12 +52,12 @@
       "store": "Shopsy"
     },
     {
-      "name": "Clear Case for Apple MacBook Air M5 13.6&quot; Cover M4 M3 M2 2026-2022",
-      "price": 854,
-      "oldPrice": 959,
-      "drop": 105,
-      "dropPercent": 11,
-      "store": "Amazon India"
+      "name": "boAt Airdopes Prime Supreme,Spatial Audio,60H Battery,Quad Mic,ENx,ASAP Charge,BTv6.1 Bluetooth",
+      "price": 1499,
+      "oldPrice": 1699,
+      "drop": 200,
+      "dropPercent": 12,
+      "store": "Shopsy"
     },
     {
       "name": "Pine Kids Marvel Casual Shoes With Velcro Closure & Captain America Print - Blue",
@@ -76,20 +76,36 @@
       "store": "Flipkart"
     },
     {
-      "name": "Haier 190 L Direct Cool Single Door 2 Star Refrigerator  with Fast Ice Making, Easy Clean Back, Large ...",
-      "price": 13390,
-      "oldPrice": 14690,
-      "drop": 1300,
-      "dropPercent": 9,
-      "store": "Shopsy"
-    },
-    {
       "name": "Mens Run Defy Running Shoes",
       "price": 3196,
       "oldPrice": 3395,
       "drop": 199,
       "dropPercent": 6,
       "store": "Amazon India"
+    },
+    {
+      "name": "Samsung Vision AI 138 cm (55 inch) Ultra HD (4K) Mini LED Smart Tizen TV 2026 Edition with Vision AI C...",
+      "price": 46999,
+      "oldPrice": 49250,
+      "drop": 2251,
+      "dropPercent": 5,
+      "store": "Flipkart"
+    },
+    {
+      "name": "Samsung 330 L Frost Free Double Door 3 Star Refrigerator  with Convertible 5-in-1, Wifi Enabled, Bespo...",
+      "price": 42990,
+      "oldPrice": 43990,
+      "drop": 1000,
+      "dropPercent": 2,
+      "store": "Shopsy"
+    },
+    {
+      "name": "asics gt 2000 14 running shoes men",
+      "price": 6999,
+      "oldPrice": 7139,
+      "drop": 140,
+      "dropPercent": 2,
+      "store": "Shopsy"
     }
   ],
   "mostWishlisted": [],

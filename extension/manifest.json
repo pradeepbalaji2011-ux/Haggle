@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Haggle Companion — Price Sync",
-  "version": "1.1.0",
-  "description": "Reads real product prices from 12 major Indian retailers as you browse and optionally auto-checks your tracked watchlist.",
+  "version": "1.2.0",
+  "description": "Reads real product prices from 12 major Indian retailers and auto-checks across all platforms (up to 1/sec round-robin with smart backoff).",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",

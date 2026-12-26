@@ -51,30 +51,65 @@ const KNOWN_COLORS = [
 ];
 
 /**
+ * Extracts RAM capacity from product title (e.g. "8GB RAM", "12GB/256GB", "8/128GB")
+ */
+export function extractRam(title = '') {
+  const text = String(title).toLowerCase();
+  const ramExplicit = text.match(/\b(2|3|4|6|8|12|16|18|24|32|36|48|64)\s*gb\s*(?:ram|lpddr\w*|unified)\b/);
+  if (ramExplicit) return `${ramExplicit[1]}gb`;
+  const slashMatch = text.match(/\b(2|3|4|6|8|12|16|18|24)\s*(?:gb)?\s*\/\s*(32|64|128|256|512)\s*gb\b/);
+  if (slashMatch) return `${slashMatch[1]}gb`;
+  const commaRam = text.match(/\b(2|3|4|6|8|12|16)\s*gb\s*[,|]\s*(64|128|256|512)\s*gb\b/);
+  if (commaRam) return `${commaRam[1]}gb`;
+  return null;
+}
+
+/**
+ * Extracts cellular generation (5G / 4G) from product title
+ */
+export function extractNetworkGen(title = '') {
+  const text = String(title).toLowerCase();
+  const has5g = /\b5g\b/.test(text);
+  const has4g = /\b4g\b/.test(text);
+  if (has5g && !has4g) return '5g';
+  if (has4g && !has5g) return '4g';
+  return null;
+}
+
+/**
  * Extracts storage capacity from product title (e.g. "128GB", "256 GB", "1TB")
+ * Strips explicit RAM specs first so "16GB RAM 256GB" resolves to 256gb, not 16gb.
  */
 export function extractStorage(title = '') {
-  const text = String(title).toLowerCase();
-  
+  let text = String(title).toLowerCase();
+
   // Check TB first
   const tbMatch = text.match(/\b([1-4])\s*tb\b/);
   if (tbMatch) return `${tbMatch[1]}tb`;
 
-  // Check GB
-  const gbMatch = text.match(/\b(16|32|64|128|256|512)\s*gb\b/);
+  // Slash shorthand (e.g. "8/128GB" or "8GB/256GB")
+  const slashMatch = text.match(/\b(?:2|3|4|6|8|12|16|18|24)\s*(?:gb)?\s*\/\s*(32|64|128|256|512)\s*gb\b/);
+  if (slashMatch) return `${slashMatch[1]}gb`;
+
+  // Remove explicit RAM tokens before scanning storage GB
+  text = text.replace(/\b(?:2|3|4|6|8|12|16|18|24|32|36|48|64)\s*gb\s*(?:ram|lpddr\w*|unified)\b/g, ' ');
+  text = text.replace(/\bram\s*[:\-]?\s*\d{1,2}\s*gb\b/g, ' ');
+
+  // Check GB storage
+  const gbMatch = text.match(/\b(32|64|128|256|512)\s*gb\b/);
   if (gbMatch) return `${gbMatch[1]}gb`;
 
   return null;
 }
 
 /**
- * Extracts color from product title
+ * Extracts color from product title (normalizing grey/gray)
  */
 export function extractColor(title = '') {
   const text = ` ${String(title).toLowerCase().replace(/[^\w\s]/g, ' ')} `;
   for (const col of KNOWN_COLORS) {
     if (text.includes(` ${col} `)) {
-      return col;
+      return col.replace('gray', 'grey');
     }
   }
   return null;
@@ -122,11 +157,12 @@ export function normalizeCoreModel(title = '', brand = '') {
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Remove storage & RAM specs
-  clean = clean.replace(/\b(16|32|64|128|256|512)\s*gb\b/g, '');
+  // Remove explicit RAM/ROM specs before generic GB tokens so "16GB RAM" never leaves lone "ram"
+  clean = clean.replace(/\b\d+\s*gb\s*(?:ram|rom|lpddr\w*|unified)\b/g, '');
+  clean = clean.replace(/\b(?:2|3|4|6|8|12|16|18|24)\s*(?:gb)?\s*\/\s*(?:32|64|128|256|512)\s*gb\b/g, '');
+  clean = clean.replace(/\b(2|3|4|6|8|12|16|32|64|128|256|512)\s*gb\b/g, '');
   clean = clean.replace(/\b([1-4])\s*tb\b/g, '');
-  clean = clean.replace(/\b\d+\s*gb\s*ram\b/g, '');
-  clean = clean.replace(/\b\d+\s*gb\s*rom\b/g, '');
+  clean = clean.replace(/\b(?:ram|rom)\b/g, '');
 
   // Remove color words
   for (const col of KNOWN_COLORS) {
@@ -157,9 +193,12 @@ export function getProductCanonicalKey(product) {
   const title = product.name || product.title || '';
   const brand = inferBrand(title, product.brand);
   const storage = extractStorage(title) || 'std';
+  const ram = extractRam(title) || '';
+  const net = extractNetworkGen(title) || '';
   const coreModel = normalizeCoreModel(title, brand);
 
-  return `${brand}|${coreModel}|${storage}`;
+  const variantSuffix = [storage, ram, net].filter(Boolean).join(':');
+  return `${brand}|${coreModel}|${variantSuffix}`;
 }
 
 function getGroupStoreIds(items) {
@@ -193,6 +232,15 @@ function canClusterGroupsCrossStore(metaA, metaB) {
   // Require same known brand and same storage tier
   if (!metaA.brand || metaA.brand !== metaB.brand) return false;
   if (metaA.storage !== metaB.storage) return false;
+
+  // Reject conflicting RAM when both sides explicitly specify RAM (e.g. 8GB vs 12GB)
+  if (metaA.ram && metaB.ram && metaA.ram !== metaB.ram) return false;
+
+  // Reject conflicting cellular generation (4G vs 5G) when both specify it
+  if (metaA.net && metaB.net && metaA.net !== metaB.net) return false;
+
+  // Reject conflicting explicit colors (e.g. Black vs Pink) when both specify a color
+  if (metaA.color && metaB.color && metaA.color !== metaB.color) return false;
 
   // Must actually bridge different stores (avoid collapsing distinct SKUs within one store)
   let hasDifferentStore = false;
@@ -261,14 +309,18 @@ export function deduplicateProducts(products = []) {
     if (!item) continue;
     const baseKey = getProductCanonicalKey(item);
     const itemPrice = cleanPrice(item.lowestPrice ?? item.price);
+    const itemColor = extractColor(item.name || item.title || '');
 
     let targetKey = baseKey;
     let slot = 0;
     while (groups.has(targetKey)) {
-      const existingMedian = getGroupMedianPrice(groups.get(targetKey));
-      if (itemPrice === null || existingMedian === null) break;
-      const ratio = Math.max(itemPrice, existingMedian) / Math.min(itemPrice, existingMedian);
-      if (ratio <= 3.5) break;
+      const existingGroup = groups.get(targetKey);
+      const existingMedian = getGroupMedianPrice(existingGroup);
+      const existingColor = existingGroup.map(g => extractColor(g.name || g.title || '')).find(Boolean) || null;
+      const colorConflict = Boolean(itemColor && existingColor && itemColor !== existingColor);
+      const priceTooFar = (itemPrice !== null && existingMedian !== null)
+        && (Math.max(itemPrice, existingMedian) / Math.min(itemPrice, existingMedian)) > 3.5;
+      if (!colorConflict && !priceTooFar) break;
       slot++;
       targetKey = `${baseKey}::split${slot}`;
     }
@@ -287,12 +339,18 @@ export function deduplicateProducts(products = []) {
     const title = sample.name || sample.title || '';
     const brand = inferBrand(title, sample.brand);
     const storage = extractStorage(title) || 'std';
+    const ram = extractRam(title) || '';
+    const net = extractNetworkGen(title) || '';
+    const color = extractColor(title) || '';
     const core = normalizeCoreModel(title, brand);
     const tokens = core.split(/\s+/).filter(t => t.length >= 2 || /^\d+$/.test(t));
     const meta = {
       key,
       brand,
       storage,
+      ram,
+      net,
+      color,
       tokens,
       tokenSet: new Set(tokens),
       nums: tokens.filter(t => /^\d+$/.test(t)),

@@ -46,18 +46,32 @@
 
     <section class="hc-card" aria-label="Background auto-refresh queue">
       <div class="hc-card-head">
-        <span class="hc-label">AUTO-REFRESH QUEUE</span>
+        <span class="hc-label">AUTO-CHECK QUEUE</span>
         <span id="refreshBadge" class="hc-count">Paused</span>
       </div>
       <label class="hc-toggle hc-refresh-toggle">
         <input type="checkbox" id="autoRefreshCheckbox" />
-        <span>Auto-check 1 tracked product every 5 min</span>
+        <span>Enable automatic price checking</span>
       </label>
+      <label class="hc-field hc-mode-field">
+        <span>Check speed (round-robin across all stores)</span>
+        <select id="autoRefreshModeSelect" class="hc-select">
+          <option value="gentle">Gentle — 1 product / 5 min (Safest)</option>
+          <option value="balanced">Balanced — 1 product / 10 sec (~6/min)</option>
+          <option value="turbo">Turbo — 1 product / sec (~60/min all stores)</option>
+        </select>
+      </label>
+      <div id="refreshMetricsRow" class="hc-metrics-row" aria-live="polite">
+        <span id="metricPerMin">Last 60s: 0 checks</span>
+        <span id="metricQueue">Queue: 0</span>
+      </div>
+      <div id="refreshBackoffNote" class="hc-backoff-note" hidden></div>
       <div id="refreshStatusText" class="hc-refresh-status">
-        Pulls oldest wishlisted/alerted products from Haggle without opening tabs.
+        Rotates evenly across connected stores with automatic CAPTCHA backoff.
       </div>
       <div class="hc-actions">
         <button type="button" id="refreshNextBtn" class="hc-btn hc-btn-secondary">Check next now</button>
+        <button type="button" id="clearBackoffsBtn" class="hc-btn hc-btn-secondary" hidden>Resume stores</button>
       </div>
     </section>
 

@@ -15,13 +15,15 @@
  *    with highest, lowest, and average price summary metrics formatted in INR currency.
  */
 
-import { fetchProductDetail, searchProducts } from '../api.js';
+import { fetchProductDetail, searchProducts, buildAffiliateGoUrl } from '../api.js';
 import { Wishlist } from '../wishlist.js';
 import { PriceAlerts } from '../alerts.js';
 import { escapeHtml, decodeEntities, renderProductCard, initGlassDashboardGrid } from '../product-card.js';
 import { proxyImg, IMG_FALLBACK, IMG_PERF_ATTRS } from '../img.js';
 import { formatPrice } from '../config.js';
 import { recordRecentlyViewed, renderRecentlyViewedStrip } from '../recently-viewed.js';
+import { computePriceVerdict, computeDropTargetPrice, DROP_PRESETS } from '../price-verdict.js';
+import { buildRealPriceChartSeries } from '../chart-series.js';
 
 let selectedDays = 90;
 let currentChartInstance = null;
@@ -219,27 +221,37 @@ async function renderProductContent(container, data, productId) {
   const lowestStoreObj = stores.find(s => Number(s.price) === Number(lowestPrice)) || stores[0] || null;
   const lowestStoreBuyUrl = lowestStoreObj ? resolveStoreBuyUrl(lowestStoreObj, title) : '';
 
-  // Price verdict vs recorded average (real numbers only)
-  let verdictHtml = '';
-  let compareSentence = '';
-  if (lowestPrice && avgPrice && lowestPrice < avgPrice) {
-    const pctBelow = Math.round(((avgPrice - lowestPrice) / avgPrice) * 100);
-    verdictHtml = `<span class="v4-pd-verdict good" aria-hidden="true">✓</span><span>Good time to buy</span>`;
-    compareSentence = `Current price is ${pctBelow}% below the average of recorded prices (${formatPrice(avgPrice)}).`;
-  } else if (lowestPrice && avgPrice && lowestPrice > avgPrice) {
-    const pctAbove = Math.round(((lowestPrice - avgPrice) / avgPrice) * 100);
-    verdictHtml = `<span class="v4-pd-verdict watch" aria-hidden="true">◔</span><span>Price being tracked</span>`;
-    compareSentence = `Current price is ${pctAbove}% above the average of recorded prices (${formatPrice(avgPrice)}).`;
-  } else {
-    verdictHtml = `<span class="v4-pd-verdict watch" aria-hidden="true">◔</span><span>Price being tracked</span>`;
-    compareSentence = avgPrice ? `Current price matches the average of recorded prices (${formatPrice(avgPrice)}).` : '';
+  // Price verdict vs recorded history & average (real numbers only)
+  const verdict = computePriceVerdict({
+    lowestPrice,
+    avgPrice,
+    highestPrice,
+    priceHistory: data.priceHistory
+  });
+  const verdictClass = `v4-pd-verdict-pill tier-${verdict.tier}`;
+  const verdictHtml = `<span class="v4-pd-verdict ${escapeHtml(verdict.tier)}" aria-hidden="true">${escapeHtml(verdict.icon)}</span><span>${escapeHtml(verdict.label)}</span>`;
+  const compareSentence = verdict.sentence
+    ? `${verdict.sentence}${verdict.effectiveAvg ? ` (Avg: ${formatPrice(verdict.effectiveAvg)})` : ''}`
+    : '';
+  const statsItems = [];
+  if (verdict.pctBelowHigh > 0 && verdict.maxRecorded) {
+    statsItems.push(`<span class="v4-pd-stat good">▼ ${verdict.pctBelowHigh}% below highest (${formatPrice(verdict.maxRecorded)})</span>`);
   }
+  if (verdict.awayFromAtl > 0 && verdict.minRecorded) {
+    statsItems.push(`<span class="v4-pd-stat watch">${formatPrice(verdict.awayFromAtl)} above all-time low (${formatPrice(verdict.minRecorded)})</span>`);
+  } else if (verdict.isAllTimeLow && verdict.historyCount >= 2) {
+    statsItems.push(`<span class="v4-pd-stat atl">Lowest in ${verdict.historyCount} recorded checks</span>`);
+  }
+  const priceStatsHtml = statsItems.length > 0
+    ? `<div class="v4-pd-stats-row">${statsItems.join('')}</div>`
+    : '';
 
   // Helper to build sorted price table rows HTML
   const buildStoreRowsHtml = (list) => list.map(store => {
     const isLowest = store.price != null && store.price === lowestPrice;
     const isTopRated = store.store === topRatedStore && maxRating >= 4.0;
     const buyUrl = resolveStoreBuyUrl(store, title);
+    const trackedBuyUrl = buildAffiliateGoUrl(buyUrl, store?.platformId || '') || buyUrl;
     const isOutOfStock = store.inStock === false;
 
     let badgeHtml = '';
@@ -252,7 +264,7 @@ async function renderProductContent(container, data, productId) {
 
     const hasPrice = store.price != null && Number.isFinite(Number(store.price)) && Number(store.price) > 0;
     const actionLabel = hasPrice ? `Buy at ${escapeHtml(store.store)}` : `Check on ${escapeHtml(store.store)}`;
-    const buyButton = `<a href="${escapeHtml(buyUrl)}" target="_blank" rel="noopener sponsored" class="buy-btn" title="${isOutOfStock ? `Visit ${escapeHtml(store.store)} (currently out of stock)` : actionLabel}">
+    const buyButton = `<a href="${escapeHtml(trackedBuyUrl)}" target="_blank" rel="noopener sponsored" class="buy-btn" title="${isOutOfStock ? `Visit ${escapeHtml(store.store)} (currently out of stock)` : actionLabel}">
            <span>${actionLabel}</span>
            ${ICONS.arrowBuy}
          </a>`;
@@ -292,7 +304,8 @@ async function renderProductContent(container, data, productId) {
         <div class="top12-coverage-grid">
           ${missingTop12Platforms.map(p => {
             const urlFn = PLATFORM_SEARCH_URLS[p.id];
-            const searchUrl = urlFn ? urlFn(title) : '#';
+            const rawSearchUrl = urlFn ? urlFn(title) : '';
+            const searchUrl = rawSearchUrl ? (buildAffiliateGoUrl(rawSearchUrl, p.id) || rawSearchUrl) : '#';
             return `
               <a href="${escapeHtml(searchUrl)}" target="_blank" rel="noopener sponsored" class="top12-check-link">
                 <span class="platform-dot" style="background-color: ${escapeHtml(p.badgeColor)};"></span>
@@ -403,6 +416,15 @@ async function renderProductContent(container, data, productId) {
               </div>
             </div>
             <form id="priceAlertForm" class="price-alert-form">
+              ${lowestPrice ? `
+              <div class="alert-preset-row" role="group" aria-label="Quick percentage drop alerts">
+                <span class="alert-preset-label">Notify on drop:</span>
+                ${DROP_PRESETS.map(pct => {
+                  const presetTarget = computeDropTargetPrice(lowestPrice, pct);
+                  const isActivePreset = existingAlert?.alertMode === 'percent' && Number(existingAlert?.dropPercent) === pct;
+                  return `<button type="button" class="alert-preset-btn ${isActivePreset ? 'active' : ''}" data-drop-pct="${pct}" title="Target ${formatPrice(presetTarget)}">-${pct}%</button>`;
+                }).join('')}
+              </div>` : ''}
               <div class="alert-input-wrap">
                 <span class="currency-prefix">\u20B9</span>
                 <input
@@ -419,6 +441,7 @@ async function renderProductContent(container, data, productId) {
                   <span>${existingAlert ? 'Update' : 'Set Alert'}</span>
                 </button>
               </div>
+              <div id="alertModeHint" class="alert-mode-hint">${existingAlert?.alertMode === 'percent' && existingAlert?.dropPercent ? `Active: notify at -${Number(existingAlert.dropPercent)}% (${formatPrice(existingAlert.targetPrice)})` : (lowestPrice ? 'Pick a % drop above or enter an exact target price.' : '')}</div>
               <div id="alertFeedbackMsg" class="alert-feedback-msg" style="display: none;"></div>
             </form>
           </div>
@@ -437,12 +460,13 @@ async function renderProductContent(container, data, productId) {
               ${data.reviewsCount != null ? `<span class="reviews-count">(${Number(data.reviewsCount).toLocaleString('en-IN')})</span>` : ''}
             </div>` : ''}
 
-            <div class="v4-pd-verdict-pill">${verdictHtml}</div>
+            <div class="${verdictClass}">${verdictHtml}</div>
 
             <div class="v4-pd-price-block">
               <span class="v4-pd-bestlabel">BEST PRICE ACROSS ${stores.length || totalPlatforms} STORES</span>
               <span class="v4-pd-price">${lowestPrice != null ? formatPrice(lowestPrice) : 'See price'}</span>
               ${compareSentence ? `<span class="v4-pd-compare">${escapeHtml(compareSentence)}</span>` : ''}
+              ${priceStatsHtml}
               ${maxSavings > 0 ? `
               <div class="deal-savings-banner">
                 <span>Save up to <strong>${formatPrice(maxSavings)}</strong> (${maxSavingsPct}%) by choosing the lowest platform vs highest (${formatPrice(highestPrice)})</span>
@@ -451,7 +475,7 @@ async function renderProductContent(container, data, productId) {
 
             <div class="v4-pd-actions">
               ${lowestStoreObj ? `
-              <a id="v4BuyNowBtn" class="v4-buy-btn" href="${escapeHtml(lowestStoreBuyUrl)}" target="_blank" rel="noopener sponsored">
+              <a id="v4BuyNowBtn" class="v4-buy-btn" href="${escapeHtml(buildAffiliateGoUrl(lowestStoreBuyUrl, lowestStoreObj.platformId || '') || lowestStoreBuyUrl)}" target="_blank" rel="noopener sponsored">
                 <span>Buy on ${escapeHtml(lowestStoreObj.store)}</span>
                 <span aria-hidden="true">↗</span>
               </a>` : ''}
@@ -561,10 +585,14 @@ async function renderProductContent(container, data, productId) {
           <div class="ph-bento-col">
             <div class="ph-bento-card ph-bento-hero">
               <div class="ph-hero-value">${lowestPrice != null ? formatPrice(lowestPrice) : '—'}</div>
-              <div class="ph-hero-label">Lowest Observed Price</div>
-              ${(avgPrice && lowestPrice && lowestPrice < avgPrice)
-                ? `<div class="ph-hero-delta good">▼ ${Math.round(((avgPrice - lowestPrice) / avgPrice) * 100)}% below avg</div>`
-                : `<div class="ph-hero-delta neutral">● Tracked across ${stores.length} store${stores.length === 1 ? '' : 's'}</div>`}
+              <div class="ph-hero-label">${verdict.isAllTimeLow ? 'All-Time Low Price' : 'Lowest Observed Price'}</div>
+              ${verdict.isAllTimeLow
+                ? `<div class="ph-hero-delta atl">🔥 All-time low across ${verdict.historyCount} checks</div>`
+                : (avgPrice && lowestPrice && lowestPrice < avgPrice)
+                  ? `<div class="ph-hero-delta good">▼ ${Math.round(((avgPrice - lowestPrice) / avgPrice) * 100)}% below avg</div>`
+                  : (verdict.pctAboveAvg > 0)
+                    ? `<div class="ph-hero-delta high">▲ ${verdict.pctAboveAvg}% above avg</div>`
+                    : `<div class="ph-hero-delta neutral">● Tracked across ${stores.length} store${stores.length === 1 ? '' : 's'}</div>`}
               <div class="ph-progress-track" title="Position between lowest and highest price">
                 <div class="ph-progress-fill" style="width:${(lowestPrice && highestPrice && highestPrice > lowestPrice) ? Math.max(12, Math.min(100, Math.round((lowestPrice / highestPrice) * 100))) : 100}%;"></div>
               </div>
@@ -783,15 +811,52 @@ async function renderProductContent(container, data, productId) {
     }
   });
 
-  // Price Alert Form Submit Handler & Formatting
+  // Price Alert Form Submit Handler & Formatting (supports fixed target + % drop presets)
   const alertForm = container.querySelector('#priceAlertForm');
   const targetPriceInput = container.querySelector('#targetPriceInput');
   const alertFeedback = container.querySelector('#alertFeedbackMsg');
   const setAlertBtn = container.querySelector('#setAlertBtn');
+  const alertModeHint = container.querySelector('#alertModeHint');
+  const presetBtns = Array.from(container.querySelectorAll('.alert-preset-btn'));
+  let selectedDropPercent = (existingAlert?.alertMode === 'percent' && existingAlert?.dropPercent)
+    ? Number(existingAlert.dropPercent)
+    : null;
+
+  const updatePresetUi = (pct) => {
+    presetBtns.forEach(btn => {
+      const bPct = Number(btn.getAttribute('data-drop-pct'));
+      btn.classList.toggle('active', pct !== null && bPct === pct);
+    });
+  };
+
+  presetBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const pct = Number(btn.getAttribute('data-drop-pct'));
+      const computed = computeDropTargetPrice(lowestPrice, pct);
+      if (!computed) return;
+      selectedDropPercent = pct;
+      updatePresetUi(pct);
+      if (targetPriceInput) targetPriceInput.value = formatPrice(computed);
+      if (alertModeHint) {
+        alertModeHint.textContent = `Drops ${pct}% from ${formatPrice(lowestPrice)} → ${formatPrice(computed)}`;
+      }
+    });
+  });
 
   targetPriceInput?.addEventListener('focus', () => {
     const digits = targetPriceInput.value.replace(/[^0-9]/g, '');
     if (digits) targetPriceInput.value = digits;
+  });
+
+  targetPriceInput?.addEventListener('input', () => {
+    // Manual typing switches back to exact target mode
+    if (selectedDropPercent !== null) {
+      selectedDropPercent = null;
+      updatePresetUi(null);
+      if (alertModeHint) {
+        alertModeHint.textContent = 'Custom target price mode.';
+      }
+    }
   });
 
   targetPriceInput?.addEventListener('blur', () => {
@@ -817,20 +882,29 @@ async function renderProductContent(container, data, productId) {
     if (setAlertBtn) setAlertBtn.disabled = true;
 
     try {
-      await PriceAlerts.setAlert({
+      const payload = {
         productId,
         name: title,
         currentPrice: lowestPrice,
+        baselinePrice: lowestPrice,
         targetPrice,
+        alertMode: selectedDropPercent ? 'percent' : 'target',
+        dropPercent: selectedDropPercent || null,
         store: stores[0]?.store || brand,
         image: activeImage,
         buyUrl: stores[0]?.buyUrl || ''
-      });
+      };
+      await PriceAlerts.setAlert(payload);
 
       if (alertFeedback) {
-        alertFeedback.textContent = `\u2713 Price alert saved! We will notify you when price drops to ${formatPrice(targetPrice)}.`;
+        alertFeedback.textContent = selectedDropPercent
+          ? `\u2713 Drop alert saved! We will notify you on a ${selectedDropPercent}% drop (${formatPrice(targetPrice)}).`
+          : `\u2713 Price alert saved! We will notify you when price drops to ${formatPrice(targetPrice)}.`;
         alertFeedback.className = 'alert-feedback-msg success';
         alertFeedback.style.display = 'block';
+      }
+      if (alertModeHint && selectedDropPercent) {
+        alertModeHint.textContent = `Active: notify at -${selectedDropPercent}% (${formatPrice(targetPrice)})`;
       }
       if (setAlertBtn) {
         setAlertBtn.innerHTML = '<span>Update Alert</span>';
@@ -1060,9 +1134,9 @@ export function renderChartJsOrSvg(chartContainer, priceHistory = [], daysLimit 
   });
 
   if (!hasRealData || normalizedPoints.length < 2) {
-    const sinceStr = trackingSince
+    const sinceStr = escapeHtml(trackingSince
       ? new Date(trackingSince).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
-      : new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+      : new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }));
     chartContainer.innerHTML = `
       <div class="chart-pending-notice" style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:200px;gap:10px;text-align:center;padding:20px;">
         ${ICONS.chartFallback}
@@ -1086,61 +1160,41 @@ export function renderChartJsOrSvg(chartContainer, priceHistory = [], daysLimit 
         currentChartInstance = null;
       }
 
-      // Group points by store
-      const storeGroups = new Map();
-      let filteredHistory = normalizedPoints.filter(h => (h.daysAgo == null || h.daysAgo <= daysLimit));
-      if (filteredHistory.length === 0) {
-        filteredHistory = normalizedPoints;
+      const series = buildRealPriceChartSeries(normalizedPoints, daysLimit, now);
+      if (series.labels.length < 2 || series.datasets.length === 0) {
+        const sinceStr = escapeHtml(trackingSince
+          ? new Date(trackingSince).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+          : new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }));
+        chartContainer.innerHTML = `
+          <div class="chart-pending-notice" style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:200px;gap:10px;text-align:center;padding:20px;">
+            ${ICONS.chartFallback}
+            <p style="margin:0;font-weight:600;color:var(--text-main);">Tracking started ${sinceStr}, history will appear soon</p>
+            <p style="margin:0;font-size:0.82rem;color:var(--text-muted);">Real-time price history chart will render once we collect at least 2 distinct price observations.</p>
+          </div>
+        `;
+        return;
       }
 
-      for (const pt of filteredHistory) {
-        const sName = pt.store || 'Retailer';
-        if (!storeGroups.has(sName)) storeGroups.set(sName, []);
-        storeGroups.get(sName).push(pt);
-      }
-
-      const labels = [
-        `${daysLimit} days ago`,
-        `${Math.round(daysLimit * 0.75)} days ago`,
-        `${Math.round(daysLimit * 0.5)} days ago`,
-        `${Math.round(daysLimit * 0.25)} days ago`,
-        'Today'
-      ];
-
+      const labels = series.labels;
       const STORE_COLORS = ['#0F52BA', '#047857', '#B45309', '#475569', '#6D28D9'];
       let colorIdx = 0;
-      const datasets = [];
-
-      for (const [sName, pts] of storeGroups.entries()) {
+      const datasets = series.datasets.map(ds => {
         const color = STORE_COLORS[colorIdx % STORE_COLORS.length];
         colorIdx++;
-
-        pts.sort((a, b) => (b.daysAgo || 0) - (a.daysAgo || 0));
-        const pFirst = pts[0]?.price || lowestPrice;
-        const pLast = pts[pts.length - 1]?.price || lowestPrice;
-        const pMid = pts[Math.floor(pts.length / 2)]?.price || (pFirst + pLast) / 2;
-
-        const dataPoints = [
-          pFirst,
-          Math.round(pFirst * 0.98),
-          pMid,
-          Math.round((pMid + pLast) / 2),
-          pLast
-        ];
-
-        datasets.push({
-          label: sName,
-          data: dataPoints,
+        return {
+          label: ds.store,
+          data: ds.data,
           borderColor: color,
           backgroundColor: color + '18',
           borderWidth: 2.5,
-          tension: 0.3,
-          fill: true,
+          tension: 0.25,
+          fill: false,
+          spanGaps: true,
           pointRadius: 4,
           pointHoverRadius: 6,
           pointBackgroundColor: color
-        });
-      }
+        };
+      });
 
       try {
         currentChartInstance = new window.Chart(canvas, {

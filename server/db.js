@@ -504,6 +504,20 @@ export function isVariantCompatible(keyA = '', keyB = '') {
     if (setA.has(mod) !== setB.has(mod)) return false;
   }
 
+  // Reject explicit 4G vs 5G conflict
+  const has4gA = setA.has('4g'), has5gA = setA.has('5g');
+  const has4gB = setB.has('4g'), has5gB = setB.has('5g');
+  if ((has4gA && !has5gA && has5gB && !has4gB) || (has5gA && !has4gA && has4gB && !has5gB)) {
+    return false;
+  }
+
+  // Reject differing capacity tokens (e.g. 128gb vs 256gb, 8gb vs 12gb)
+  const capA = tokensA.filter(t => /^\d+(gb|tb)$/.test(t));
+  const capB = tokensB.filter(t => /^\d+(gb|tb)$/.test(t));
+  if (capA.length > 0 && capB.length > 0) {
+    if (capA.some(c => !setB.has(c)) || capB.some(c => !setA.has(c))) return false;
+  }
+
   // Reject if either key has a standalone numeric model token (e.g. 15 vs 16) absent in the other
   const numsA = tokensA.filter(t => /^\d+$/.test(t));
   const numsB = tokensB.filter(t => /^\d+$/.test(t));

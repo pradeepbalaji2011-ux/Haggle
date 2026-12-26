@@ -4,6 +4,7 @@ import http from 'node:http';
 import express from 'express';
 import {
   buildRefreshQueue,
+  interleaveUrlsByPlatform,
   runScheduledRefresh,
   getRefreshStatus,
   setRefreshDepsForTests
@@ -195,9 +196,63 @@ test('refresh-queue & refresh-status endpoints enforce CATALOG_INGEST_TOKEN auth
     const statusData = await authStatus.json();
     assert.equal(statusData.ok, true);
     assert.equal(typeof statusData.running, 'boolean');
+
+    const rrQueue = await fetch(`${baseUrl}/api/products/catalog/refresh-queue?limit=60&mode=urls&interleave=true`, {
+      headers: { Authorization: `Bearer ${process.env.CATALOG_INGEST_TOKEN}` }
+    });
+    assert.equal(rrQueue.status, 200);
+    const rrData = await rrQueue.json();
+    assert.equal(rrData.ok, true);
+    assert.equal(rrData.interleaved, true);
+    assert.ok(Array.isArray(rrData.platformsIncluded));
   } finally {
     server.close();
     if (origToken === undefined) delete process.env.CATALOG_INGEST_TOKEN;
     else process.env.CATALOG_INGEST_TOKEN = origToken;
+  }
+});
+
+test('interleaveUrlsByPlatform rotates evenly across all platforms while keeping lane order', () => {
+  const input = [
+    { platformId: 'amazon', name: 'A1' },
+    { platformId: 'amazon', name: 'A2' },
+    { platformId: 'amazon', name: 'A3' },
+    { platformId: 'flipkart', name: 'F1' },
+    { platformId: 'flipkart', name: 'F2' },
+    { platformId: 'myntra', name: 'M1' }
+  ];
+  const out = interleaveUrlsByPlatform(input).map(x => x.name);
+  assert.deepEqual(out, ['A1', 'F1', 'M1', 'A2', 'F2', 'A3']);
+});
+
+test('buildRefreshQueue with interleave=true alternates stores and supports limit > 50', () => {
+  const staleIso = '2026-12-20T00:00:00.000Z';
+  const catalog = [];
+  for (let i = 1; i <= 30; i++) {
+    catalog.push({ name: `Amazon Item ${i}`, buyUrl: `https://www.amazon.in/dp/B000000${String(i).padStart(3, '0')}`, lastUpdatedAt: staleIso });
+  }
+  for (let i = 1; i <= 30; i++) {
+    catalog.push({ name: `Flipkart Item ${i}`, buyUrl: `https://www.flipkart.com/item-${i}/p/itm${i}`, lastUpdatedAt: staleIso });
+  }
+  setRefreshDepsForTests({
+    getAllUsers: () => [],
+    exportCatalogEntries: () => catalog
+  });
+  try {
+    const q = buildRefreshQueue({
+      limit: 60,
+      mode: 'urls',
+      interleave: true,
+      now: Date.parse('2026-12-26T12:00:00.000Z')
+    });
+    assert.equal(q.interleaved, true);
+    assert.equal(q.urls.length, 60);
+    assert.deepEqual(q.platformsIncluded.sort(), ['amazon', 'flipkart']);
+    assert.equal(q.urls[0].platformId, 'amazon');
+    assert.equal(q.urls[1].platformId, 'flipkart');
+    assert.equal(q.urls[2].platformId, 'amazon');
+    assert.equal(q.urls[3].platformId, 'flipkart');
+  } finally {
+    setRefreshDepsForTests(null);
   }
 });

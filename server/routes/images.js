@@ -427,18 +427,18 @@ router.get('/', imgRateLimiter, async (req, res) => {
   const rawUrl = String(req.query.u || '').trim();
 
   if (!rawUrl || rawUrl.length > 2048) {
-    return sendPlaceholder(res, 'missing-url');
+    return sendPlaceholder(res, 'missing-url', 400);
   }
 
   const check = validateUrl(rawUrl);
   if (!check.ok) {
-    return sendPlaceholder(res, check.reason);
+    return sendPlaceholder(res, check.reason, 400);
   }
 
   try {
     const entry = await resolveImage(rawUrl);
     if (!entry || !ALLOWED_IMAGE_TYPES.has(entry.contentType)) {
-      return sendPlaceholder(res, 'fetch-failed');
+      return sendPlaceholder(res, 'fetch-failed', 200);
     }
 
     res.setHeader('Content-Type', entry.contentType);
@@ -456,17 +456,17 @@ router.get('/', imgRateLimiter, async (req, res) => {
     return res.status(200).send(entry.buf);
   } catch (err) {
     console.error('[img-proxy] unexpected error:', err.message);
-    return sendPlaceholder(res, 'error');
+    return sendPlaceholder(res, 'error', 200);
   }
 });
 
-function sendPlaceholder(res, reason) {
+function sendPlaceholder(res, reason, statusCode = 200) {
   res.setHeader('Content-Type', 'image/svg+xml');
   res.setHeader('Cache-Control', 'no-store'); // failures must never be cached
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', 'sandbox');
   res.setHeader('X-Haggle-Img-Status', reason);
-  return res.status(200).send(PLACEHOLDER_SVG);
+  return res.status(statusCode).send(PLACEHOLDER_SVG);
 }
 
 export default router;

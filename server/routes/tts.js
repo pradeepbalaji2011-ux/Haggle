@@ -70,6 +70,29 @@ if (ttsCleanupTimer.unref) ttsCleanupTimer.unref();
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../');
 
+function getPiperStatus() {
+  if (process.platform !== 'win32') {
+    return { available: false, reason: 'unsupported_platform' };
+  }
+  const config = getConfig();
+  const piperExe = path.resolve(PROJECT_ROOT, String(config.piper?.exePath || './tools/piper/piper.exe'));
+  const piperModel = path.resolve(PROJECT_ROOT, String(config.piper?.modelPath || './tools/piper/en_US-amy-medium.onnx'));
+  const rootPrefix = PROJECT_ROOT.endsWith(path.sep) ? PROJECT_ROOT : PROJECT_ROOT + path.sep;
+  if (!piperExe.startsWith(rootPrefix) || !piperModel.startsWith(rootPrefix)) {
+    return { available: false, reason: 'invalid_config' };
+  }
+  if (!config.piper?.enabled || !fs.existsSync(piperExe) || !fs.existsSync(piperModel)) {
+    return { available: false, reason: 'not_installed' };
+  }
+  return { available: true, piperExe, piperModel };
+}
+
+router.get('/status', (_req, res) => {
+  const status = getPiperStatus();
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.json({ available: status.available, fallback: !status.available });
+});
+
 router.post('/', async (req, res) => {
   const ip = req.ip || req.socket?.remoteAddress || 'unknown';
   if (!checkTtsRateLimit(ip)) {
@@ -83,28 +106,16 @@ router.post('/', async (req, res) => {
 
   const safeText = text.slice(0, 500).replace(/[<>]/g, '');
 
-  // Piper TTS is Windows-only; on cloud deployments return fallback immediately
-  if (process.platform !== 'win32') {
-    return res.status(503).json({ error: 'Piper TTS not available on this server', fallback: true });
-  }
-
-  const config = getConfig();
-  const piperExe = path.resolve(PROJECT_ROOT, String(config.piper?.exePath || './tools/piper/piper.exe'));
-  const piperModel = path.resolve(PROJECT_ROOT, String(config.piper?.modelPath || './tools/piper/en_US-amy-medium.onnx'));
-  const rootPrefix = PROJECT_ROOT.endsWith(path.sep) ? PROJECT_ROOT : PROJECT_ROOT + path.sep;
-
-  if (!piperExe.startsWith(rootPrefix) || !piperModel.startsWith(rootPrefix)) {
-    return res.status(503).json({ error: 'Piper TTS configuration invalid', fallback: true });
-  }
-
-  // Check if Piper is available
-  if (!config.piper?.enabled || !fs.existsSync(piperExe) || !fs.existsSync(piperModel)) {
-    return res.status(503).json({
-      error: 'Piper TTS not available',
+  const status = getPiperStatus();
+  if (!status.available) {
+    return res.status(200).json({
+      ok: false,
+      available: false,
       message: 'Use browser speechSynthesis as fallback',
       fallback: true
     });
   }
+  const { piperExe, piperModel } = status;
 
   const tmpFile = path.join(tmpdir(), `haggle-tts-${randomUUID()}.wav`);
 

@@ -47,14 +47,29 @@ export const PriceAlerts = {
     // Guest mode
     const alerts = await this.getAlerts();
     const prodId = String(alertData.productId || alertData.id);
-    const targetPrice = Number(alertData.targetPrice);
+    const currentPrice = alertData.currentPrice != null && Number.isFinite(Number(alertData.currentPrice))
+      ? Math.round(Number(alertData.currentPrice))
+      : null;
+    const rawPct = alertData.dropPercent != null && alertData.dropPercent !== '' ? Number(alertData.dropPercent) : NaN;
+    const dropPercent = Number.isFinite(rawPct) && rawPct >= 1 && rawPct <= 75 ? Math.round(rawPct) : null;
+    const alertMode = (dropPercent !== null && alertData.alertMode !== 'target') ? 'percent' : 'target';
+    const baselinePrice = alertData.baselinePrice != null && Number.isFinite(Number(alertData.baselinePrice))
+      ? Math.round(Number(alertData.baselinePrice))
+      : currentPrice;
+    let targetPrice = Number(alertData.targetPrice);
+    if ((!Number.isFinite(targetPrice) || targetPrice <= 0) && dropPercent !== null && baselinePrice) {
+      targetPrice = Math.max(1, Math.round(baselinePrice * (1 - dropPercent / 100)));
+    }
 
     const entry = {
       id: prodId,
       productId: prodId,
       name: alertData.name || alertData.title || 'Product',
-      currentPrice: alertData.currentPrice != null ? Number(alertData.currentPrice) : null,
-      targetPrice,
+      currentPrice,
+      targetPrice: Math.round(targetPrice),
+      baselinePrice,
+      dropPercent: alertMode === 'percent' ? dropPercent : null,
+      alertMode,
       store: alertData.store || 'Retailer',
       image: alertData.image || '',
       buyUrl: alertData.buyUrl || '',

@@ -118,12 +118,47 @@ function parseIsoMs(val) {
 }
 
 /**
+ * Interleaves URL items round-robin by platformId while preserving priority order
+ * inside each platform lane (alert -> wishlist -> oldest stale catalog).
+ */
+export function interleaveUrlsByPlatform(urlItems = []) {
+  const lanes = new Map();
+  const order = [];
+  for (const item of urlItems) {
+    if (!item || !item.platformId) continue;
+    if (!lanes.has(item.platformId)) {
+      lanes.set(item.platformId, []);
+      order.push(item.platformId);
+    }
+    lanes.get(item.platformId).push(item);
+  }
+  const result = [];
+  let idx = 0;
+  while (true) {
+    let pushedAny = false;
+    for (const pid of order) {
+      const lane = lanes.get(pid);
+      if (idx < lane.length) {
+        result.push(lane[idx]);
+        pushedAny = true;
+      }
+    }
+    if (!pushedAny) break;
+    idx++;
+  }
+  return result;
+}
+
+/**
  * Builds a prioritized, anonymized refresh queue.
+ * When `interleave: true` is passed, URLs rotate round-robin across all platforms
+ * (1 product per store per cycle) so high-speed auto-checks cover every platform evenly.
  */
 export function buildRefreshQueue(options = {}) {
   const deps = getDeps();
-  const limit = Math.max(1, Math.min(50, Math.floor(Number(options.limit) || 15)));
+  const limit = Math.max(1, Math.min(120, Math.floor(Number(options.limit) || 15)));
   const mode = ['all', 'urls', 'queries'].includes(options.mode) ? options.mode : 'all';
+  const interleave = Boolean(options.interleave);
   const staleAfterMs = Math.max(60 * 1000, Number(options.staleAfterMs) || DEFAULT_STALE_AFTER_MS);
   const now = Number(options.now) || Date.now();
   const staleCutoff = now - staleAfterMs;
@@ -212,7 +247,8 @@ export function buildRefreshQueue(options = {}) {
     .sort((a, b) => parseIsoMs(a.lastUpdatedAt) - parseIsoMs(b.lastUpdatedAt));
 
   staleCatalogCount = staleEntries.length;
-  for (const entry of staleEntries.slice(0, 100)) {
+  const maxCatalogScan = interleave ? 400 : 100;
+  for (const entry of staleEntries.slice(0, maxCatalogScan)) {
     pushUrl(entry.buyUrl, entry.name, 'stale-catalog', 3, entry.lastUpdatedAt);
     pushQuery(entry.name, 'stale-catalog', 3);
   }
@@ -222,12 +258,16 @@ export function buildRefreshQueue(options = {}) {
     pushQuery(term, 'trending', 4);
   }
 
-  const finalUrls = mode === 'queries' ? [] : urls.slice(0, limit);
+  const orderedUrls = interleave ? interleaveUrlsByPlatform(urls) : urls;
+  const finalUrls = mode === 'queries' ? [] : orderedUrls.slice(0, limit);
   const finalQueries = mode === 'urls' ? [] : queries.slice(0, limit);
+  const platformsIncluded = [...new Set(finalUrls.map(u => u.platformId).filter(Boolean))];
 
   return {
     generatedAt: new Date(now).toISOString(),
     staleAfterHours: Math.round((staleAfterMs / (60 * 60 * 1000)) * 10) / 10,
+    interleaved: interleave,
+    platformsIncluded,
     counts: {
       alerts: alertCount,
       wishlists: wishlistCount,

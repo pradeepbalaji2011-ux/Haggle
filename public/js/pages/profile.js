@@ -19,7 +19,8 @@ import {
   verifyWhatsAppLoginOtp,
   requestLinkWhatsApp,
   verifyLinkWhatsApp,
-  unlinkWhatsApp
+  unlinkWhatsApp,
+  buildAffiliateGoUrl
 } from '../api.js';
 import { Wishlist } from '../wishlist.js';
 import { PriceAlerts } from '../alerts.js';
@@ -600,8 +601,9 @@ function buildWishlistMarkup(wishlist) {
     }
 
     const safeBuyUrl = safeExternalUrl(item.buyUrl);
-    const buyBtn = safeBuyUrl
-      ? `<a href="${escapeHtml(safeBuyUrl)}" target="_blank" rel="noopener sponsored" class="wishlist-buy-link">
+    const trackedBuyUrl = safeBuyUrl ? (buildAffiliateGoUrl(safeBuyUrl, item.platformId || '') || safeBuyUrl) : '';
+    const buyBtn = trackedBuyUrl
+      ? `<a href="${escapeHtml(trackedBuyUrl)}" target="_blank" rel="noopener sponsored" class="wishlist-buy-link">
            <span>Buy at ${escapeHtml(item.store || 'Retailer')}</span>
            <span aria-hidden="true">↗</span>
          </a>`
@@ -655,6 +657,7 @@ function buildAlertsMarkup(alerts) {
         <div class="alert-item-info">
           <div class="alert-meta-top">
             <span class="alert-store-pill">${escapeHtml(a.store || 'Retailer')}</span>
+            ${a.alertMode === 'percent' && a.dropPercent ? `<span class="alert-drop-pill">−${escapeHtml(String(a.dropPercent))}% drop</span>` : ''}
             <span class="alert-status-pill ${isReached ? 'reached' : 'tracking'}">
               ${isReached ? '🎯 Target Reached!' : '⏱️ Tracking'}
             </span>
@@ -666,7 +669,7 @@ function buildAlertsMarkup(alerts) {
           </div>
         </div>
         <div class="alert-item-actions">
-          ${safeExternalUrl(a.buyUrl) ? `<a href="${escapeHtml(safeExternalUrl(a.buyUrl))}" target="_blank" rel="noopener sponsored" class="alert-buy-btn">Buy at Store ↗</a>` : ''}
+          ${safeExternalUrl(a.buyUrl) ? `<a href="${escapeHtml(buildAffiliateGoUrl(safeExternalUrl(a.buyUrl), a.platformId || '') || safeExternalUrl(a.buyUrl))}" target="_blank" rel="noopener sponsored" class="alert-buy-btn">Buy at Store ↗</a>` : ''}
           <button type="button" class="remove-alert-btn" data-id="${escapeHtml(prodId)}">Remove Alert</button>
         </div>
       </div>

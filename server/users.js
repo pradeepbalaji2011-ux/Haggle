@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 
 import { resolveDataDir } from './data-dir.js';
+import { normalizeAlertInput } from './price-alerts-helper.js';
 
 const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 let usersFilePath = path.join(DATA_DIR, 'users.json');
@@ -696,6 +697,9 @@ export async function getPriceAlerts(userId) {
     name: item.name || item.title || 'Product',
     currentPrice: item.currentPrice != null ? item.currentPrice : null,
     targetPrice: item.targetPrice != null ? item.targetPrice : null,
+    baselinePrice: item.baselinePrice != null ? item.baselinePrice : null,
+    dropPercent: item.dropPercent != null ? item.dropPercent : null,
+    alertMode: item.alertMode === 'percent' ? 'percent' : 'target',
     store: item.store || 'Retailer',
     image: sanitizeHttpUrl(item.image),
     buyUrl: sanitizeHttpUrl(item.buyUrl),
@@ -711,20 +715,22 @@ export async function setPriceAlert(userId, alertData) {
   const idx = users.findIndex(u => String(u.id) === String(userId));
   if (idx === -1) throw new Error('User not found');
 
-  const prodId = clampString(String(alertData.productId || alertData.id), 160);
-  if (!prodId) throw new Error('Invalid product ID');
-  const targetPrice = Number(alertData.targetPrice);
-  if (!Number.isFinite(targetPrice) || targetPrice <= 0) {
-    throw new Error('Please enter a valid target price.');
+  const normalized = normalizeAlertInput(alertData);
+  if (normalized.error) {
+    throw new Error(normalized.error);
   }
+  const { productId: prodId, targetPrice, currentPrice, baselinePrice, dropPercent, alertMode } = normalized.value;
 
   const alerts = Array.isArray(users[idx].priceAlerts) ? users[idx].priceAlerts : [];
   const entry = {
     id: prodId,
     productId: prodId,
     name: clampString(alertData.name || alertData.title, 240, 'Product'),
-    currentPrice: alertData.currentPrice != null && Number.isFinite(Number(alertData.currentPrice)) ? Number(alertData.currentPrice) : null,
+    currentPrice,
     targetPrice,
+    baselinePrice,
+    dropPercent,
+    alertMode,
     store: clampString(alertData.store, 80, 'Retailer'),
     image: sanitizeHttpUrl(alertData.image),
     buyUrl: sanitizeHttpUrl(alertData.buyUrl),

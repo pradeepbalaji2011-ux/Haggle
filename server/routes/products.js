@@ -47,7 +47,7 @@ const detailRateLimiter = rateLimit({
 
 const ingestRateLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 30,
+  max: 60,
   standardHeaders: true,
   legacyHeaders: false,
   message: { ok: false, error: 'Too many catalog ingestion requests.' }
@@ -684,13 +684,14 @@ router.get('/catalog/refresh-queue', ingestRateLimiter, (req, res) => {
   }
   const limit = Number(req.query.limit) || 15;
   const mode = String(req.query.mode || 'all').toLowerCase();
+  const interleave = req.query.interleave === 'true' || req.query.interleave === '1';
   const staleHours = Number(req.query.staleHours);
   const staleAfterMs = Number.isFinite(staleHours) && staleHours > 0
     ? staleHours * 60 * 60 * 1000
     : undefined;
 
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ ok: true, ...buildRefreshQueue({ limit, mode, staleAfterMs }) });
+  res.json({ ok: true, ...buildRefreshQueue({ limit, mode, interleave, staleAfterMs }) });
 });
 
 /**

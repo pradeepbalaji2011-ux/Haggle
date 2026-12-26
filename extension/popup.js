@@ -21,13 +21,82 @@ const backupCatalogBtn = document.getElementById('backupCatalogBtn');
 const restoreCatalogBtn = document.getElementById('restoreCatalogBtn');
 const restoreFileInput = document.getElementById('restoreFileInput');
 const autoRefreshCheckbox = document.getElementById('autoRefreshCheckbox');
+const autoRefreshModeSelect = document.getElementById('autoRefreshModeSelect');
 const refreshBadge = document.getElementById('refreshBadge');
 const refreshStatusText = document.getElementById('refreshStatusText');
+const metricPerMin = document.getElementById('metricPerMin');
+const metricQueue = document.getElementById('metricQueue');
+const refreshBackoffNote = document.getElementById('refreshBackoffNote');
 const refreshNextBtn = document.getElementById('refreshNextBtn');
+const clearBackoffsBtn = document.getElementById('clearBackoffsBtn');
 
 let activeTabId = null;
 let currentProducts = [];
 let currentServerUrl = '';
+let statusPollTimer = null;
+let keepAlivePort = null;
+
+function formatModeBadge(enabled, mode, intervalMin = 5) {
+  if (!enabled) return 'Paused';
+  if (mode === 'turbo') return '1/sec · Turbo';
+  if (mode === 'balanced') return '1/10s · Balanced';
+  return `Every ${intervalMin || 5}m`;
+}
+
+function renderRefreshUi(config, rs) {
+  const enabled = Boolean(config?.autoRefreshEnabled);
+  const mode = config?.autoRefreshMode || rs?.activeMode || 'gentle';
+  if (refreshBadge) {
+    refreshBadge.textContent = formatModeBadge(enabled, mode, config?.autoRefreshIntervalMin);
+  }
+  if (autoRefreshModeSelect && autoRefreshModeSelect.value !== mode) {
+    autoRefreshModeSelect.value = mode;
+  }
+  if (!rs) return;
+  const perMin = Number(rs.checkedLastMinute || 0);
+  const updMin = Number(rs.updatedLastMinute || 0);
+  if (metricPerMin) {
+    metricPerMin.textContent = updMin > 0
+      ? `Last 60s: ${perMin} checked · ${updMin} saved`
+      : `Last 60s: ${perMin} check${perMin === 1 ? '' : 's'}`;
+  }
+  if (metricQueue) {
+    metricQueue.textContent = `Queue: ${Number(rs.queueRemaining || 0)}`;
+  }
+  const backoffs = Object.entries(rs.platformBackoffs || {}).filter(([, ts]) => Number(ts) > Date.now());
+  if (refreshBackoffNote) {
+    if (backoffs.length > 0) {
+      const names = backoffs.map(([pid]) => pid).join(', ');
+      refreshBackoffNote.hidden = false;
+      refreshBackoffNote.textContent = `Paused temporarily (CAPTCHA): ${names}. Other stores continue checking.`;
+    } else {
+      refreshBackoffNote.hidden = true;
+    }
+  }
+  if (clearBackoffsBtn) {
+    clearBackoffsBtn.hidden = backoffs.length === 0;
+  }
+  if (refreshStatusText && rs.lastMessage && rs.lastMessage !== 'Auto-refresh is paused.') {
+    refreshStatusText.textContent = rs.lastMessage;
+  }
+}
+
+function startLiveTelemetry() {
+  if (!keepAlivePort) {
+    try {
+      keepAlivePort = chrome.runtime.connect({ name: 'haggle-popup-keepalive' });
+      keepAlivePort.onDisconnect.addListener(() => { keepAlivePort = null; });
+    } catch {}
+  }
+  if (statusPollTimer) return;
+  statusPollTimer = setInterval(async () => {
+    try {
+      const st = await chrome.runtime.sendMessage({ type: 'HAGGLE_GET_TAB_STATE', tabId: activeTabId });
+      if (st?.config || st?.refreshState) renderRefreshUi(st.config, st.refreshState);
+      if (st?.local) totalSyncedVal.textContent = String(st.local.totalSynced || 0);
+    } catch {}
+  }, 1000);
+}
 
 function formatINR(value) {
   const num = Number(value);
@@ -112,22 +181,16 @@ async function init() {
     autoSyncCheckbox.checked = Boolean(state.config.autoSync);
     if (showInlineBadgeCheckbox) showInlineBadgeCheckbox.checked = state.config.showInlineBadge !== false;
     if (autoRefreshCheckbox) autoRefreshCheckbox.checked = Boolean(state.config.autoRefreshEnabled);
-    if (refreshBadge) {
-      refreshBadge.textContent = state.config.autoRefreshEnabled
-        ? `Every ${state.config.autoRefreshIntervalMin || 5}m`
-        : 'Paused';
-    }
+    renderRefreshUi(state.config, state.refreshState);
     if (!state.config.ingestToken) {
       settingsPanel.open = true;
       setStatusDot('warn', 'Token not configured');
     }
-  }
-
-  if (state?.refreshState && refreshStatusText) {
-    const rs = state.refreshState;
-    if (rs.lastMessage && rs.lastMessage !== 'Auto-refresh is paused.') {
-      refreshStatusText.textContent = rs.lastMessage;
+    if (state.config.autoRefreshEnabled && state.config.autoRefreshMode !== 'gentle') {
+      startLiveTelemetry();
     }
+  } else if (state?.refreshState) {
+    renderRefreshUi(null, state.refreshState);
   }
 
   if (state?.local) {
@@ -218,14 +281,36 @@ openAppBtn.addEventListener('click', () => {
   if (target) chrome.tabs.create({ url: target });
 });
 
-autoRefreshCheckbox?.addEventListener('change', async () => {
-  const enabled = Boolean(autoRefreshCheckbox.checked);
-  await chrome.storage.sync.set({ autoRefreshEnabled: enabled });
-  if (refreshBadge) refreshBadge.textContent = enabled ? 'Every 5m' : 'Paused';
+async function saveAutoRefreshSettings() {
+  const enabled = Boolean(autoRefreshCheckbox?.checked);
+  const mode = autoRefreshModeSelect?.value || 'gentle';
+  await chrome.storage.sync.set({ autoRefreshEnabled: enabled, autoRefreshMode: mode });
+  if (refreshBadge) refreshBadge.textContent = formatModeBadge(enabled, mode, 5);
   if (refreshStatusText) {
-    refreshStatusText.textContent = enabled
-      ? 'Enabled: checks 1 stale tracked product every 5 minutes while Chrome is open.'
-      : 'Auto-refresh is paused.';
+    if (!enabled) {
+      refreshStatusText.textContent = 'Auto-refresh is paused.';
+    } else if (mode === 'turbo') {
+      refreshStatusText.textContent = 'Turbo active: checks 1 product/sec (~60/min) round-robin across all stores while popup stays open.';
+    } else if (mode === 'balanced') {
+      refreshStatusText.textContent = 'Balanced active: checks 1 product every 10 sec (~6/min) round-robin across all stores.';
+    } else {
+      refreshStatusText.textContent = 'Gentle active: checks 1 stale tracked product every 5 min while Chrome is open.';
+    }
+  }
+  if (enabled && mode !== 'gentle') {
+    startLiveTelemetry();
+  }
+}
+
+autoRefreshCheckbox?.addEventListener('change', () => { saveAutoRefreshSettings().catch(() => {}); });
+autoRefreshModeSelect?.addEventListener('change', () => { saveAutoRefreshSettings().catch(() => {}); });
+
+clearBackoffsBtn?.addEventListener('click', async () => {
+  const res = await chrome.runtime.sendMessage({ type: 'HAGGLE_CLEAR_BACKOFFS' }).catch(() => null);
+  if (res?.ok) {
+    showFeedback('Cleared store cooldowns — resuming all platforms.', 'ok');
+    const st = await chrome.runtime.sendMessage({ type: 'HAGGLE_GET_TAB_STATE', tabId: activeTabId });
+    renderRefreshUi(st?.config, st?.refreshState);
   }
 });
 

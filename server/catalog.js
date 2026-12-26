@@ -532,6 +532,172 @@ function flushCatalogSyncOnExit() {
 
 process.on('beforeExit', flushCatalogSyncOnExit);
 
+const PRESERVE_ACRONYMS = new Set([
+  '5g', '4g', '3g', 'lte', 'wi', 'fi', 'wifi', 'tv', 'hd', 'fhd', 'uhd', 'led', 'oled',
+  'amoled', 'lcd', 'ips', 'usb', 'anc', 'enc', 'tws', 'ai', 'bt', 'ram', 'rom', 'ssd',
+  'hdd', 'pc', 'hp', 'lg', 'jbl', 'hrx', 'uv', 'spf', 'xl', 'xxl', 'xxxl', 'xs', 'ml',
+  'kg', 'cm', 'mm', 'ac', 'dc', 'gps', 'nfc', 'ir', 'cpu', 'gpu', 'hdr', 'vr'
+]);
+
+const KNOWN_MULTI_WORD_BRANDS = [
+  'hrx by hrithik roshan', 'the roadster lifestyle co', 'allen solly',
+  'peter england', 'tommy hilfiger', 'us polo assn', 'new balance',
+  'levis', 'calvin klein', 'under armour', 'van heusen', 'louis philippe'
+];
+
+function extractSlugFromRetailerUrl(buyUrl = '', platformId = '') {
+  if (!buyUrl) return { slug: '', urlBrand: '' };
+  try {
+    const parsed = new URL(buyUrl);
+    const segments = parsed.pathname.split('/').filter(Boolean).map(s => {
+      try { return decodeURIComponent(s); } catch { return s; }
+    });
+    if (segments.length === 0) return { slug: '', urlBrand: '' };
+    const host = parsed.hostname.toLowerCase();
+    const pid = String(platformId || '').toLowerCase();
+
+    // Myntra: /category/brand/product-slug/numericId/buy
+    if (pid === 'myntra' || host.includes('myntra.')) {
+      const buyIdx = segments.findIndex(s => s.toLowerCase() === 'buy');
+      if (buyIdx >= 2 && /^\d{5,}$/.test(segments[buyIdx - 1])) {
+        const slug = segments[buyIdx - 2];
+        const urlBrand = buyIdx >= 3 ? segments[buyIdx - 3].replace(/\+/g, ' ').trim() : '';
+        return { slug, urlBrand };
+      }
+    }
+
+    // Tata CLiQ: /product-slug/p-mp00000...
+    if (pid === 'tatacliq' || host.includes('tatacliq.')) {
+      const pIdx = segments.findIndex(s => /^p-/i.test(s));
+      if (pIdx >= 1) return { slug: segments[pIdx - 1], urlBrand: '' };
+    }
+
+    // AJIO: /product-slug/p/12345
+    if (pid === 'ajio' || host.includes('ajio.')) {
+      const pIdx = segments.findIndex(s => s.toLowerCase() === 'p');
+      if (pIdx >= 1) return { slug: segments[pIdx - 1], urlBrand: '' };
+    }
+
+    // Flipkart / Shopsy: /product-slug/p/itm...
+    if (pid === 'flipkart' || pid === 'shopsy' || host.includes('flipkart.') || host.includes('shopsy.')) {
+      const pIdx = segments.findIndex(s => s.toLowerCase() === 'p');
+      if (pIdx >= 1) return { slug: segments[pIdx - 1], urlBrand: '' };
+    }
+
+    // Amazon: /product-slug/dp/ASIN
+    if (pid === 'amazon' || host.includes('amazon.')) {
+      const dpIdx = segments.findIndex(s => s.toLowerCase() === 'dp' || s.toLowerCase() === 'gp');
+      if (dpIdx >= 1 && segments[dpIdx - 1].length >= 10) {
+        return { slug: segments[dpIdx - 1], urlBrand: '' };
+      }
+    }
+
+    // Generic fallback: longest hyphenated segment with >= 3 dashes
+    const best = segments
+      .filter(s => (s.match(/-/g) || []).length >= 3 && !/^p-/i.test(s))
+      .sort((a, b) => b.length - a.length)[0];
+    if (best) return { slug: best, urlBrand: '' };
+  } catch {}
+  return { slug: '', urlBrand: '' };
+}
+
+function titleCaseSlug(rawSlug, existingBrand = '') {
+  if (!rawSlug) return '';
+  let cleaned = String(rawSlug)
+    .replace(/--+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .replace(/-mobile-accessories$/i, '')
+    .replace(/-back-case-?$/i, '-back-case')
+    .trim();
+  if (!cleaned || cleaned.length < 6) return '';
+
+  // Skip completely unspaced mashed slugs like "grippribananylonexecutivebusinesslaptopbag..."
+  const words = cleaned.split(/[-_+\s]+/).filter(Boolean);
+  if (words.length < 3) return '';
+
+  const brandLower = String(existingBrand || '').toLowerCase().trim();
+  const formatted = words.map((w, idx) => {
+    const low = w.toLowerCase();
+    // Preserve model-like tokens containing digits or uppercase-like short codes
+    if (PRESERVE_ACRONYMS.has(low)) return low.toUpperCase();
+    if (/^\d+(h|m|ms|w|gb|tb|mah|mah|g|ml|kg|cm|mm|inch)$/i.test(low)) {
+      return low.replace(/gb$/i, 'GB').replace(/tb$/i, 'TB').replace(/mah$/i, 'mAh').replace(/ms$/i, 'ms');
+    }
+    if (/^v\d{2}$/i.test(low)) return `v${low[1]}.${low[2]}`;
+    if (/^[a-z]\d+[a-z]*$/i.test(low) || /^\d+[a-z]+$/i.test(low)) {
+      return low.toUpperCase();
+    }
+    // Preserve exact brand casing if matching first word
+    if (idx === 0 && brandLower && low === brandLower) {
+      return existingBrand.trim();
+    }
+    return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+  });
+
+  // Deduplicate adjacent identical words (e.g. "Campus Campus Flyro")
+  const deduped = [];
+  for (const token of formatted) {
+    if (deduped.length > 0 && deduped[deduped.length - 1].toLowerCase() === token.toLowerCase()) continue;
+    deduped.push(token);
+  }
+  return deduped.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Repairs bare brand-only titles (common from Myntra/Tata CLiQ listings where only
+ * the brand heading was scraped) using the verified product URL slug.
+ * Never fabricates words — only formats tokens present in the real retailer URL.
+ */
+export function beautifyTitleFromSlug(rawName = '', buyUrl = '', rawBrand = '', platformId = '') {
+  const name = cleanText(rawName, 220);
+  const incomingBrand = cleanText(rawBrand, 60);
+  const hasRealBrand = incomingBrand && !/^other\s*\/\s*unknown$/i.test(incomingBrand);
+  const { slug, urlBrand } = extractSlugFromRetailerUrl(buyUrl, platformId);
+
+  const wordCount = name ? name.split(/\s+/).filter(Boolean).length : 0;
+  const normName = name.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const normBrand = hasRealBrand ? incomingBrand.toLowerCase().replace(/[^a-z0-9]/g, '') : '';
+  const normUrlBrand = urlBrand ? urlBrand.toLowerCase().replace(/[^a-z0-9]/g, '') : '';
+
+  const isBareBrand = Boolean(
+    !name ||
+    (normBrand && normName === normBrand) ||
+    (normUrlBrand && normName === normUrlBrand) ||
+    (wordCount <= 2 && name.length <= 24 && KNOWN_MULTI_WORD_BRANDS.some(b => b === name.toLowerCase())) ||
+    (wordCount <= 2 && name.length <= 22 && slug && (slug.match(/-/g) || []).length >= 3)
+  );
+
+  let resolvedBrand = hasRealBrand ? incomingBrand : '';
+  if (!resolvedBrand && isBareBrand && name) {
+    resolvedBrand = name;
+  } else if (!resolvedBrand && urlBrand) {
+    resolvedBrand = urlBrand.split(/\s+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  }
+
+  if (!isBareBrand) {
+    return {
+      name,
+      brand: resolvedBrand || 'Other / Unknown',
+      repaired: false
+    };
+  }
+
+  const fromSlug = titleCaseSlug(slug, resolvedBrand);
+  if (fromSlug && fromSlug.split(/\s+/).length >= 3 && fromSlug.length > name.length) {
+    return {
+      name: cleanText(fromSlug, 220),
+      brand: resolvedBrand || 'Other / Unknown',
+      repaired: true
+    };
+  }
+
+  return {
+    name,
+    brand: resolvedBrand || 'Other / Unknown',
+    repaired: false
+  };
+}
+
 /**
  * Normalizes and validates a raw product object for catalog persistence.
  * Returns null if the item does not belong to one of the Top 12 Indian platforms
@@ -540,8 +706,8 @@ process.on('beforeExit', flushCatalogSyncOnExit);
 export function normalizeCatalogEntry(raw, source = 'live') {
   if (!raw || typeof raw !== 'object') return null;
 
-  const name = cleanText(raw.name || raw.title, 220);
-  if (!name || name.length < 3) return null;
+  const rawName = cleanText(raw.name || raw.title, 220);
+  if (!rawName || rawName.length < 3) return null;
 
   const rawBuyUrl = safeHttpUrl(raw.buyUrl || raw.url);
   let buyUrl = null;
@@ -570,6 +736,11 @@ export function normalizeCatalogEntry(raw, source = 'live') {
   const price = Number.isFinite(rawPrice) && rawPrice > 0 && rawPrice <= 50000000 ? rawPrice : null;
   if (!buyUrl && price == null) return null;
 
+  // Repair bare brand-only titles (e.g. "Campus", "HRX by Hrithik Roshan") using verified URL slug
+  const repaired = beautifyTitleFromSlug(rawName, buyUrl || rawBuyUrl || '', raw.brand, platform.id);
+  const name = repaired.name || rawName;
+  const brand = repaired.brand || cleanText(raw.brand, 60) || 'Other / Unknown';
+
   const image = safeHttpUrl(raw.image);
   const rawRating = raw.rating != null ? Number(raw.rating) : NaN;
   const rating = Number.isFinite(rawRating) && rawRating > 0 && rawRating <= 5
@@ -590,7 +761,7 @@ export function normalizeCatalogEntry(raw, source = 'live') {
     productId: raw.productId ? cleanText(raw.productId, 120) : null,
     pageToken: raw.pageToken ? cleanText(raw.pageToken, 512) : null,
     name,
-    brand: cleanText(raw.brand, 60) || 'Other / Unknown',
+    brand,
     image,
     price,
     lowestPrice: price,
