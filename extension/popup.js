@@ -20,6 +20,10 @@ const openAppBtn = document.getElementById('openAppBtn');
 const backupCatalogBtn = document.getElementById('backupCatalogBtn');
 const restoreCatalogBtn = document.getElementById('restoreCatalogBtn');
 const restoreFileInput = document.getElementById('restoreFileInput');
+const autoRefreshCheckbox = document.getElementById('autoRefreshCheckbox');
+const refreshBadge = document.getElementById('refreshBadge');
+const refreshStatusText = document.getElementById('refreshStatusText');
+const refreshNextBtn = document.getElementById('refreshNextBtn');
 
 let activeTabId = null;
 let currentProducts = [];
@@ -107,9 +111,22 @@ async function init() {
     ingestTokenInput.value = state.config.ingestToken;
     autoSyncCheckbox.checked = Boolean(state.config.autoSync);
     if (showInlineBadgeCheckbox) showInlineBadgeCheckbox.checked = state.config.showInlineBadge !== false;
+    if (autoRefreshCheckbox) autoRefreshCheckbox.checked = Boolean(state.config.autoRefreshEnabled);
+    if (refreshBadge) {
+      refreshBadge.textContent = state.config.autoRefreshEnabled
+        ? `Every ${state.config.autoRefreshIntervalMin || 5}m`
+        : 'Paused';
+    }
     if (!state.config.ingestToken) {
       settingsPanel.open = true;
       setStatusDot('warn', 'Token not configured');
+    }
+  }
+
+  if (state?.refreshState && refreshStatusText) {
+    const rs = state.refreshState;
+    if (rs.lastMessage && rs.lastMessage !== 'Auto-refresh is paused.') {
+      refreshStatusText.textContent = rs.lastMessage;
     }
   }
 
@@ -199,6 +216,39 @@ compareBtn.addEventListener('click', () => {
 openAppBtn.addEventListener('click', () => {
   const target = (serverUrlInput.value || currentServerUrl || '').trim().replace(/\/+$/, '');
   if (target) chrome.tabs.create({ url: target });
+});
+
+autoRefreshCheckbox?.addEventListener('change', async () => {
+  const enabled = Boolean(autoRefreshCheckbox.checked);
+  await chrome.storage.sync.set({ autoRefreshEnabled: enabled });
+  if (refreshBadge) refreshBadge.textContent = enabled ? 'Every 5m' : 'Paused';
+  if (refreshStatusText) {
+    refreshStatusText.textContent = enabled
+      ? 'Enabled: checks 1 stale tracked product every 5 minutes while Chrome is open.'
+      : 'Auto-refresh is paused.';
+  }
+});
+
+refreshNextBtn?.addEventListener('click', async () => {
+  refreshNextBtn.disabled = true;
+  if (refreshStatusText) refreshStatusText.textContent = 'Checking next stale tracked product...';
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'HAGGLE_REFRESH_NEXT_NOW' });
+    if (refreshStatusText) refreshStatusText.textContent = res?.message || 'Done.';
+    if (res?.ok && !res?.skipped) {
+      showFeedback(res.message || 'Refreshed tracked product price.', 'ok');
+      const state = await chrome.runtime.sendMessage({ type: 'HAGGLE_GET_TAB_STATE', tabId: activeTabId });
+      totalSyncedVal.textContent = String(state?.local?.totalSynced || 0);
+      await refreshServerStats(currentServerUrl, ingestTokenInput.value.trim());
+    } else if (res?.status === 'unconfigured') {
+      settingsPanel.open = true;
+      showFeedback(res.message, 'err');
+    } else if (!res?.ok) {
+      showFeedback(res?.message || 'Could not refresh next product.', 'err');
+    }
+  } finally {
+    refreshNextBtn.disabled = false;
+  }
 });
 
 settingsForm.addEventListener('submit', async (e) => {

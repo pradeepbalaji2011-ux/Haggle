@@ -17,9 +17,10 @@ import { TOP_PLATFORMS } from './platforms.js';
 import { ensureDataDirectory, hydrateUsersFromRemote, getUsersPersistenceStatus, flushUsersRemotePush } from './users.js';
 import { startTrendingUpdater } from './chatbot/trending-updater.js';
 import { startPriceScheduler } from './chatbot/scheduler.js';
-import { isMailerConfigured } from './mailer.js';
+import { isMailerConfigured, getMailerStatus } from './mailer.js';
 import { getPriceHistoryStats, hydratePriceHistoryFromRemote } from './db.js';
 import { getCatalogStats, upsertCatalogProducts, hydrateCatalogFromRemote } from './catalog.js';
+import { startAutoRefreshScheduler } from './refresh-queue.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -178,6 +179,7 @@ app.get('/api/health', (_req, res) => {
     providerStatus,
     usersPersistence: getUsersPersistenceStatus(),
     emailConfigured: isMailerConfigured(),
+    emailStatus: getMailerStatus(),
     scrapers,
     notice: blocked.length > 0
       ? `Some stores are temporarily unavailable (${blocked.join(', ')}). Responding stores: ${responding.join(', ') || 'none'}`
@@ -288,9 +290,10 @@ async function startServer() {
     await hydrateCatalogFromRemote().catch(() => {});
     await hydratePriceHistoryFromRemote().catch(() => {});
 
-    // Start background trending & price tracker scheduler
+    // Start background trending, price tracker & optional catalog auto-refresh scheduler
     startTrendingUpdater();
     startPriceScheduler();
+    startAutoRefreshScheduler();
 
     const server = app.listen(port, '0.0.0.0', () => {
       console.log(`Haggle running at http://localhost:${port}`);

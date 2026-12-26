@@ -44,6 +44,23 @@
       </div>
     </section>
 
+    <section class="hc-card" aria-label="Background auto-refresh queue">
+      <div class="hc-card-head">
+        <span class="hc-label">AUTO-REFRESH QUEUE</span>
+        <span id="refreshBadge" class="hc-count">Paused</span>
+      </div>
+      <label class="hc-toggle hc-refresh-toggle">
+        <input type="checkbox" id="autoRefreshCheckbox" />
+        <span>Auto-check 1 tracked product every 5 min</span>
+      </label>
+      <div id="refreshStatusText" class="hc-refresh-status">
+        Pulls oldest wishlisted/alerted products from Haggle without opening tabs.
+      </div>
+      <div class="hc-actions">
+        <button type="button" id="refreshNextBtn" class="hc-btn hc-btn-secondary">Check next now</button>
+      </div>
+    </section>
+
     <div id="feedbackBanner" class="hc-feedback" role="status" hidden></div>
 
     <details class="hc-settings" id="settingsPanel">

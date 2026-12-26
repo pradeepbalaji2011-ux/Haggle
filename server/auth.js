@@ -31,11 +31,22 @@ import {
   storeOtpForUser,
   incrementOtpAttempts,
   storeResetToken,
-  applyPasswordReset
+  applyPasswordReset,
+  normalizePhone,
+  maskPhoneNumber,
+  getUserByVerifiedPhone,
+  storePendingPhoneOtp,
+  incrementPhoneOtpAttempts,
+  finalizePhoneVerification,
+  unlinkUserPhone,
+  storeWaLoginOtp,
+  incrementWaLoginOtpAttempts,
+  clearWaLoginOtp
 } from './users.js';
 import {
   sendMail,
   isMailerConfigured,
+  getMailerStatus,
   verifyMailerConnection,
   getTransporter,
   getWelcomeEmailHtml,
@@ -141,13 +152,31 @@ const rateLimitCleanupTimer = setInterval(() => {
 }, 15 * 60 * 1000);
 if (rateLimitCleanupTimer.unref) rateLimitCleanupTimer.unref();
 
-// OTP / forgot-password endpoint rate limiter: 5 reqs per 15 minutes per IP
+// OTP / forgot-password request rate limiter: 5 reqs per 15 minutes per IP
 const otpRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 5,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests. Please wait 15 minutes and try again.' }
+});
+
+// OTP verification rate limiter: 15 reqs per 15 minutes per IP (per-account 5-attempt cap also applies)
+const otpVerifyRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many verification attempts. Please wait 15 minutes and try again.' }
+});
+
+// Authenticated WhatsApp link rate limiter: 10 reqs per 15 minutes per IP (60s per-user cooldown also applies)
+const waLinkRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many WhatsApp linking attempts. Please wait 15 minutes and try again.' }
 });
 
 // Registration rate limiter: 10 accounts per 15 minutes per IP (prevents email bombing)
@@ -344,6 +373,8 @@ router.post('/login', async (req, res) => {
         id: user.id,
         name: user.name,
         email: user.email,
+        phoneVerified: Boolean(user.phoneVerified && user.phone),
+        phoneMasked: user.phoneVerified && user.phone ? maskPhoneNumber(user.phone) : null,
         createdAt: user.createdAt
       },
       wishlist
@@ -396,6 +427,8 @@ export async function handleMeEndpoint(req, res) {
         id: user.id,
         name: user.name,
         email: user.email,
+        phoneVerified: Boolean(user.phoneVerified && user.phone),
+        phoneMasked: user.phoneVerified && user.phone ? maskPhoneNumber(user.phone) : null,
         createdAt: user.createdAt
       },
       wishlistCount: wishlist.length,
@@ -591,8 +624,11 @@ router.post('/forgot-password', otpRateLimiter, async (req, res) => {
  * Testing (within 24h customer window): WHATSAPP_TOKEN + WHATSAPP_PHONE_NUMBER_ID works
  * with plain text messages automatically when WHATSAPP_TEMPLATE_NAME is omitted.
  */
-async function sendWhatsAppOtp(phoneDigits, otp) {
-  const message = `Your Haggle password reset OTP is: ${otp}. It is valid for 10 minutes. Do not share it with anyone.`;
+async function sendWhatsAppOtp(phoneDigits, otp, purpose = 'reset') {
+  const label = purpose === 'login'
+    ? 'sign-in code'
+    : (purpose === 'link' ? 'verification code' : 'password reset OTP');
+  const message = `Your Haggle ${label} is: ${otp}. It is valid for 10 minutes. Do not share it with anyone.`;
 
   // Option 1: Meta WhatsApp Cloud API (Official — Works for All Customers)
   const waToken = (process.env.WHATSAPP_TOKEN || '').trim();
@@ -681,6 +717,25 @@ async function sendWhatsAppOtp(phoneDigits, otp) {
   return { ok: false, configured: Boolean((waToken && waPhoneId) || callmebotKey) };
 }
 
+let whatsappSenderOverride = null;
+export function setWhatsAppSenderForTests(fn) {
+  whatsappSenderOverride = typeof fn === 'function' ? fn : null;
+}
+
+function isWhatsAppGatewayConfigured() {
+  if (whatsappSenderOverride) return true;
+  const hasMeta = Boolean((process.env.WHATSAPP_TOKEN || '').trim() && (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim());
+  const hasCallMeBot = Boolean((process.env.CALLMEBOT_APIKEY || '').trim());
+  return hasMeta || hasCallMeBot;
+}
+
+async function dispatchWhatsAppOtp(phoneDigits, otp, purpose = 'reset') {
+  if (whatsappSenderOverride) {
+    return whatsappSenderOverride(phoneDigits, otp, purpose);
+  }
+  return sendWhatsAppOtp(phoneDigits, otp, purpose);
+}
+
 /**
  * GET /api/auth/whatsapp-status
  * Safe health check indicating whether Meta WhatsApp Cloud API is configured (no secrets exposed).
@@ -690,10 +745,262 @@ router.get('/whatsapp-status', (_req, res) => {
   const hasTemplate = Boolean((process.env.WHATSAPP_TEMPLATE_NAME || '').trim());
   const hasCallMeBot = Boolean((process.env.CALLMEBOT_APIKEY || '').trim());
   res.json({
-    configured: hasMeta || hasCallMeBot,
-    provider: hasMeta ? 'meta-cloud-api' : (hasCallMeBot ? 'callmebot' : 'none'),
+    configured: isWhatsAppGatewayConfigured(),
+    provider: hasMeta ? 'meta-cloud-api' : (hasCallMeBot ? 'callmebot' : (whatsappSenderOverride ? 'test-override' : 'none')),
     templateMode: hasMeta && hasTemplate
   });
+});
+
+/**
+ * POST /api/auth/whatsapp/link/request
+ * Sends a 6-digit verification OTP to link a WhatsApp number to the signed-in user's account.
+ */
+router.post('/whatsapp/link/request', requireAuth, waLinkRateLimiter, async (req, res) => {
+  try {
+    const { phone } = req.body || {};
+    const digits = normalizePhone(phone);
+    if (!digits) {
+      return res.status(400).json({ error: 'Please enter a valid WhatsApp number with country code (e.g. 919876543210).' });
+    }
+
+    if (!isWhatsAppGatewayConfigured()) {
+      return res.status(503).json({
+        success: false,
+        whatsappConfigured: false,
+        error: 'WhatsApp gateway is not configured on the server yet.'
+      });
+    }
+
+    const cooldownKey = `wa-link|${req.userId}`;
+    const lastSent = otpCooldowns.get(cooldownKey);
+    const now = Date.now();
+    if (lastSent && now - lastSent < OTP_COOLDOWN_MS) {
+      const waitSecs = Math.ceil((OTP_COOLDOWN_MS - (now - lastSent)) / 1000);
+      return res.status(429).json({ error: `Please wait ${waitSecs} seconds before requesting another code.` });
+    }
+
+    // Check if another account already verified this number
+    const existingOwner = await getUserByVerifiedPhone(digits);
+    if (existingOwner && String(existingOwner.id) !== String(req.userId)) {
+      return res.status(400).json({ error: 'This WhatsApp number is already linked to another account.' });
+    }
+
+    recordOtpCooldown(cooldownKey, now);
+
+    const otp = String(crypto.randomInt(100000, 1000000));
+    const otpHash = await bcrypt.hash(otp, 8);
+    const expiresAt = new Date(now + 10 * 60 * 1000).toISOString();
+
+    const waRes = await dispatchWhatsAppOtp(digits, otp, 'link');
+    if (!waRes || !waRes.ok) {
+      return res.status(502).json({ error: 'Could not deliver WhatsApp code. Please verify your number and try again.' });
+    }
+
+    storePendingPhoneOtp(req.userId, digits, otpHash, expiresAt);
+    return res.json({
+      success: true,
+      phoneMasked: maskPhoneNumber(digits),
+      message: `A 6-digit verification code has been sent to ${maskPhoneNumber(digits)} on WhatsApp.`
+    });
+  } catch (err) {
+    console.error('WhatsApp link request error:', err);
+    return res.status(500).json({ error: 'Could not send WhatsApp verification code.' });
+  }
+});
+
+/**
+ * POST /api/auth/whatsapp/link/verify
+ * Verifies the 6-digit OTP and marks the WhatsApp number as verified on the user's account.
+ */
+router.post('/whatsapp/link/verify', requireAuth, otpVerifyRateLimiter, async (req, res) => {
+  try {
+    const { otp } = req.body || {};
+    const cleanOtp = typeof otp === 'string' ? otp.trim() : '';
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      return res.status(400).json({ error: 'Please enter a valid 6-digit verification code.' });
+    }
+
+    const user = await getUserById(req.userId);
+    if (!user || !user.pendingPhone || !user.phoneOtpHash || !user.phoneOtpExpiry) {
+      return res.status(400).json({ error: 'No pending WhatsApp verification. Please request a new code.' });
+    }
+    if (Date.now() > new Date(user.phoneOtpExpiry).getTime()) {
+      return res.status(400).json({ error: 'Code expired. Please request a new WhatsApp code.' });
+    }
+    if ((user.phoneOtpAttempts || 0) >= 5) {
+      return res.status(400).json({ error: 'Too many failed attempts. Please request a new WhatsApp code.' });
+    }
+
+    const valid = await bcrypt.compare(cleanOtp, user.phoneOtpHash);
+    if (!valid) {
+      const attempts = incrementPhoneOtpAttempts(req.userId);
+      const remaining = Math.max(0, 5 - attempts);
+      return res.status(400).json({
+        error: remaining > 0
+          ? `Invalid code. ${remaining} attempt(s) remaining.`
+          : 'Too many failed attempts. Please request a new WhatsApp code.'
+      });
+    }
+
+    const linked = finalizePhoneVerification(req.userId, user.pendingPhone);
+    return res.json({
+      success: true,
+      ...linked,
+      message: 'WhatsApp number verified and linked! You can now sign in with WhatsApp.'
+    });
+  } catch (err) {
+    if (err && err.code === 'PHONE_EXISTS') {
+      return res.status(400).json({ error: err.message });
+    }
+    console.error('WhatsApp link verify error:', err);
+    return res.status(500).json({ error: 'Could not verify WhatsApp code.' });
+  }
+});
+
+/**
+ * DELETE /api/auth/whatsapp/link
+ * Unlinks the verified WhatsApp number from the signed-in user's account.
+ */
+router.delete('/whatsapp/link', requireAuth, async (req, res) => {
+  try {
+    unlinkUserPhone(req.userId);
+    return res.json({
+      success: true,
+      phoneVerified: false,
+      phoneMasked: null,
+      message: 'WhatsApp number unlinked from your account.'
+    });
+  } catch (err) {
+    console.error('WhatsApp unlink error:', err);
+    return res.status(500).json({ error: 'Could not unlink WhatsApp number.' });
+  }
+});
+
+/**
+ * POST /api/auth/login/whatsapp/request
+ * Sends a 6-digit single-use sign-in OTP to a verified linked WhatsApp number.
+ * Always returns the same neutral message to prevent phone-number enumeration.
+ */
+router.post('/login/whatsapp/request', otpRateLimiter, async (req, res) => {
+  const GENERIC_LOGIN_WA = {
+    success: true,
+    channel: 'whatsapp',
+    message: 'If this WhatsApp number is linked to an account, a 6-digit sign-in code has been sent.'
+  };
+
+  try {
+    const { phone } = req.body || {};
+    const digits = normalizePhone(phone);
+    if (!digits) {
+      return res.status(400).json({ error: 'Please enter a valid WhatsApp number with country code (e.g. 919876543210).' });
+    }
+
+    if (!isWhatsAppGatewayConfigured()) {
+      return res.status(503).json({
+        success: false,
+        whatsappConfigured: false,
+        error: 'WhatsApp sign-in is not configured on the server yet.'
+      });
+    }
+
+    const cooldownKey = `wa-login|${digits}`;
+    const lastSent = otpCooldowns.get(cooldownKey);
+    const now = Date.now();
+    if (lastSent && now - lastSent < OTP_COOLDOWN_MS) {
+      const waitSecs = Math.ceil((OTP_COOLDOWN_MS - (now - lastSent)) / 1000);
+      return res.status(429).json({ error: `Please wait ${waitSecs} seconds before requesting another sign-in code.` });
+    }
+    recordOtpCooldown(cooldownKey, now);
+
+    const user = await getUserByVerifiedPhone(digits);
+    if (!user) {
+      return res.json(GENERIC_LOGIN_WA);
+    }
+
+    const otp = String(crypto.randomInt(100000, 1000000));
+    const otpHash = await bcrypt.hash(otp, 8);
+    const expiresAt = new Date(now + 10 * 60 * 1000).toISOString();
+
+    const waRes = await dispatchWhatsAppOtp(digits, otp, 'login');
+    if (waRes && waRes.ok) {
+      storeWaLoginOtp(user.id, otpHash, expiresAt);
+    } else {
+      console.warn('[whatsapp] Sign-in OTP delivery failed for verified account.');
+    }
+
+    return res.json(GENERIC_LOGIN_WA);
+  } catch (err) {
+    console.error('WhatsApp login request error:', err);
+    return res.status(500).json({ error: 'Could not request WhatsApp sign-in code.' });
+  }
+});
+
+/**
+ * POST /api/auth/login/whatsapp/verify
+ * Verifies the single-use 6-digit WhatsApp OTP and signs the user in with a JWT session.
+ */
+router.post('/login/whatsapp/verify', otpVerifyRateLimiter, async (req, res) => {
+  try {
+    const { phone, otp } = req.body || {};
+    const digits = normalizePhone(phone);
+    const cleanOtp = typeof otp === 'string' ? otp.trim() : '';
+    if (!digits) {
+      return res.status(400).json({ error: 'Please enter a valid WhatsApp number with country code.' });
+    }
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      return res.status(400).json({ error: 'Please enter a valid 6-digit sign-in code.' });
+    }
+
+    const user = await getUserByVerifiedPhone(digits);
+    const DUMMY_HASH = '$2a$10$7EqJtq98hPqEX7fNZaFWoOhiMbxC2/gIer3i2.f4Lh5gQ.Pquf6uG';
+    if (!user || !user.waLoginOtpHash || !user.waLoginOtpExpiry) {
+      await bcrypt.compare(cleanOtp, DUMMY_HASH);
+      return res.status(400).json({ error: 'Invalid or expired sign-in code. Please request a new one.' });
+    }
+
+    if (Date.now() > new Date(user.waLoginOtpExpiry).getTime()) {
+      clearWaLoginOtp(user.id);
+      return res.status(400).json({ error: 'Sign-in code expired. Please request a new one.' });
+    }
+
+    if ((user.waLoginOtpAttempts || 0) >= 5) {
+      return res.status(400).json({ error: 'Too many failed attempts. Please request a new sign-in code.' });
+    }
+
+    const valid = await bcrypt.compare(cleanOtp, user.waLoginOtpHash);
+    if (!valid) {
+      const attempts = incrementWaLoginOtpAttempts(user.id);
+      const remaining = Math.max(0, 5 - attempts);
+      return res.status(400).json({
+        error: remaining > 0
+          ? `Invalid sign-in code. ${remaining} attempt(s) remaining.`
+          : 'Too many failed attempts. Please request a new sign-in code.'
+      });
+    }
+
+    // Consume OTP immediately (single-use)
+    clearWaLoginOtp(user.id);
+
+    const token = jwt.sign({ id: user.id, email: user.email, tv: user.tokenVersion || 0 }, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
+    const wishlist = await getWishlist(user.id);
+
+    return res.json({
+      success: true,
+      token,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        phoneVerified: true,
+        phoneMasked: maskPhoneNumber(user.phone),
+        createdAt: user.createdAt
+      },
+      wishlist
+    });
+  } catch (err) {
+    console.error('WhatsApp login verify error:', err);
+    return res.status(500).json({ error: 'Could not verify WhatsApp sign-in code.' });
+  }
 });
 
 /**
@@ -932,11 +1239,17 @@ router.post('/diagnostic-email', async (req, res) => {
       '🎉 Haggle Admin Email Test (Diagnostic)',
       getWelcomeEmailHtml('Admin', SITE_URL)
     );
+    const status = getMailerStatus();
 
     if (sent) {
-      return res.json({ ok: true, deliveredTo: adminEmail });
+      return res.json({ ok: true, deliveredTo: adminEmail, channel: status.lastChannel });
     } else {
-      return res.status(500).json({ ok: false, error: 'Email delivery failed across all channels.' });
+      return res.status(500).json({
+        ok: false,
+        error: 'Email delivery failed across all channels.',
+        reason: status.lastErrorReason || 'delivery_failed',
+        channels: status.channels
+      });
     }
   } catch (err) {
     console.error('[auth] Diagnostic email error:', err);

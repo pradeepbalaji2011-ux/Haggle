@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Haggle Companion — Price Sync",
-  "version": "1.0.0",
-  "description": "Reads real product prices from 12 major Indian retailers as you browse and syncs them directly to your Haggle verified catalog.",
+  "version": "1.1.0",
+  "description": "Reads real product prices from 12 major Indian retailers as you browse and optionally auto-checks your tracked watchlist.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -23,7 +23,8 @@
   },
   "permissions": [
     "storage",
-    "activeTab"
+    "activeTab",
+    "alarms"
   ],
   "host_permissions": [
     "https://*.amazon.in/*",

@@ -34,13 +34,45 @@ function getSmtpCredentials() {
   return { user, pass };
 }
 
-export function getTransporter() {
+// Non-sensitive runtime delivery telemetry (never stores recipient addresses or secrets)
+let lastEmailStatus = {
+  lastChannel: null,
+  lastSuccess: null,
+  lastErrorReason: null,
+  lastAttemptAt: null
+};
+
+function recordEmailStatus(channel, success, errorReason = null) {
+  lastEmailStatus = {
+    lastChannel: channel,
+    lastSuccess: Boolean(success),
+    lastErrorReason: success ? null : String(errorReason || 'delivery_failed').slice(0, 80),
+    lastAttemptAt: new Date().toISOString()
+  };
+}
+
+export function getMailerStatus() {
+  const { user, pass } = getSmtpCredentials();
+  const hasWebhook = Boolean(getWebhookUrl());
+  const hasSmtp = Boolean(user && pass);
+  return {
+    configured: hasWebhook || hasSmtp,
+    channels: {
+      webhook: hasWebhook,
+      webhookHasSecret: hasWebhook && Boolean(getWebhookSecret()),
+      smtp: hasSmtp
+    },
+    ...lastEmailStatus
+  };
+}
+
+export function getTransporter(port = 587, secure = false) {
   const { user, pass } = getSmtpCredentials();
   return nodemailer.createTransport({
     host: 'smtp.gmail.com',
-    port: 587,
-    secure: false,
-    requireTLS: true,
+    port,
+    secure,
+    requireTLS: !secure,
     auth: { user, pass },
     connectionTimeout: 8000,
     greetingTimeout: 8000,
@@ -119,9 +151,10 @@ async function sendViaWebhook(to, subject, html, text) {
   try {
     const res = await fetch(webhookUrl, {
       method: 'POST',
+      redirect: 'follow',
       headers: { 'Content-Type': 'application/json; charset=utf-8' },
       body: JSON.stringify({
-        secret: getWebhookSecret(),
+        secret: webhookSecret,
         to,
         subject,
         html,
@@ -131,19 +164,34 @@ async function sendViaWebhook(to, subject, html, text) {
       signal: controller.signal
     });
 
+    const contentType = String(res.headers.get('content-type') || '').toLowerCase();
     if (res.ok) {
+      if (contentType.includes('text/html')) {
+        console.warn('[mailer] HTTPS Webhook returned HTML instead of JSON (check Apps Script "Who has access: Anyone").');
+        recordEmailStatus('webhook', false, 'webhook_returned_html_check_deploy_access');
+        return false;
+      }
       const data = await res.json().catch(() => ({}));
-      if (data && data.ok) {
+      if (data && (data.ok === true || data.success === true || data.status === 'ok')) {
         console.info(`[mailer] ✓ Email delivered via HTTPS Webhook — "${subject}"`);
+        recordEmailStatus('webhook', true);
         return true;
       }
-      console.warn('[mailer] HTTPS Webhook returned non-ok response.');
-    } else {
-      console.warn(`[mailer] HTTPS Webhook returned HTTP ${res.status}`);
+      const reason = data && typeof data.error === 'string' && data.error.trim()
+        ? data.error.replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 80)
+        : 'webhook_returned_non_ok';
+      console.warn(`[mailer] HTTPS Webhook returned non-ok response: ${reason}`);
+      recordEmailStatus('webhook', false, reason);
+      return false;
     }
+
+    console.warn(`[mailer] HTTPS Webhook returned HTTP ${res.status}`);
+    recordEmailStatus('webhook', false, `webhook_http_${res.status}`);
     return false;
   } catch (err) {
+    const isTimeout = err?.name === 'AbortError';
     console.warn(`[mailer] HTTPS Webhook failed (${err.message}), falling back to SMTP...`);
+    recordEmailStatus('webhook', false, isTimeout ? 'webhook_timeout' : 'webhook_network_error');
     return false;
   } finally {
     clearTimeout(timeoutId);
@@ -151,13 +199,12 @@ async function sendViaWebhook(to, subject, html, text) {
 }
 
 /**
- * Sends email via Nodemailer SMTP fallback
+ * Sends email via Nodemailer SMTP fallback (tries port 587 STARTTLS, then port 465 SSL on connection error)
  */
 async function sendViaSmtp(to, subject, html, text, options = {}) {
   const { user, pass } = getSmtpCredentials();
   if (!user || !pass) return false;
 
-  const transporter = getTransporter();
   const headers = {
     'Auto-Submitted': 'auto-generated',
     'X-Auto-Response-Suppress': 'OOF, AutoReply'
@@ -167,25 +214,44 @@ async function sendViaSmtp(to, subject, html, text, options = {}) {
     headers['Priority'] = 'urgent';
   }
 
-  try {
-    const info = await transporter.sendMail({
-      // Use neutral transactional sender name (avoids "Deals" which triggers Spam/Promotions)
-      from: `"Haggle" <${user}>`,
-      replyTo: user,
-      to,
-      subject,
-      text: text || htmlToPlainText(html),
-      html,
-      headers
-    });
-    console.info(`[mailer] ✓ Email delivered via SMTP — "${subject}" [msgId: ${info.messageId}]`);
-    return true;
-  } catch (err) {
-    console.warn(`[mailer] SMTP delivery failed (${err.message})`);
-    return false;
-  } finally {
-    try { transporter.close(); } catch {}
+  const attempts = [
+    { port: 587, secure: false, label: 'smtp-587' },
+    { port: 465, secure: true, label: 'smtp-465' }
+  ];
+
+  for (const attempt of attempts) {
+    const transporter = getTransporter(attempt.port, attempt.secure);
+    try {
+      const info = await transporter.sendMail({
+        // Use neutral transactional sender name (avoids "Deals" which triggers Spam/Promotions)
+        from: `"Haggle" <${user}>`,
+        replyTo: user,
+        to,
+        subject,
+        text: text || htmlToPlainText(html),
+        html,
+        headers
+      });
+      console.info(`[mailer] ✓ Email delivered via ${attempt.label} — "${subject}" [msgId: ${info.messageId}]`);
+      recordEmailStatus(attempt.label, true);
+      return true;
+    } catch (err) {
+      const msg = String(err?.message || 'smtp_error');
+      const isAuthErr = /535|auth|invalid login|username and password/i.test(msg);
+      const isTimeout = /timeout|ETIMEDOUT|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH/i.test(msg);
+      recordEmailStatus(
+        attempt.label,
+        false,
+        isAuthErr ? 'smtp_auth_failed_check_app_password' : (isTimeout ? 'smtp_port_blocked_or_timeout' : 'smtp_send_failed')
+      );
+      console.warn(`[mailer] ${attempt.label} delivery failed (${msg})`);
+      // Don't retry port 465 on wrong credentials
+      if (isAuthErr) return false;
+    } finally {
+      try { transporter.close(); } catch {}
+    }
   }
+  return false;
 }
 
 /**

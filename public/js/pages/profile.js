@@ -10,7 +10,17 @@
  */
 
 import { AuthState } from '../auth.js';
-import { loginUser, registerUser, updateProfile } from '../api.js';
+import {
+  loginUser,
+  registerUser,
+  updateProfile,
+  fetchWhatsAppStatus,
+  requestWhatsAppLoginOtp,
+  verifyWhatsAppLoginOtp,
+  requestLinkWhatsApp,
+  verifyLinkWhatsApp,
+  unlinkWhatsApp
+} from '../api.js';
 import { Wishlist } from '../wishlist.js';
 import { PriceAlerts } from '../alerts.js';
 import { escapeHtml, formatPrice } from '../product-card.js';
@@ -184,6 +194,79 @@ function renderAuthForm(container) {
               <span aria-hidden="true">→</span>
             </button>
           </form>
+
+          <!-- Other ways to sign in (Sign In mode only) -->
+          <div id="otherWaysSection" style="margin-top:16px;">
+            <div style="display:flex; align-items:center; gap:10px; margin-bottom:12px; color:var(--text-muted, #8e929c); font-size:0.78rem; text-transform:uppercase; letter-spacing:0.05em;">
+              <span style="flex:1; height:1px; background:var(--border-graphite, #26262E);"></span>
+              <span>Or sign in another way</span>
+              <span style="flex:1; height:1px; background:var(--border-graphite, #26262E);"></span>
+            </div>
+
+            <button
+              type="button"
+              id="toggleWaLoginBtn"
+              aria-expanded="false"
+              style="width:100%; display:flex; align-items:center; justify-content:center; gap:8px; padding:10px 14px; border-radius:10px; border:1px solid rgba(5,150,105,0.45); background:rgba(5,150,105,0.08); color:#10b981; font-weight:600; font-size:0.9rem; cursor:pointer;"
+            >
+              <span aria-hidden="true">💬</span>
+              <span>Sign in with WhatsApp OTP</span>
+            </button>
+
+            <div id="waLoginPanel" style="display:none; margin-top:12px; padding:14px; border-radius:12px; border:1px solid var(--border-graphite, #26262E); background:rgba(255,255,255,0.02);">
+              <p style="margin:0 0 10px; font-size:0.82rem; color:var(--text-muted, #9ca3af);">
+                Enter a WhatsApp number already linked to your Haggle account to receive a 6-digit sign-in code.
+              </p>
+
+              <div id="waLoginStatusNote" style="display:none; margin-bottom:10px; padding:9px 11px; border-radius:8px; border:1px solid rgba(245,158,11,0.4); background:rgba(245,158,11,0.1); color:#fbbf24; font-size:0.8rem; line-height:1.4;"></div>
+              <div id="waLoginAlert" class="auth-alert" style="display:none; margin-bottom:10px;" role="alert"></div>
+
+              <div id="waLoginPhoneStep">
+                <div class="form-group" style="margin-bottom:10px;">
+                  <label for="waLoginPhone">WhatsApp Number (with country code)</label>
+                  <input
+                    type="tel"
+                    id="waLoginPhone"
+                    inputmode="numeric"
+                    autocomplete="tel"
+                    placeholder="e.g. 919876543210"
+                  />
+                  <span class="field-hint">Digits only with country code (India starts with 91).</span>
+                </div>
+                <button type="button" id="waLoginSendBtn" class="auth-submit-btn" style="background:#059669;">
+                  <span>Send Sign-In Code</span>
+                </button>
+              </div>
+
+              <div id="waLoginVerifyStep" style="display:none;">
+                <p id="waLoginSentInfo" style="margin:0 0 10px; font-size:0.8rem; color:#10b981; font-weight:600;"></p>
+                <div class="form-group" style="margin-bottom:10px;">
+                  <label for="waLoginOtp">6-Digit WhatsApp Code</label>
+                  <input
+                    type="text"
+                    id="waLoginOtp"
+                    inputmode="numeric"
+                    maxlength="6"
+                    autocomplete="one-time-code"
+                    placeholder="Enter 6-digit code"
+                  />
+                </div>
+                <div style="display:flex; gap:8px;">
+                  <button type="button" id="waLoginVerifyBtn" class="auth-submit-btn" style="flex:1; background:#059669;">
+                    <span>Verify &amp; Sign In</span>
+                  </button>
+                  <button
+                    type="button"
+                    id="waLoginChangePhoneBtn"
+                    style="padding:10px 12px; border-radius:10px; border:1px solid var(--border-graphite, #26262E); background:transparent; color:var(--text-main, #e5e7eb); font-size:0.82rem; font-weight:600; cursor:pointer;"
+                  >
+                    Change
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div style="text-align:center; margin-top:16px; padding-top:14px; border-top:1px solid var(--border-graphite, #26262E);">
             <a href="#/wishlist" style="font-size:0.85rem; color:var(--cerulean-light, #2BB8EA); text-decoration:none; font-weight:600;">♡ View saved Wishlist &amp; Alerts without signing in →</a>
           </div>
@@ -208,6 +291,9 @@ function renderAuthForm(container) {
     const forgotRow = container.querySelector('#forgotPasswordRow');
     const confirmGroup = container.querySelector('#authConfirmPasswordGroup');
     const confirmInput = container.querySelector('#authConfirmPassword');
+    const otherWays = container.querySelector('#otherWaysSection');
+    const waPanel = container.querySelector('#waLoginPanel');
+    const waToggleBtn = container.querySelector('#toggleWaLoginBtn');
 
     if (isSignUp) {
       tabSignUp?.classList.add('active');
@@ -218,6 +304,9 @@ function renderAuthForm(container) {
       if (subtitle) subtitle.textContent = 'Sign up to sync your wishlist across devices and track lowest prices.';
       if (submitBtn) submitBtn.querySelector('span').textContent = 'Create Account';
       if (forgotRow) forgotRow.style.display = 'none';
+      if (otherWays) otherWays.style.display = 'none';
+      if (waPanel) waPanel.style.display = 'none';
+      if (waToggleBtn) waToggleBtn.setAttribute('aria-expanded', 'false');
       const pwdInput = container.querySelector('#authPassword');
       if (pwdInput) pwdInput.setAttribute('autocomplete', 'new-password');
       const hint = container.querySelector('#signupPasswordHint');
@@ -232,6 +321,7 @@ function renderAuthForm(container) {
       if (subtitle) subtitle.textContent = 'Sign in to access your profile, saved wishlist, and price tracking alerts.';
       if (submitBtn) submitBtn.querySelector('span').textContent = 'Sign In';
       if (forgotRow) forgotRow.style.display = 'block';
+      if (otherWays) otherWays.style.display = 'block';
       const pwdInput = container.querySelector('#authPassword');
       if (pwdInput) pwdInput.setAttribute('autocomplete', 'current-password');
       const hint = container.querySelector('#signupPasswordHint');
@@ -324,6 +414,125 @@ function renderAuthForm(container) {
     } finally {
       if (submitBtn) submitBtn.disabled = false;
       if (submitLabel) submitLabel.textContent = originalLabel;
+    }
+  });
+
+  // WhatsApp OTP Sign-In Drawer Handlers
+  const waToggleBtn = container.querySelector('#toggleWaLoginBtn');
+  const waPanel = container.querySelector('#waLoginPanel');
+  const waStatusNote = container.querySelector('#waLoginStatusNote');
+  const waAlert = container.querySelector('#waLoginAlert');
+  const waPhoneStep = container.querySelector('#waLoginPhoneStep');
+  const waVerifyStep = container.querySelector('#waLoginVerifyStep');
+  const waPhoneInput = container.querySelector('#waLoginPhone');
+  const waOtpInput = container.querySelector('#waLoginOtp');
+  const waSentInfo = container.querySelector('#waLoginSentInfo');
+  const waSendBtn = container.querySelector('#waLoginSendBtn');
+  const waVerifyBtn = container.querySelector('#waLoginVerifyBtn');
+  const waChangeBtn = container.querySelector('#waLoginChangePhoneBtn');
+
+  let waStatusChecked = false;
+  let waConfigured = true;
+  let waLoginPhone = '';
+
+  const showWaAlert = (msg, isSuccess = false) => {
+    if (!waAlert) return;
+    waAlert.textContent = msg;
+    waAlert.style.display = 'block';
+    waAlert.style.background = isSuccess ? 'rgba(16,185,129,0.12)' : '';
+    waAlert.style.borderColor = isSuccess ? 'rgba(16,185,129,0.4)' : '';
+    waAlert.style.color = isSuccess ? '#10b981' : '';
+  };
+
+  waToggleBtn?.addEventListener('click', async () => {
+    if (!waPanel) return;
+    const opening = waPanel.style.display === 'none';
+    waPanel.style.display = opening ? 'block' : 'none';
+    waToggleBtn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+    if (opening && !waStatusChecked) {
+      waStatusChecked = true;
+      try {
+        const status = await fetchWhatsAppStatus();
+        waConfigured = Boolean(status && status.configured);
+      } catch {
+        waConfigured = false;
+      }
+      if (!waConfigured && waStatusNote) {
+        waStatusNote.textContent = 'WhatsApp sign-in is not configured on this server yet. Add WHATSAPP_TOKEN + WHATSAPP_PHONE_NUMBER_ID (or CALLMEBOT_APIKEY) in your server environment to enable live codes.';
+        waStatusNote.style.display = 'block';
+        if (waSendBtn) waSendBtn.disabled = true;
+      }
+    }
+  });
+
+  waSendBtn?.addEventListener('click', async () => {
+    if (waAlert) waAlert.style.display = 'none';
+    const rawPhone = (waPhoneInput?.value || '').trim();
+    const digits = rawPhone.replace(/\D/g, '');
+    if (digits.length < 10 || digits.length > 15) {
+      showWaAlert('Please enter a valid WhatsApp number with country code (10–15 digits, e.g. 919876543210).');
+      return;
+    }
+
+    const labelSpan = waSendBtn.querySelector('span');
+    waSendBtn.disabled = true;
+    if (labelSpan) labelSpan.textContent = 'Sending Code...';
+    try {
+      const res = await requestWhatsAppLoginOtp(digits);
+      waLoginPhone = digits;
+      if (waPhoneStep) waPhoneStep.style.display = 'none';
+      if (waVerifyStep) waVerifyStep.style.display = 'block';
+      if (waSentInfo) waSentInfo.textContent = res?.message || 'If this WhatsApp number is linked to an account, a 6-digit sign-in code has been sent.';
+      waOtpInput?.focus();
+    } catch (err) {
+      showWaAlert(err?.message || 'Could not send WhatsApp sign-in code.');
+    } finally {
+      waSendBtn.disabled = !waConfigured;
+      if (labelSpan) labelSpan.textContent = 'Send Sign-In Code';
+    }
+  });
+
+  waChangeBtn?.addEventListener('click', () => {
+    if (waAlert) waAlert.style.display = 'none';
+    if (waOtpInput) waOtpInput.value = '';
+    if (waVerifyStep) waVerifyStep.style.display = 'none';
+    if (waPhoneStep) waPhoneStep.style.display = 'block';
+    waPhoneInput?.focus();
+  });
+
+  waVerifyBtn?.addEventListener('click', async () => {
+    if (waAlert) waAlert.style.display = 'none';
+    const otp = (waOtpInput?.value || '').trim();
+    if (!/^\d{6}$/.test(otp)) {
+      showWaAlert('Please enter the 6-digit sign-in code from WhatsApp.');
+      return;
+    }
+
+    const labelSpan = waVerifyBtn.querySelector('span');
+    waVerifyBtn.disabled = true;
+    if (labelSpan) labelSpan.textContent = 'Verifying...';
+    try {
+      const res = await verifyWhatsAppLoginOtp(waLoginPhone, otp);
+      if (res && res.token) {
+        AuthState.setToken(res.token);
+        await Promise.all([
+          Wishlist.syncGuestToServer(),
+          PriceAlerts.syncGuestToServer()
+        ]);
+        const syncedUser = await AuthState.syncCurrentUser();
+        if (syncedUser) {
+          await renderLoggedInProfile(container, syncedUser);
+        } else {
+          renderAuthForm(container);
+        }
+      } else {
+        throw new Error('Authentication response missing token');
+      }
+    } catch (err) {
+      showWaAlert(err?.message || 'Invalid or expired sign-in code.');
+    } finally {
+      waVerifyBtn.disabled = false;
+      if (labelSpan) labelSpan.textContent = 'Verify & Sign In';
     }
   });
 }
@@ -596,6 +805,43 @@ async function renderLoggedInProfile(container, user) {
             </form>
           </div>
 
+          <!-- WhatsApp Sign-In & Recovery Card -->
+          <div class="whatsapp-link-block" style="margin-top:22px; padding-top:18px; border-top:1px solid var(--border);">
+            <h4 style="margin:0 0 6px; font-weight:700; color:var(--text-main);">💬 WhatsApp Sign-In &amp; Recovery</h4>
+            <div id="waLinkAlert" class="settings-alert" style="display:none; margin-bottom:10px;" role="alert"></div>
+            ${user.phoneVerified && user.phoneMasked ? `
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; border-radius:10px; border:1px solid rgba(16,185,129,0.4); background:rgba(16,185,129,0.08); margin-bottom:10px;">
+                <div>
+                  <div style="font-size:0.86rem; font-weight:700; color:#10b981;">✓ Verified: ${escapeHtml(user.phoneMasked)}</div>
+                  <div style="font-size:0.78rem; color:var(--text-muted); margin-top:2px;">Enabled for WhatsApp OTP sign-in and password reset.</div>
+                </div>
+              </div>
+              <button type="button" id="unlinkWaBtn" class="logout-btn" style="width:100%;">Unlink WhatsApp Number</button>
+            ` : `
+              <p style="margin:0 0 10px; font-size:0.8rem; color:var(--text-muted);">Link a verified WhatsApp number to sign in with a 6-digit code or reset your password.</p>
+              <div id="waLinkStatusNote" style="display:none; margin-bottom:10px; padding:9px 11px; border-radius:8px; border:1px solid rgba(245,158,11,0.4); background:rgba(245,158,11,0.1); color:#fbbf24; font-size:0.79rem; line-height:1.4;"></div>
+              <div id="waLinkPhoneStep" class="settings-form">
+                <div class="form-group">
+                  <label for="waLinkPhoneInput">WhatsApp Number (with country code)</label>
+                  <input type="tel" id="waLinkPhoneInput" inputmode="numeric" autocomplete="tel" placeholder="e.g. 919876543210" />
+                  <span class="field-hint">Digits only with country code (India starts with 91).</span>
+                </div>
+                <button type="button" id="waLinkSendBtn" class="save-settings-btn" style="background:#059669;">Send Verification Code</button>
+              </div>
+              <div id="waLinkVerifyStep" class="settings-form" style="display:none;">
+                <p id="waLinkSentText" style="margin:0 0 8px; font-size:0.8rem; color:#10b981; font-weight:600;"></p>
+                <div class="form-group">
+                  <label for="waLinkOtpInput">6-Digit WhatsApp Code</label>
+                  <input type="text" id="waLinkOtpInput" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="Enter 6-digit code" />
+                </div>
+                <div style="display:flex; gap:8px;">
+                  <button type="button" id="waLinkVerifyBtn" class="save-settings-btn" style="flex:1; background:#059669;">Verify &amp; Link</button>
+                  <button type="button" id="waLinkChangeBtn" class="logout-btn" style="padding:10px 12px;">Change</button>
+                </div>
+              </div>
+            `}
+          </div>
+
           <div class="security-card">
             <h4>🔒 Security &amp; Privacy</h4>
             <p>Your password is cryptographically hashed with bcrypt. We never share your data with advertisers.</p>
@@ -703,4 +949,114 @@ async function renderLoggedInProfile(container, user) {
       }
     }
   });
+
+  // WhatsApp Linking / Verification / Unlink Handlers
+  const waLinkAlert = container.querySelector('#waLinkAlert');
+  const setWaLinkAlert = (msg, type = 'error') => {
+    if (!waLinkAlert) return;
+    waLinkAlert.textContent = msg;
+    waLinkAlert.className = `settings-alert ${type}`;
+    waLinkAlert.style.display = 'block';
+  };
+
+  const unlinkWaBtn = container.querySelector('#unlinkWaBtn');
+  if (unlinkWaBtn) {
+    unlinkWaBtn.addEventListener('click', async () => {
+      const token = AuthState.getToken();
+      if (!token) return;
+      unlinkWaBtn.disabled = true;
+      try {
+        await unlinkWhatsApp(token);
+        const refreshed = await AuthState.syncCurrentUser();
+        await renderLoggedInProfile(container, refreshed || { ...user, phoneVerified: false, phoneMasked: null });
+      } catch (err) {
+        setWaLinkAlert(err?.message || 'Could not unlink WhatsApp number.', 'error');
+        unlinkWaBtn.disabled = false;
+      }
+    });
+  } else {
+    const waLinkStatusNote = container.querySelector('#waLinkStatusNote');
+    const waLinkPhoneStep = container.querySelector('#waLinkPhoneStep');
+    const waLinkVerifyStep = container.querySelector('#waLinkVerifyStep');
+    const waLinkPhoneInput = container.querySelector('#waLinkPhoneInput');
+    const waLinkOtpInput = container.querySelector('#waLinkOtpInput');
+    const waLinkSentText = container.querySelector('#waLinkSentText');
+    const waLinkSendBtn = container.querySelector('#waLinkSendBtn');
+    const waLinkVerifyBtn = container.querySelector('#waLinkVerifyBtn');
+    const waLinkChangeBtn = container.querySelector('#waLinkChangeBtn');
+
+    let linkWaConfigured = true;
+    fetchWhatsAppStatus()
+      .then((status) => {
+        linkWaConfigured = Boolean(status && status.configured);
+        if (!linkWaConfigured && waLinkStatusNote) {
+          waLinkStatusNote.textContent = 'WhatsApp gateway is not configured on this server yet. Add WHATSAPP_TOKEN + WHATSAPP_PHONE_NUMBER_ID (or CALLMEBOT_APIKEY) on the server to enable linking.';
+          waLinkStatusNote.style.display = 'block';
+          if (waLinkSendBtn) waLinkSendBtn.disabled = true;
+        }
+      })
+      .catch(() => {
+        linkWaConfigured = false;
+        if (waLinkStatusNote) {
+          waLinkStatusNote.textContent = 'Could not check WhatsApp gateway status right now.';
+          waLinkStatusNote.style.display = 'block';
+        }
+      });
+
+    waLinkSendBtn?.addEventListener('click', async () => {
+      if (waLinkAlert) waLinkAlert.style.display = 'none';
+      const token = AuthState.getToken();
+      if (!token) return;
+      const digits = (waLinkPhoneInput?.value || '').replace(/\D/g, '');
+      if (digits.length < 10 || digits.length > 15) {
+        setWaLinkAlert('Please enter a valid WhatsApp number with country code (10–15 digits).', 'error');
+        return;
+      }
+      waLinkSendBtn.disabled = true;
+      waLinkSendBtn.textContent = 'Sending Code...';
+      try {
+        const res = await requestLinkWhatsApp(token, digits);
+        if (waLinkPhoneStep) waLinkPhoneStep.style.display = 'none';
+        if (waLinkVerifyStep) waLinkVerifyStep.style.display = 'flex';
+        if (waLinkSentText) waLinkSentText.textContent = res?.message || '6-digit verification code sent on WhatsApp.';
+        waLinkOtpInput?.focus();
+      } catch (err) {
+        setWaLinkAlert(err?.message || 'Could not send WhatsApp verification code.', 'error');
+      } finally {
+        waLinkSendBtn.disabled = !linkWaConfigured;
+        waLinkSendBtn.textContent = 'Send Verification Code';
+      }
+    });
+
+    waLinkChangeBtn?.addEventListener('click', () => {
+      if (waLinkAlert) waLinkAlert.style.display = 'none';
+      if (waLinkOtpInput) waLinkOtpInput.value = '';
+      if (waLinkVerifyStep) waLinkVerifyStep.style.display = 'none';
+      if (waLinkPhoneStep) waLinkPhoneStep.style.display = 'flex';
+      waLinkPhoneInput?.focus();
+    });
+
+    waLinkVerifyBtn?.addEventListener('click', async () => {
+      if (waLinkAlert) waLinkAlert.style.display = 'none';
+      const token = AuthState.getToken();
+      if (!token) return;
+      const otp = (waLinkOtpInput?.value || '').trim();
+      if (!/^\d{6}$/.test(otp)) {
+        setWaLinkAlert('Please enter the 6-digit verification code.', 'error');
+        return;
+      }
+      waLinkVerifyBtn.disabled = true;
+      waLinkVerifyBtn.textContent = 'Verifying...';
+      try {
+        await verifyLinkWhatsApp(token, otp);
+        const refreshed = await AuthState.syncCurrentUser();
+        await renderLoggedInProfile(container, refreshed || user);
+      } catch (err) {
+        setWaLinkAlert(err?.message || 'Could not verify WhatsApp code.', 'error');
+      } finally {
+        waLinkVerifyBtn.disabled = false;
+        waLinkVerifyBtn.textContent = 'Verify & Link';
+      }
+    });
+  }
 }

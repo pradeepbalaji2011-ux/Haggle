@@ -24,6 +24,7 @@ import {
   exportCatalogEntries,
   restoreCatalogEntries
 } from '../catalog.js';
+import { buildRefreshQueue, runScheduledRefresh, getRefreshStatus } from '../refresh-queue.js';
 import { TOP_PLATFORMS, TOTAL_PLATFORMS } from '../platforms.js';
 
 const router = Router();
@@ -50,6 +51,14 @@ const ingestRateLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { ok: false, error: 'Too many catalog ingestion requests.' }
+});
+
+const refreshRunRateLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 12,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: 'Too many refresh sweeps triggered. Please wait before running again.' }
 });
 
 function verifyIngestToken(req) {
@@ -661,6 +670,58 @@ router.post('/catalog/restore', ingestRateLimiter, express.json({ limit: '4mb' }
     } catch {}
   }
   res.json({ ok: true, ...result, pricePointsRecorded });
+});
+
+/**
+ * GET /api/products/catalog/refresh-queue
+ * Token-authenticated anonymized queue of stale product URLs & search queries
+ * prioritized by active alerts -> wishlists -> stale catalog -> trending keywords.
+ */
+router.get('/catalog/refresh-queue', ingestRateLimiter, (req, res) => {
+  const auth = verifyIngestToken(req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({ ok: false, error: auth.error });
+  }
+  const limit = Number(req.query.limit) || 15;
+  const mode = String(req.query.mode || 'all').toLowerCase();
+  const staleHours = Number(req.query.staleHours);
+  const staleAfterMs = Number.isFinite(staleHours) && staleHours > 0
+    ? staleHours * 60 * 60 * 1000
+    : undefined;
+
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, ...buildRefreshQueue({ limit, mode, staleAfterMs }) });
+});
+
+/**
+ * POST /api/products/catalog/refresh-run
+ * Token-authenticated bounded server-side refresh sweep (used by cron/GitHub Actions).
+ */
+router.post('/catalog/refresh-run', refreshRunRateLimiter, async (req, res) => {
+  const auth = verifyIngestToken(req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({ ok: false, error: auth.error });
+  }
+  const maxQueries = Number(req.body?.maxQueries) || 4;
+  const force = Boolean(req.body?.force);
+  const result = await runScheduledRefresh({ maxQueries, force });
+  if (!result.ok) {
+    return res.status(result.busy ? 409 : 500).json(result);
+  }
+  res.json(result);
+});
+
+/**
+ * GET /api/products/catalog/refresh-status
+ * Token-authenticated status of the auto-refresh engine and queue counts.
+ */
+router.get('/catalog/refresh-status', ingestRateLimiter, (req, res) => {
+  const auth = verifyIngestToken(req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({ ok: false, error: auth.error });
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, ...getRefreshStatus() });
 });
 
 export default router;

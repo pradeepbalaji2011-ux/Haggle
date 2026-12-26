@@ -158,3 +158,48 @@ test('Email audit: rejects invalid recipients, private webhook URLs, and bogus a
     if (prevPass !== undefined) process.env.EMAIL_PASS = prevPass; else delete process.env.EMAIL_PASS;
   }
 });
+
+test('Email diagnostics: detects Apps Script HTML redirect and accepts { success: true } webhook JSON', async () => {
+  const { getMailerStatus } = await import('../server/mailer.js');
+  const prevUrl = process.env.GMAIL_WEBHOOK_URL;
+  const prevSecret = process.env.MAIL_WEBHOOK_SECRET;
+  const prevUser = process.env.EMAIL_USER;
+  const prevPass = process.env.EMAIL_PASS;
+  const prevFetch = globalThis.fetch;
+
+  try {
+    process.env.GMAIL_WEBHOOK_URL = 'https://script.google.com/macros/s/TESTID/exec';
+    process.env.MAIL_WEBHOOK_SECRET = 'test-secret-123';
+    delete process.env.EMAIL_USER;
+    delete process.env.EMAIL_PASS;
+
+    // 1. HTML response (deployment access misconfigured)
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
+      json: async () => ({})
+    });
+    assert.equal(await sendMail('user@example.com', 'OTP', '<p>123456</p>'), false);
+    assert.equal(getMailerStatus().lastErrorReason, 'webhook_returned_html_check_deploy_access');
+
+    // 2. JSON { success: true } response accepted
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({ success: true })
+    });
+    assert.equal(await sendMail('user@example.com', 'OTP', '<p>123456</p>'), true);
+    const st = getMailerStatus();
+    assert.equal(st.lastSuccess, true);
+    assert.equal(st.lastChannel, 'webhook');
+    assert.equal(st.lastErrorReason, null);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevUrl !== undefined) process.env.GMAIL_WEBHOOK_URL = prevUrl; else delete process.env.GMAIL_WEBHOOK_URL;
+    if (prevSecret !== undefined) process.env.MAIL_WEBHOOK_SECRET = prevSecret; else delete process.env.MAIL_WEBHOOK_SECRET;
+    if (prevUser !== undefined) process.env.EMAIL_USER = prevUser; else delete process.env.EMAIL_USER;
+    if (prevPass !== undefined) process.env.EMAIL_PASS = prevPass; else delete process.env.EMAIL_PASS;
+  }
+});

@@ -1,0 +1,40 @@
+name: Haggle Scheduled Price Refresh
+
+on:
+  schedule:
+    # Runs every 6 hours (UTC) to keep tracked wishlists, alerts, and trending prices fresh
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      max_queries:
+        description: 'Number of prioritized queries to refresh (1-8)'
+        required: false
+        default: '4'
+
+jobs:
+  refresh-prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger Haggle auto-refresh sweep
+        env:
+          HAGGLE_SERVER_URL: ${{ secrets.HAGGLE_SERVER_URL }}
+          CATALOG_INGEST_TOKEN: ${{ secrets.CATALOG_INGEST_TOKEN }}
+          MAX_QUERIES: ${{ github.event.inputs.max_queries || '4' }}
+        run: |
+          if [ -z "$HAGGLE_SERVER_URL" ] || [ -z "$CATALOG_INGEST_TOKEN" ]; then
+            echo "Missing HAGGLE_SERVER_URL or CATALOG_INGEST_TOKEN repository secrets."
+            exit 1
+          fi
+          TARGET="${HAGGLE_SERVER_URL%/}/api/products/catalog/refresh-run"
+          HTTP_CODE=$(curl -sS -o /tmp/refresh-response.json -w "%{http_code}" \
+            -X POST "$TARGET" \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $CATALOG_INGEST_TOKEN" \
+            -d "{\"maxQueries\": ${MAX_QUERIES}}")
+          echo "HTTP $HTTP_CODE"
+          cat /tmp/refresh-response.json
+          echo ""
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            exit 1
+          fi

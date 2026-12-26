@@ -260,3 +260,46 @@ export async function removePriceAlert(token, productId) {
   });
 }
 
+/**
+ * WhatsApp login & account linking APIs
+ */
+export async function fetchWhatsAppStatus() {
+  return request('/api/auth/whatsapp-status', { method: 'GET' });
+}
+
+export async function requestWhatsAppLoginOtp(phone) {
+  return request('/api/auth/login/whatsapp/request', {
+    method: 'POST',
+    body: { phone }
+  });
+}
+
+export async function verifyWhatsAppLoginOtp(phone, otp) {
+  return request('/api/auth/login/whatsapp/verify', {
+    method: 'POST',
+    body: { phone, otp }
+  });
+}
+
+export async function requestLinkWhatsApp(token, phone) {
+  return request('/api/auth/whatsapp/link/request', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${token}` },
+    body: { phone }
+  });
+}
+
+export async function verifyLinkWhatsApp(token, otp) {
+  return request('/api/auth/whatsapp/link/verify', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${token}` },
+    body: { otp }
+  });
+}
+
+export async function unlinkWhatsApp(token) {
+  return request('/api/auth/whatsapp/link', {
+    method: 'DELETE',
+    headers: { 'Authorization': `Bearer ${token}` }
+  });
+}

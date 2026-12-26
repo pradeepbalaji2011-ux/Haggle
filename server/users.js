@@ -184,12 +184,18 @@ function sanitizeUserRecord(raw) {
     ? new Date(raw.updatedAt).toISOString()
     : createdAt;
 
+  const rawPhoneDigits = typeof raw.phone === 'string' ? raw.phone.replace(/\D/g, '') : '';
+  const phone = rawPhoneDigits.length >= 10 && rawPhoneDigits.length <= 15 ? rawPhoneDigits : null;
+  const phoneVerified = Boolean(phone && raw.phoneVerified === true);
+
   return {
     id,
     name: clampString(raw.name, 100, email.split('@')[0]),
     email,
     passwordHash,
     tokenVersion: Number.isInteger(raw.tokenVersion) && raw.tokenVersion >= 0 ? raw.tokenVersion : 0,
+    phone,
+    phoneVerified,
     wishlist,
     priceAlerts,
     welcomeEmailSent: Boolean(raw.welcomeEmailSent),
@@ -198,6 +204,13 @@ function sanitizeUserRecord(raw) {
     otpAttempts: Number.isInteger(raw.otpAttempts) && raw.otpAttempts >= 0 ? raw.otpAttempts : 0,
     resetToken: typeof raw.resetToken === 'string' ? raw.resetToken : null,
     resetTokenExpiry: raw.resetTokenExpiry || null,
+    pendingPhone: typeof raw.pendingPhone === 'string' ? raw.pendingPhone.replace(/\D/g, '').slice(0, 15) : null,
+    phoneOtpHash: typeof raw.phoneOtpHash === 'string' ? raw.phoneOtpHash : null,
+    phoneOtpExpiry: raw.phoneOtpExpiry || null,
+    phoneOtpAttempts: Number.isInteger(raw.phoneOtpAttempts) && raw.phoneOtpAttempts >= 0 ? raw.phoneOtpAttempts : 0,
+    waLoginOtpHash: typeof raw.waLoginOtpHash === 'string' ? raw.waLoginOtpHash : null,
+    waLoginOtpExpiry: raw.waLoginOtpExpiry || null,
+    waLoginOtpAttempts: Number.isInteger(raw.waLoginOtpAttempts) && raw.waLoginOtpAttempts >= 0 ? raw.waLoginOtpAttempts : 0,
     createdAt,
     updatedAt
   };
@@ -842,4 +855,136 @@ export function applyPasswordReset(resetToken, newPasswordHash) {
   users[idx].updatedAt = new Date().toISOString();
   saveAllUsers(users);
   return email;
+}
+
+// ─── WhatsApp Phone Linking & OTP Sign-In Helpers ─────────────────────────────
+
+export function normalizePhone(rawPhone = '') {
+  if (typeof rawPhone !== 'string' && typeof rawPhone !== 'number') return '';
+  const digits = String(rawPhone).replace(/\D/g, '');
+  if (digits.length < 10 || digits.length > 15) return '';
+  return digits;
+}
+
+export function maskPhoneNumber(rawPhone = '') {
+  const digits = normalizePhone(rawPhone);
+  if (!digits) return '';
+  return digits.length > 4 ? `+${'*'.repeat(Math.max(2, digits.length - 4))}${digits.slice(-4)}` : '****';
+}
+
+/**
+ * Finds a user strictly by a verified WhatsApp phone number (constant-time compare).
+ */
+export async function getUserByVerifiedPhone(rawPhone) {
+  const digits = normalizePhone(rawPhone);
+  if (!digits) return null;
+  const bufTarget = Buffer.from(digits);
+  const users = getAllUsers();
+  return users.find(u => {
+    if (!u || u.phoneVerified !== true || !u.phone) return false;
+    const saved = normalizePhone(u.phone);
+    if (!saved) return false;
+    const bufSaved = Buffer.from(saved);
+    return bufSaved.length === bufTarget.length && crypto.timingSafeEqual(bufSaved, bufTarget);
+  }) || null;
+}
+
+export function storePendingPhoneOtp(userId, phoneDigits, otpHash, expiresAt) {
+  const users = getAllUsers();
+  const idx = users.findIndex(u => String(u.id) === String(userId));
+  if (idx === -1) return false;
+  users[idx].pendingPhone = phoneDigits;
+  users[idx].phoneOtpHash = otpHash;
+  users[idx].phoneOtpExpiry = expiresAt;
+  users[idx].phoneOtpAttempts = 0;
+  users[idx].updatedAt = new Date().toISOString();
+  saveAllUsers(users);
+  return true;
+}
+
+export function incrementPhoneOtpAttempts(userId) {
+  const users = getAllUsers();
+  const idx = users.findIndex(u => String(u.id) === String(userId));
+  if (idx === -1) return 0;
+  users[idx].phoneOtpAttempts = (users[idx].phoneOtpAttempts || 0) + 1;
+  users[idx].updatedAt = new Date().toISOString();
+  saveAllUsers(users);
+  return users[idx].phoneOtpAttempts;
+}
+
+export function finalizePhoneVerification(userId, phoneDigits) {
+  const users = getAllUsers();
+  const idx = users.findIndex(u => String(u.id) === String(userId));
+  if (idx === -1) return null;
+  // Prevent two accounts from claiming the same verified phone
+  const taken = users.some((u, i) => i !== idx && u.phoneVerified === true && normalizePhone(u.phone) === phoneDigits);
+  if (taken) {
+    const err = new Error('This WhatsApp number is already linked to another account.');
+    err.code = 'PHONE_EXISTS';
+    throw err;
+  }
+  users[idx].phone = phoneDigits;
+  users[idx].phoneVerified = true;
+  users[idx].pendingPhone = null;
+  users[idx].phoneOtpHash = null;
+  users[idx].phoneOtpExpiry = null;
+  users[idx].phoneOtpAttempts = 0;
+  users[idx].updatedAt = new Date().toISOString();
+  saveAllUsers(users);
+  return {
+    phoneVerified: true,
+    phoneMasked: maskPhoneNumber(phoneDigits)
+  };
+}
+
+export function unlinkUserPhone(userId) {
+  const users = getAllUsers();
+  const idx = users.findIndex(u => String(u.id) === String(userId));
+  if (idx === -1) return false;
+  users[idx].phone = null;
+  users[idx].phoneVerified = false;
+  users[idx].pendingPhone = null;
+  users[idx].phoneOtpHash = null;
+  users[idx].phoneOtpExpiry = null;
+  users[idx].phoneOtpAttempts = 0;
+  users[idx].waLoginOtpHash = null;
+  users[idx].waLoginOtpExpiry = null;
+  users[idx].waLoginOtpAttempts = 0;
+  users[idx].updatedAt = new Date().toISOString();
+  saveAllUsers(users);
+  return true;
+}
+
+export function storeWaLoginOtp(userId, otpHash, expiresAt) {
+  const users = getAllUsers();
+  const idx = users.findIndex(u => String(u.id) === String(userId));
+  if (idx === -1) return false;
+  users[idx].waLoginOtpHash = otpHash;
+  users[idx].waLoginOtpExpiry = expiresAt;
+  users[idx].waLoginOtpAttempts = 0;
+  users[idx].updatedAt = new Date().toISOString();
+  saveAllUsers(users);
+  return true;
+}
+
+export function incrementWaLoginOtpAttempts(userId) {
+  const users = getAllUsers();
+  const idx = users.findIndex(u => String(u.id) === String(userId));
+  if (idx === -1) return 0;
+  users[idx].waLoginOtpAttempts = (users[idx].waLoginOtpAttempts || 0) + 1;
+  users[idx].updatedAt = new Date().toISOString();
+  saveAllUsers(users);
+  return users[idx].waLoginOtpAttempts;
+}
+
+export function clearWaLoginOtp(userId) {
+  const users = getAllUsers();
+  const idx = users.findIndex(u => String(u.id) === String(userId));
+  if (idx === -1) return false;
+  users[idx].waLoginOtpHash = null;
+  users[idx].waLoginOtpExpiry = null;
+  users[idx].waLoginOtpAttempts = 0;
+  users[idx].updatedAt = new Date().toISOString();
+  saveAllUsers(users);
+  return true;
 }

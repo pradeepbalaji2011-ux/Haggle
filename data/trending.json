@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-25T14:57:37.846Z",
+  "updatedAt": "2026-12-26T15:05:52.543Z",
   "trending": [
     {
       "name": "iPhone 16"
@@ -36,36 +36,36 @@
       "store": "Flipkart"
     },
     {
-      "name": "Samsung Galaxy S24 Ultra 5G (Titanium Black, 256 GB)",
-      "price": 78899,
-      "oldPrice": 119999,
-      "drop": 41100,
-      "dropPercent": 34,
-      "store": "Shopsy"
-    },
-    {
-      "name": "nike sb alleyoop skateboard shoes unisex",
-      "price": 3297,
-      "oldPrice": 4871,
-      "drop": 1574,
-      "dropPercent": 32,
-      "store": "Flipkart"
-    },
-    {
       "name": "nike sb heritage vulc skateboard shoes unisex",
       "price": 3297,
       "oldPrice": 4121,
       "drop": 824,
       "dropPercent": 20,
+      "store": "Flipkart"
+    },
+    {
+      "name": "boAt Airdopes 141 Gen 2, 4 Mics ENx Tech,48H Battery,ASAP Charge,Low Latency,BT v5.4 Bluetooth",
+      "price": 1099,
+      "oldPrice": 1299,
+      "drop": 200,
+      "dropPercent": 15,
       "store": "Shopsy"
     },
     {
-      "name": "Samsung Galaxy S24 Exynos 5G (Onyx Black, 128 GB)",
-      "price": 49999,
-      "oldPrice": 56990,
-      "drop": 6991,
-      "dropPercent": 12,
-      "store": "Shopsy"
+      "name": "Clear Case for Apple MacBook Air M5 13.6&quot; Cover M4 M3 M2 2026-2022",
+      "price": 854,
+      "oldPrice": 959,
+      "drop": 105,
+      "dropPercent": 11,
+      "store": "Amazon India"
+    },
+    {
+      "name": "Pine Kids Marvel Casual Shoes With Velcro Closure & Captain America Print - Blue",
+      "price": 1077.23,
+      "oldPrice": 1199.2,
+      "drop": 121.97000000000003,
+      "dropPercent": 10,
+      "store": "FirstCry"
     },
     {
       "name": "boAt Airdopes 161/163,ASAP Charge, 40 Hours Battery Bluetooth",
@@ -73,15 +73,7 @@
       "oldPrice": 999,
       "drop": 100,
       "dropPercent": 10,
-      "store": "Shopsy"
-    },
-    {
-      "name": "TCL P6L 138 cm (55 inch) Ultra HD (4K) LED Smart Google TV 2026 Edition with MEMC Dolby Vision-Atmos A...",
-      "price": 29999,
-      "oldPrice": 32999,
-      "drop": 3000,
-      "dropPercent": 9,
-      "store": "Shopsy"
+      "store": "Flipkart"
     },
     {
       "name": "Haier 190 L Direct Cool Single Door 2 Star Refrigerator  with Fast Ice Making, Easy Clean Back, Large ...",
@@ -92,20 +84,12 @@
       "store": "Shopsy"
     },
     {
-      "name": "nike boys girls strap walking shoes",
-      "price": 4695,
-      "oldPrice": 5095,
-      "drop": 400,
-      "dropPercent": 8,
-      "store": "Shopsy"
-    },
-    {
-      "name": "Pine Kids Marvel Casual Shoes With Velcro Closure & Captain America Print - Blue",
-      "price": 1119.2,
-      "oldPrice": 1199.2,
-      "drop": 80,
-      "dropPercent": 7,
-      "store": "FirstCry"
+      "name": "Mens Run Defy Running Shoes",
+      "price": 3196,
+      "oldPrice": 3395,
+      "drop": 199,
+      "dropPercent": 6,
+      "store": "Amazon India"
     }
   ],
   "mostWishlisted": [],
