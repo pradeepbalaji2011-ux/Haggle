@@ -109,11 +109,22 @@ export function shuffleArray(items, rng = Math.random) {
   return out;
 }
 
+const BLOCKED_IMAGE_HOST_RE = /^https?:\/\/(?:[^/]+\.)?img\.tatacliq\.com\//i;
+
+function isLikelyReachableImage(url) {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  return !BLOCKED_IMAGE_HOST_RE.test(trimmed);
+}
+
 function qualityScore(p) {
-  return (p.hasMultipleOffers ? 25 : 0)
+  const hasReachableImg = isLikelyReachableImage(p.image);
+  const hasAnyImg = Boolean(p.image);
+  return (hasReachableImg ? 40 : (hasAnyImg ? -10 : -25))
+    + (p.hasMultipleOffers ? 25 : 0)
     + (p.savings > 0 ? 15 : 0)
     + Math.min(p.top12Count || 0, 5) * 4
-    + (p.image ? 6 : 0)
     + (p.rating != null ? 2 : 0)
     + (p.buyUrl ? 2 : 0);
 }
@@ -140,37 +151,63 @@ export function interleaveByCategory(products, { rng = null } = {}) {
   }
 
   let catOrder = Array.from(buckets.keys());
+  const reachableBuckets = new Map();
+  const fallbackBuckets = new Map();
+
+  for (const [cat, list] of buckets.entries()) {
+    const reachable = list
+      .filter(item => isLikelyReachableImage(item.image))
+      .sort((a, b) => qualityScore(b) - qualityScore(a));
+    const fallback = list
+      .filter(item => !isLikelyReachableImage(item.image))
+      .sort((a, b) => qualityScore(b) - qualityScore(a));
+    if (rng) {
+      const topReachable = reachable.slice(0, Math.min(reachable.length, 8));
+      const restReachable = reachable.slice(Math.min(reachable.length, 8));
+      if (topReachable.length > 0 || restReachable.length > 0) {
+        reachableBuckets.set(cat, [...shuffleArray(topReachable, rng), ...shuffleArray(restReachable, rng)]);
+      }
+      if (fallback.length > 0) {
+        fallbackBuckets.set(cat, fallback);
+      }
+    } else {
+      if (reachable.length > 0) reachableBuckets.set(cat, reachable);
+      if (fallback.length > 0) fallbackBuckets.set(cat, fallback);
+    }
+  }
+
   if (rng) {
     catOrder = shuffleArray(catOrder, rng);
-    for (const [cat, list] of buckets.entries()) {
-      // Keep higher-quality items favored while still rotating across buckets
-      const sorted = [...list].sort((a, b) => qualityScore(b) - qualityScore(a));
-      const topBand = sorted.slice(0, Math.min(sorted.length, 6));
-      const restBand = sorted.slice(Math.min(sorted.length, 6));
-      buckets.set(cat, [...shuffleArray(topBand, rng), ...shuffleArray(restBand, rng)]);
-    }
   }
 
   const result = [];
   let prevStore = null;
-  while (true) {
-    let pickedAny = false;
-    for (const cat of catOrder) {
-      const list = buckets.get(cat);
-      if (!list || list.length === 0) continue;
-      // Prefer a different store from the previous pick when available
-      let pickIdx = 0;
-      if (prevStore && list.length > 1) {
-        const diffStoreIdx = list.findIndex(item => String(item.platformId || item.store || '').toLowerCase() !== prevStore);
-        if (diffStoreIdx !== -1) pickIdx = diffStoreIdx;
+
+  const drainRoundRobin = (map) => {
+    while (true) {
+      let pickedAny = false;
+      for (const cat of catOrder) {
+        const list = map.get(cat);
+        if (!list || list.length === 0) continue;
+        // Prefer a different store from the previous pick when available
+        let pickIdx = 0;
+        if (prevStore && list.length > 1) {
+          const diffStoreIdx = list.findIndex(item => String(item.platformId || item.store || '').toLowerCase() !== prevStore);
+          if (diffStoreIdx !== -1) pickIdx = diffStoreIdx;
+        }
+        const [picked] = list.splice(pickIdx, 1);
+        prevStore = String(picked.platformId || picked.store || '').toLowerCase() || prevStore;
+        result.push(picked);
+        pickedAny = true;
       }
-      const [picked] = list.splice(pickIdx, 1);
-      prevStore = String(picked.platformId || picked.store || '').toLowerCase() || prevStore;
-      result.push(picked);
-      pickedAny = true;
+      if (!pickedAny) break;
     }
-    if (!pickedAny) break;
-  }
+  };
+
+  // Pass 1: strictly reachable real product photos across categories
+  drainRoundRobin(reachableBuckets);
+  // Pass 2: fallback items only after all reachable photos are placed
+  drainRoundRobin(fallbackBuckets);
 
   return result;
 }

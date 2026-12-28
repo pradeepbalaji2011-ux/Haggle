@@ -20,6 +20,7 @@ import {
   upsertCatalogProducts,
   getCatalogByPlatform,
   searchCatalog,
+  findCatalogEntry,
   getCatalogStats,
   exportCatalogEntries,
   restoreCatalogEntries
@@ -391,6 +392,32 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
 
       work = (async () => {
         const data = await getProductDetail(productId, options);
+        const catalogHit = findCatalogEntry({ productId, buyUrl: options.buyUrl });
+
+        if (catalogHit) {
+          if (catalogHit.mrp != null && (data.mrp == null || data.mrp <= 0)) {
+            data.mrp = catalogHit.mrp;
+          }
+          if ((!data.description || /with live multi-platform price comparison/i.test(data.description)) && catalogHit.description) {
+            data.description = catalogHit.description;
+          }
+          if ((!Array.isArray(data.features) || data.features.length === 0) && Array.isArray(catalogHit.features) && catalogHit.features.length > 0) {
+            data.features = catalogHit.features;
+          }
+          if ((!Array.isArray(data.specs) || data.specs.length === 0) && Array.isArray(catalogHit.specs) && catalogHit.specs.length > 0) {
+            data.specs = catalogHit.specs;
+          }
+          const existingThumbs = Array.isArray(data.thumbnails) ? data.thumbnails : [];
+          const catThumbs = [
+            ...(Array.isArray(catalogHit.images) ? catalogHit.images : []),
+            ...(catalogHit.image ? [catalogHit.image] : [])
+          ].filter(Boolean);
+          if (catThumbs.length > 0) {
+            data.thumbnails = [...new Set([...existingThumbs, ...catThumbs])].slice(0, 8);
+          }
+          if (catalogHit.rating != null && data.rating == null) data.rating = catalogHit.rating;
+          if (catalogHit.reviews != null && data.reviewsCount == null) data.reviewsCount = catalogHit.reviews;
+        }
 
         // Record prices & index verified Top 12 store offers in catalog
         if (Array.isArray(data.stores) && data.stores.length > 0) {
@@ -405,6 +432,11 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
                 name: data.title,
                 brand: data.brand,
                 image: thumb,
+                images: Array.isArray(data.thumbnails) ? data.thumbnails : undefined,
+                mrp: data.mrp ?? undefined,
+                description: data.description || undefined,
+                features: Array.isArray(data.features) ? data.features : undefined,
+                specs: Array.isArray(data.specs) ? data.specs : undefined,
                 price: s.price,
                 store: s.store,
                 platformId: s.platformId,

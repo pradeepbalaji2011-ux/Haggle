@@ -197,11 +197,35 @@ function extractMyntraFromMyx(html) {
     const name = pdpName && pdpBrand && !pdpName.toLowerCase().startsWith(pdpBrand.toLowerCase())
       ? `${pdpBrand} ${pdpName}`
       : (pdpName || pdpBrand);
-    const imgRaw = pdp.media?.albums?.[0]?.images?.[0]?.src || '';
-    const image = imgRaw
-      ? normalizeImageUrl(imgRaw).replace(/h_[^,]+,q_[^,]+,w_[^/]+/, 'h_480,q_90,w_360')
+    const albumImgs = (pdp.media?.albums?.[0]?.images || [])
+      .map(i => i?.src ? normalizeImageUrl(i.src).replace(/h_[^,]+,q_[^,]+,w_[^/]+/, 'h_720,q_90,w_540') : '')
+      .filter(Boolean)
+      .slice(0, 6);
+    const image = albumImgs[0] || '';
+    const mrp = parsePriceNumber(pdp.price?.mrp ?? pdp.mrp);
+    const specs = [];
+    if (pdp.articleAttributes && typeof pdp.articleAttributes === 'object') {
+      for (const [k, v] of Object.entries(pdp.articleAttributes)) {
+        if (typeof v === 'string' && v.trim() && specs.length < 18) {
+          specs.push({ label: decodeBasicEntities(k).slice(0, 60), value: decodeBasicEntities(v).slice(0, 140) });
+        }
+      }
+    }
+    const description = Array.isArray(pdp.productDetails)
+      ? decodeBasicEntities(pdp.productDetails.map(d => String(d?.description || '').replace(/<[^>]+>/g, ' ')).join(' ')).slice(0, 800)
       : '';
-    if (price) return { name: name.slice(0, 200), price, image, brand: pdpBrand.slice(0, 80) };
+    if (price) {
+      return {
+        name: name.slice(0, 200),
+        price,
+        mrp: mrp && mrp > price ? mrp : null,
+        image,
+        images: albumImgs,
+        description,
+        specs,
+        brand: pdpBrand.slice(0, 80)
+      };
+    }
   }
   const rxPrice = html.match(/"price"\s*:\s*\{[^{}]{0,260}?"discounted"\s*:\s*(\d{2,7})/i)
     || html.match(/"discountedPrice"\s*:\s*(\d{2,7})/i)
@@ -416,15 +440,32 @@ export function extractProductFromHtml(html, urlStr, fallbackName = '') {
 
   let name = '';
   let price = null;
+  let mrp = null;
   let image = '';
+  let images = [];
   let brand = '';
+  let description = '';
+  let features = [];
+  let specs = [];
+
+  const addGalleryImg = (raw) => {
+    const clean = normalizeImageUrl(raw);
+    if (clean && !images.includes(clean) && images.length < 6) {
+      images.push(clean);
+    }
+  };
 
   const applyHit = (hit) => {
     if (!hit) return;
     if (!name && hit.name) name = hit.name;
     if (!price && hit.price) price = hit.price;
+    if (!mrp && hit.mrp) mrp = hit.mrp;
     if (!image && hit.image) image = hit.image;
+    if (Array.isArray(hit.images)) hit.images.forEach(addGalleryImg);
     if (!brand && hit.brand) brand = hit.brand;
+    if (!description && hit.description) description = hit.description;
+    if (Array.isArray(hit.features) && features.length === 0) features = hit.features.slice(0, 12);
+    if (Array.isArray(hit.specs) && specs.length === 0) specs = hit.specs.slice(0, 20);
   };
 
   // 1. Platform-specific embedded JSON & SSR parsers (highest accuracy)
@@ -446,8 +487,8 @@ export function extractProductFromHtml(html, urlStr, fallbackName = '') {
     default: break;
   }
 
-  // 2. JSON-LD structured data fallback (covers most stores when SSR state changes)
-  if (!price || !name || !image) {
+  // 2. JSON-LD structured data fallback (covers most stores & extracts description/gallery/specs)
+  if (!price || !name || !image || !description || specs.length === 0) {
     const ldRegex = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
     let match;
     while ((match = ldRegex.exec(html)) !== null) {
@@ -461,12 +502,28 @@ export function extractProductFromHtml(html, urlStr, fallbackName = '') {
           const typeStr = String(Array.isArray(node['@type']) ? node['@type'].join(' ') : (node['@type'] || ''));
           if (!/Product/i.test(typeStr)) continue;
           if (!name && typeof node.name === 'string') name = decodeBasicEntities(node.name).slice(0, 200);
+          if (!description && typeof node.description === 'string') {
+            description = decodeBasicEntities(node.description.replace(/<[^>]+>/g, ' ')).slice(0, 800);
+          }
           if (!brand && node.brand) {
             brand = decodeBasicEntities(typeof node.brand === 'string' ? node.brand : (node.brand.name || '')).slice(0, 80);
           }
-          if (!image && node.image) {
-            const imgRaw = Array.isArray(node.image) ? node.image[0] : (typeof node.image === 'string' ? node.image : node.image.url);
-            image = normalizeImageUrl(imgRaw);
+          if (node.image) {
+            const imgArr = Array.isArray(node.image) ? node.image : [node.image];
+            for (const entry of imgArr) {
+              const raw = typeof entry === 'string' ? entry : entry?.url;
+              if (raw) {
+                addGalleryImg(raw);
+                if (!image) image = normalizeImageUrl(raw);
+              }
+            }
+          }
+          if (Array.isArray(node.additionalProperty) && specs.length === 0) {
+            for (const prop of node.additionalProperty.slice(0, 20)) {
+              const lbl = decodeBasicEntities(prop?.name || '').slice(0, 60);
+              const val = decodeBasicEntities(prop?.value || '').slice(0, 140);
+              if (lbl && val) specs.push({ label: lbl, value: val });
+            }
           }
           if (!price && node.offers) {
             const offers = Array.isArray(node.offers) ? node.offers : [node.offers];
@@ -480,6 +537,21 @@ export function extractProductFromHtml(html, urlStr, fallbackName = '') {
           }
         }
       } catch {}
+    }
+  }
+
+  // 2b. Amazon feature bullets fallback (real product highlights)
+  if (retailer.platformId === 'amazon' && features.length === 0) {
+    const fbMatch = html.match(/id=["']feature-bullets["'][\s\S]{0,6000}?<ul[^>]*>([\s\S]*?)<\/ul>/i);
+    if (fbMatch) {
+      const liRe = /<span[^>]*class=["'][^"']*a-list-item[^"']*["'][^>]*>([\s\S]*?)<\/span>/gi;
+      let li;
+      while ((li = liRe.exec(fbMatch[1])) !== null && features.length < 8) {
+        const text = decodeBasicEntities(li[1].replace(/<[^>]+>/g, ' '));
+        if (text.length >= 10 && text.length <= 220 && !/^make sure this fits/i.test(text)) {
+          features.push(text);
+        }
+      }
     }
   }
 
@@ -498,6 +570,14 @@ export function extractProductFromHtml(html, urlStr, fallbackName = '') {
     const ogImg = getMeta(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)
       || getMeta(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
     image = normalizeImageUrl(ogImg);
+    if (image) addGalleryImg(image);
+  } else {
+    addGalleryImg(image);
+  }
+  if (!description) {
+    const ogDesc = getMeta(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i)
+      || getMeta(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i);
+    if (ogDesc && ogDesc.length >= 25) description = ogDesc.slice(0, 600);
   }
   if (!price) {
     const metaPrice = getMeta(/<meta[^>]+property=["']product:price:amount["'][^>]+content=["']([^"']+)["']/i)
@@ -517,15 +597,21 @@ export function extractProductFromHtml(html, urlStr, fallbackName = '') {
 
   if (!name) name = fallbackName;
   if (!name || !price) return null;
+  const cleanMrp = mrp && mrp > price ? mrp : null;
   return {
     name: cleanTitle(name, retailer.store),
     title: cleanTitle(name, retailer.store),
     price,
     lowestPrice: price,
+    ...(cleanMrp ? { mrp: cleanMrp } : {}),
     store: retailer.store,
     platformId: retailer.platformId,
     buyUrl: retailer.url,
-    image: image || '',
+    image: image || images[0] || '',
+    ...(images.length > 1 ? { images } : {}),
+    ...(description ? { description } : {}),
+    ...(features.length > 0 ? { features } : {}),
+    ...(specs.length > 0 ? { specs } : {}),
     brand: brand || ''
   };
 }

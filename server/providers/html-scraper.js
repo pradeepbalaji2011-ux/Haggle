@@ -742,10 +742,23 @@ export async function scrapeMyntra(query) {
       if (!linkCheck.valid || !linkCheck.cleanUrl) continue;
 
       let image = null;
-      if (item.images && item.images.length > 0) {
-        const defaultImg = item.images.find(img => img.view === 'default') || item.images[0];
+      const galleryImages = [];
+      if (Array.isArray(item.images) && item.images.length > 0) {
+        const defaultImg = item.images.find(img => img.view === 'default' && img?.src) || item.images.find(img => img?.src);
         if (defaultImg?.src) image = defaultImg.src;
+        for (const imgObj of item.images) {
+          if (imgObj?.src && !galleryImages.includes(imgObj.src) && galleryImages.length < 6) {
+            galleryImages.push(imgObj.src);
+          }
+        }
       }
+      if (!image && item.searchImage) {
+        image = item.searchImage;
+        if (!galleryImages.includes(item.searchImage)) galleryImages.unshift(item.searchImage);
+      }
+
+      const rawMrp = Number(item.mrp);
+      const mrp = Number.isFinite(rawMrp) && rawMrp > price ? rawMrp : null;
 
       const explicitBrand = item.brand;
       const brand = detectBrand(name, explicitBrand);
@@ -759,6 +772,8 @@ export async function scrapeMyntra(query) {
         name,
         brand,
         image,
+        ...(galleryImages.length > 1 ? { images: galleryImages } : {}),
+        ...(mrp ? { mrp } : {}),
         price,
         currency: 'INR',
         store: 'Myntra',
@@ -1428,12 +1443,9 @@ export async function getProductDetail(productId, options = {}) {
     productId: cleanId,
     title: searchTitle,
     brand,
-    description: `${searchTitle} with live multi-platform price comparison across verified Indian retailers.`,
-    features: [
-      { title: 'Brand', value: brand },
-      { title: 'Product Name', value: searchTitle },
-      { title: 'Warranty', value: 'Manufacturer warranty applicable at checkout' }
-    ],
+    description: '',
+    features: [],
+    specs: [],
     thumbnails,
     lowestPrice,
     highestPrice,

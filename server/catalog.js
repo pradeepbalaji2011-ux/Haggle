@@ -263,9 +263,12 @@ function mergeEntryByFreshness(map, incoming, fallbackSource = 'restore') {
   const earliestCandidates = [existing.firstSeenAt, inFirst].filter(Boolean).sort();
 
   if (!incomingIsNewer) {
-    // Still backfill missing image/url/rating/price range without downgrading fresher price
+    // Still backfill missing image/url/rating/price range/details without downgrading fresher price
     const validExistingImage = isValidProductImageUrl(existing.image) ? existing.image : null;
     const validEntryImage = isValidProductImageUrl(entry.image) ? entry.image : null;
+    const mergedImages = (Array.isArray(existing.images) && existing.images.length >= (Array.isArray(entry.images) ? entry.images.length : 0))
+      ? existing.images
+      : (Array.isArray(entry.images) && entry.images.length > 0 ? entry.images : existing.images);
     const patched = {
       ...existing,
       image: validExistingImage || validEntryImage || null,
@@ -273,6 +276,11 @@ function mergeEntryByFreshness(map, incoming, fallbackSource = 'restore') {
       rating: existing.rating ?? entry.rating ?? null,
       reviews: existing.reviews ?? entry.reviews ?? null,
       price: existing.price ?? entry.price ?? null,
+      mrp: existing.mrp ?? entry.mrp ?? null,
+      images: mergedImages,
+      description: existing.description || entry.description || '',
+      features: (Array.isArray(existing.features) && existing.features.length > 0) ? existing.features : (entry.features || []),
+      specs: (Array.isArray(existing.specs) && existing.specs.length > 0) ? existing.specs : (entry.specs || []),
       lowestPrice: mergedLowCandidates.length > 0 ? Math.min(...mergedLowCandidates) : null,
       highestPrice: mergedHighCandidates.length > 0 ? Math.max(...mergedHighCandidates) : null,
       firstSeenAt: earliestCandidates[0] || existing.firstSeenAt
@@ -280,6 +288,11 @@ function mergeEntryByFreshness(map, incoming, fallbackSource = 'restore') {
     const changed = patched.image !== existing.image
       || patched.buyUrl !== existing.buyUrl
       || patched.price !== existing.price
+      || patched.mrp !== existing.mrp
+      || patched.description !== existing.description
+      || (patched.features?.length || 0) !== (existing.features?.length || 0)
+      || (patched.specs?.length || 0) !== (existing.specs?.length || 0)
+      || (patched.images?.length || 0) !== (existing.images?.length || 0)
       || patched.lowestPrice !== existing.lowestPrice
       || patched.highestPrice !== existing.highestPrice;
     if (changed) map.set(entry._key, patched);
@@ -293,6 +306,11 @@ function mergeEntryByFreshness(map, incoming, fallbackSource = 'restore') {
     image: (isValidProductImageUrl(entry.image) ? entry.image : null) || (isValidProductImageUrl(existing.image) ? existing.image : null) || null,
     buyUrl: entry.buyUrl || existing.buyUrl || null,
     price: entry.price ?? existing.price ?? null,
+    mrp: entry.mrp ?? existing.mrp ?? null,
+    images: (Array.isArray(entry.images) && entry.images.length > 0) ? entry.images : (existing.images || []),
+    description: entry.description || existing.description || '',
+    features: (Array.isArray(entry.features) && entry.features.length > 0) ? entry.features : (existing.features || []),
+    specs: (Array.isArray(entry.specs) && entry.specs.length > 0) ? entry.specs : (existing.specs || []),
     lowestPrice: mergedLowCandidates.length > 0 ? Math.min(...mergedLowCandidates) : null,
     highestPrice: mergedHighCandidates.length > 0 ? Math.max(...mergedHighCandidates) : null,
     rating: entry.rating ?? existing.rating ?? null,
@@ -770,6 +788,78 @@ export function beautifyTitleFromSlug(rawName = '', buyUrl = '', rawBrand = '', 
  * Returns null if the item does not belong to one of the Top 12 Indian platforms
  * or lacks a valid name / direct link.
  */
+function sanitizeImagesList(rawImages, primaryImage = null) {
+  const out = [];
+  const seen = new Set();
+  const add = (u) => {
+    if (!isValidProductImageUrl(u)) return;
+    const safe = safeHttpUrl(u);
+    if (!safe || seen.has(safe)) return;
+    seen.add(safe);
+    out.push(safe);
+  };
+  if (primaryImage) add(primaryImage);
+  if (Array.isArray(rawImages)) {
+    for (const u of rawImages) {
+      if (out.length >= 8) break;
+      add(u);
+    }
+  }
+  return out;
+}
+
+function sanitizeFeaturesList(rawFeatures) {
+  if (!Array.isArray(rawFeatures)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const f of rawFeatures) {
+    if (out.length >= 16) break;
+    if (typeof f === 'string') {
+      const cleaned = cleanText(f, 220);
+      if (cleaned.length >= 4 && !seen.has(cleaned.toLowerCase())) {
+        seen.add(cleaned.toLowerCase());
+        out.push(cleaned);
+      }
+    } else if (f && typeof f === 'object') {
+      const t = cleanText(f.title || f.label || f.name, 60);
+      const v = cleanText(f.value, 180);
+      if (t && v && !/manufacturer warranty applicable at checkout/i.test(v)) {
+        const line = `${t}: ${v}`;
+        if (!seen.has(line.toLowerCase())) {
+          seen.add(line.toLowerCase());
+          out.push(line);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function sanitizeSpecsList(rawSpecs) {
+  const out = [];
+  const seen = new Set();
+  const add = (label, value) => {
+    if (out.length >= 24) return;
+    const lbl = cleanText(label, 60);
+    const val = cleanText(value, 180);
+    if (!lbl || !val) return;
+    const k = lbl.toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push({ label: lbl, value: val });
+  };
+  if (Array.isArray(rawSpecs)) {
+    for (const s of rawSpecs) {
+      if (s && typeof s === 'object') add(s.label || s.title || s.name, s.value);
+    }
+  } else if (rawSpecs && typeof rawSpecs === 'object') {
+    for (const [k, v] of Object.entries(rawSpecs)) {
+      if (typeof v === 'string' || typeof v === 'number') add(k, String(v));
+    }
+  }
+  return out;
+}
+
 export function normalizeCatalogEntry(raw, source = 'live') {
   if (!raw || typeof raw !== 'object') return null;
 
@@ -803,12 +893,25 @@ export function normalizeCatalogEntry(raw, source = 'live') {
   const price = Number.isFinite(rawPrice) && rawPrice > 0 && rawPrice <= 50000000 ? rawPrice : null;
   if (!buyUrl && price == null) return null;
 
+  const rawMrp = Number(raw.mrp ?? raw.originalPrice);
+  const mrp = Number.isFinite(rawMrp) && rawMrp > 0 && rawMrp <= 50000000 && (price == null || rawMrp >= price)
+    ? rawMrp
+    : null;
+
   // Repair bare brand-only titles (e.g. "Campus", "HRX by Hrithik Roshan") using verified URL slug
   const repaired = beautifyTitleFromSlug(rawName, buyUrl || rawBuyUrl || '', raw.brand, platform.id);
   const name = repaired.name || rawName;
   const brand = repaired.brand || cleanText(raw.brand, 60) || 'Other / Unknown';
 
   const image = isValidProductImageUrl(raw.image) ? safeHttpUrl(raw.image) : null;
+  const images = sanitizeImagesList(raw.images, image);
+  const rawDesc = cleanText(raw.description, 1000);
+  const description = /with live multi-platform price comparison across verified Indian retailers/i.test(rawDesc)
+    ? ''
+    : rawDesc;
+  const features = sanitizeFeaturesList(raw.features);
+  const specs = sanitizeSpecsList(raw.specs);
+
   const rawRating = raw.rating != null ? Number(raw.rating) : NaN;
   const rating = Number.isFinite(rawRating) && rawRating > 0 && rawRating <= 5
     ? Number(rawRating.toFixed(2))
@@ -829,7 +932,12 @@ export function normalizeCatalogEntry(raw, source = 'live') {
     pageToken: raw.pageToken ? cleanText(raw.pageToken, 512) : null,
     name,
     brand,
-    image,
+    image: image || images[0] || null,
+    ...(images.length > 0 ? { images } : {}),
+    ...(mrp != null ? { mrp } : {}),
+    ...(description ? { description } : {}),
+    ...(features.length > 0 ? { features } : {}),
+    ...(specs.length > 0 ? { specs } : {}),
     price,
     lowestPrice: price,
     highestPrice: price,
@@ -880,6 +988,13 @@ export function upsertCatalogProducts(items, source = 'live') {
       image: (isValidProductImageUrl(entry.image) ? entry.image : null) || (isValidProductImageUrl(existing.image) ? existing.image : null) || null,
       buyUrl: entry.buyUrl || existing.buyUrl || null,
       price: updatedPrice,
+      mrp: entry.mrp ?? existing.mrp ?? null,
+      images: (Array.isArray(entry.images) && entry.images.length > (Array.isArray(existing.images) ? existing.images.length : 0))
+        ? entry.images
+        : (existing.images || entry.images || []),
+      description: entry.description || existing.description || '',
+      features: (Array.isArray(entry.features) && entry.features.length > 0) ? entry.features : (existing.features || []),
+      specs: (Array.isArray(entry.specs) && entry.specs.length > 0) ? entry.specs : (existing.specs || []),
       lowestPrice: (updatedPrice != null && prevLow != null) ? Math.min(updatedPrice, prevLow) : (updatedPrice ?? prevLow ?? null),
       highestPrice: (updatedPrice != null && prevHigh != null) ? Math.max(updatedPrice, prevHigh) : (updatedPrice ?? prevHigh ?? null),
       rating: entry.rating ?? existing.rating ?? null,
@@ -956,6 +1071,39 @@ export function searchCatalog(query = '', limit = 40) {
   const sliced = matches.slice(0, limit);
   const newest = sliced.reduce((acc, p) => (!acc || String(p.lastUpdatedAt || '') > acc ? p.lastUpdatedAt : acc), null);
   return { products: sliced, lastUpdatedAt: newest };
+}
+
+/**
+ * Finds the best matching verified catalog entry by productId, id, or canonical buyUrl.
+ * Used by /api/products/detail to attach stored gallery images, MRP, features, specs, and description.
+ */
+export function findCatalogEntry({ productId = '', buyUrl = '' } = {}) {
+  const pid = String(productId || '').trim().toLowerCase();
+  const rawUrl = safeHttpUrl(buyUrl);
+  let targetPath = '';
+  if (rawUrl) {
+    try {
+      const u = new URL(rawUrl);
+      targetPath = `${u.hostname.replace(/^www\./, '').toLowerCase()}${u.pathname.replace(/\/+$/, '').toLowerCase()}`;
+    } catch {}
+  }
+
+  const map = loadCatalog();
+  for (const entry of map.values()) {
+    if (targetPath && entry.buyUrl) {
+      try {
+        const eu = new URL(entry.buyUrl);
+        const ep = `${eu.hostname.replace(/^www\./, '').toLowerCase()}${eu.pathname.replace(/\/+$/, '').toLowerCase()}`;
+        if (ep === targetPath) return stripInternalKey(entry);
+      } catch {}
+    }
+    if (pid) {
+      const entryId = String(entry.id || '').toLowerCase();
+      const entryPid = String(entry.productId || '').toLowerCase();
+      if (entryId === pid || entryPid === pid) return stripInternalKey(entry);
+    }
+  }
+  return null;
 }
 
 /**

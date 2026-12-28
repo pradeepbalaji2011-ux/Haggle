@@ -61,6 +61,10 @@ const imgRateLimiter = rateLimit({
 // ─── Memory cache (LRU by insertion-order eviction) ────────────────────────────
 /** @type {Map<string, {buf: Buffer, contentType: string, etag: string, fetchedAt: number}>} */
 const memCache = new Map();
+/** @type {Map<string, number>} negative cache of URL hashes that failed upstream (5m TTL) */
+const failCache = new Map();
+const FAIL_CACHE_TTL_MS = 5 * 60 * 1000;
+const FAIL_CACHE_MAX = 400;
 /** @type {Map<string, Promise<object|null>>} */
 const inflight = new Map();
 
@@ -401,8 +405,16 @@ export async function resolveImage(rawUrl) {
       etag: crypto.createHash('sha1').update(diskHit.buf).digest('hex').slice(0, 20)
     };
     memSet(key, entry);
+    failCache.delete(key);
     return entry;
   }
+
+  // 2b. Fast-fail recent upstream errors (e.g. Cloudflare 403)
+  const failedAt = failCache.get(key);
+  if (failedAt && (Date.now() - failedAt) < FAIL_CACHE_TTL_MS) {
+    return null;
+  }
+  if (failedAt) failCache.delete(key);
 
   // 3. Remote fetch — dedupe concurrent requests for the same URL
   const existing = inflight.get(key);
@@ -419,8 +431,14 @@ export async function resolveImage(rawUrl) {
       };
       writeDiskCache(key, buf, contentType);
       memSet(key, entry);
+      failCache.delete(key);
       return entry;
     } catch (err) {
+      if (failCache.size >= FAIL_CACHE_MAX) {
+        const oldest = failCache.keys().next().value;
+        if (oldest !== undefined) failCache.delete(oldest);
+      }
+      failCache.set(key, Date.now());
       console.warn(`[img-proxy] failed ${rawUrl.slice(0, 120)} → ${err.message}`);
       return null;
     } finally {
