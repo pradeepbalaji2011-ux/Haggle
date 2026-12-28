@@ -12,8 +12,11 @@
  * 7. Profile loading via verifySessionToken / /api/me
  */
 
-import test from 'node:test';
+import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import {
@@ -26,7 +29,8 @@ import {
   removeWishlistItem,
   getPriceAlerts,
   setPriceAlert,
-  removePriceAlert
+  removePriceAlert,
+  setUsersFileForTests
 } from '../server/users.js';
 import {
   checkLoginRateLimit,
@@ -35,6 +39,21 @@ import {
   verifySessionToken,
   JWT_SECRET
 } from '../server/auth.js';
+
+let tmpUsersDir = null;
+
+before(() => {
+  tmpUsersDir = fs.mkdtempSync(path.join(os.tmpdir(), 'haggle-auth-test-'));
+  setUsersFileForTests(path.join(tmpUsersDir, 'users.json'));
+});
+
+after(() => {
+  setUsersFileForTests(null);
+  if (tmpUsersDir) {
+    fs.rmSync(tmpUsersDir, { recursive: true, force: true });
+    tmpUsersDir = null;
+  }
+});
 
 test('Email normalization: trims whitespace and converts to lowercase', () => {
   assert.equal(normalizeEmail('  Aakash.Sharma@Gmail.COM  '), 'aakash.sharma@gmail.com');

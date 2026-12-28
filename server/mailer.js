@@ -21,6 +21,12 @@ function getWebhookSecret() {
   return (process.env.MAIL_WEBHOOK_SECRET || '').trim();
 }
 
+function getResendConfig() {
+  const apiKey = (process.env.RESEND_API_KEY || '').trim();
+  const from = (process.env.RESEND_FROM || '').trim() || 'Haggle <onboarding@resend.dev>';
+  return { apiKey, from };
+}
+
 function sanitizeEmailHeader(value = '', maxLen = 200) {
   return String(value || '')
     .replace(/[\r\n\x00-\x1f\x7f]+/g, ' ')
@@ -53,13 +59,16 @@ function recordEmailStatus(channel, success, errorReason = null) {
 
 export function getMailerStatus() {
   const { user, pass } = getSmtpCredentials();
+  const { apiKey } = getResendConfig();
   const hasWebhook = Boolean(getWebhookUrl());
+  const hasResend = Boolean(apiKey);
   const hasSmtp = Boolean(user && pass);
   return {
-    configured: hasWebhook || hasSmtp,
+    configured: hasWebhook || hasResend || hasSmtp,
     channels: {
       webhook: hasWebhook,
       webhookHasSecret: hasWebhook && Boolean(getWebhookSecret()),
+      resend: hasResend,
       smtp: hasSmtp
     },
     ...lastEmailStatus
@@ -109,7 +118,8 @@ function htmlToPlainText(html = '') {
  */
 export function isMailerConfigured() {
   const { user, pass } = getSmtpCredentials();
-  return Boolean(getWebhookUrl() || (user && pass));
+  const { apiKey } = getResendConfig();
+  return Boolean(getWebhookUrl() || apiKey || (user && pass));
 }
 
 /**
@@ -255,9 +265,54 @@ async function sendViaSmtp(to, subject, html, text, options = {}) {
 }
 
 /**
+ * Sends email via Resend HTTPS API (Port 443 — works reliably on Render Free tier)
+ */
+async function sendViaResend(to, subject, html, text) {
+  const { apiKey, from } = getResendConfig();
+  if (!apiKey) return false;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        from,
+        to: [to],
+        subject,
+        html,
+        text: text || htmlToPlainText(html)
+      }),
+      signal: controller.signal
+    });
+    if (res.ok) {
+      console.info(`[mailer] ✓ Email delivered via Resend HTTPS API — "${subject}"`);
+      recordEmailStatus('resend', true);
+      return true;
+    }
+    const errText = await res.text().catch(() => '');
+    const reason = errText ? `resend_http_${res.status}` : `resend_http_${res.status}`;
+    console.warn(`[mailer] Resend API returned HTTP ${res.status}: ${errText.slice(0, 180)}`);
+    recordEmailStatus('resend', false, reason);
+    return false;
+  } catch (err) {
+    const isTimeout = err?.name === 'AbortError';
+    console.warn(`[mailer] Resend API failed (${err.message})`);
+    recordEmailStatus('resend', false, isTimeout ? 'resend_timeout' : 'resend_network_error');
+    return false;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+/**
  * Public Dispatch Function
- * Automatically tries HTTPS Webhook first, then falls back to direct SMTP.
- * Never throws — returns true if sent, false if both channels failed.
+ * Automatically tries HTTPS Webhook -> Resend HTTPS API -> direct SMTP.
+ * Never throws — returns true if sent, false if all channels failed.
  *
  * @param {string} to
  * @param {string} subject
@@ -281,7 +336,13 @@ export async function sendMail(to, subject, html, text = '', options = {}) {
     if (webhookSuccess) return true;
   }
 
-  // 2. Fallback to direct SMTP (Port 587)
+  // 2. Try Resend HTTPS API (Port 443 — always open) if configured
+  if (getResendConfig().apiKey) {
+    const resendSuccess = await sendViaResend(safeTo, safeSubject, html, plainText);
+    if (resendSuccess) return true;
+  }
+
+  // 3. Fallback to direct SMTP (Port 587 / 465)
   const smtpSuccess = await sendViaSmtp(safeTo, safeSubject, html, plainText, options);
   if (smtpSuccess) return true;
 
@@ -298,9 +359,13 @@ export async function verifyMailerConnection() {
     console.log('[mailer] Email service configured via HTTPS Webhook (GMAIL_WEBHOOK_URL set)');
     return true;
   }
+  if (getResendConfig().apiKey) {
+    console.log('[mailer] Email service configured via Resend HTTPS API (RESEND_API_KEY set)');
+    return true;
+  }
   const { user, pass } = getSmtpCredentials();
   if (!user || !pass) {
-    console.warn('[mailer] Notice: Neither GMAIL_WEBHOOK_URL nor EMAIL_PASS is configured. Email delivery will be skipped.');
+    console.warn('[mailer] Notice: Neither GMAIL_WEBHOOK_URL, RESEND_API_KEY, nor EMAIL_PASS is configured. Email delivery will be skipped.');
     return false;
   }
   const transporter = getTransporter();

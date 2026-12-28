@@ -11,7 +11,7 @@ import alertsRouter from './routes/alerts.js';
 import chatRouter from './routes/chat.js';
 import ttsRouter from './routes/tts.js';
 import imagesRouter from './routes/images.js';
-import { getFeaturedProducts } from './featured.js';
+import { getFeaturedProducts, getCrossStoreDealsPayload } from './featured.js';
 import { getScrapersHealth } from './providers/html-scraper.js';
 import { getHybridProviderStatus, searchPlatformProducts } from './providers/hybrid.js';
 import { TOP_PLATFORMS } from './platforms.js';
@@ -22,7 +22,7 @@ import { isMailerConfigured, getMailerStatus } from './mailer.js';
 import { getPriceHistoryStats, hydratePriceHistoryFromRemote } from './db.js';
 import { getCatalogStats, upsertCatalogProducts, hydrateCatalogFromRemote } from './catalog.js';
 import { startAutoRefreshScheduler, getRefreshStatus } from './refresh-queue.js';
-import { resolveSiteOrigin, buildRobotsTxt, buildSitemapXml } from './seo.js';
+import { resolveSiteOrigin, buildRobotsTxt, buildSitemapXml, isAlternateHostRequest, buildInitialRouteHtml, injectSeoHead } from './seo.js';
 import { applyAffiliateTag, resolveApprovedOutboundUrl, recordOutboundClick, getAffiliateStatus } from './affiliate.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -313,8 +313,9 @@ app.get('/sitemap.xml', (req, res) => {
   res.send(buildSitemapXml(resolveSiteOrigin(req), TOP_PLATFORMS));
 });
 
-// Static files & frontend SPA fallback
+// Static files & frontend SPA fallback (index: false so index.html gets absolute SEO tags)
 app.use(express.static(path.join(__dirname, '../public'), {
+  index: false,
   setHeaders: (res, filePath) => {
     if (/\.m?js$/i.test(filePath)) {
       res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
@@ -332,9 +333,43 @@ app.use(express.static(path.join(__dirname, '../public'), {
     }
   }
 }));
-app.get('*', (_req, res) => {
+const indexHtmlPath = path.join(__dirname, '../public/index.html');
+let cachedIndexHtml = null;
+function loadIndexHtml() {
+  if (process.env.NODE_ENV === 'production' && cachedIndexHtml) return cachedIndexHtml;
+  const raw = fs.readFileSync(indexHtmlPath, 'utf8');
+  if (process.env.NODE_ENV === 'production') cachedIndexHtml = raw;
+  return raw;
+}
+app.get('*', (req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.sendFile(path.join(__dirname, '../public/index.html'));
+  res.setHeader('Cache-Control', 'no-cache');
+  try {
+    const cleanPath = String(req.path || '/').replace(/\/+$/, '') || '/';
+    let dealsPayload = null;
+    if (cleanPath === '/deals') {
+      try {
+        dealsPayload = getCrossStoreDealsPayload();
+      } catch {
+        dealsPayload = null;
+      }
+    }
+    const initialContentHtml = buildInitialRouteHtml({
+      reqPath: cleanPath,
+      dealsPayload,
+      platforms: TOP_PLATFORMS
+    });
+    const html = injectSeoHead(loadIndexHtml(), {
+      origin: resolveSiteOrigin(req),
+      reqPath: cleanPath,
+      isAlternateHost: isAlternateHostRequest(req),
+      initialContentHtml,
+      platforms: TOP_PLATFORMS
+    });
+    res.send(html);
+  } catch {
+    res.sendFile(indexHtmlPath);
+  }
 });
 
 // Global error handler (prevents leaking stack traces on malformed JSON or unexpected errors)

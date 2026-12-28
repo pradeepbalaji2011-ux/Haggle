@@ -234,3 +234,68 @@ test('Users persistence: supports optional AES-256-GCM encryption at rest and re
     fs.rmSync(tmp2.dir, { recursive: true, force: true });
   }
 });
+
+test('Users persistence: strips quotes around Upstash env vars and never overwrites un-hydrated Redis on transient failure', async () => {
+  const tmp = createTempUsersPath();
+  const redis = createFakeRedis();
+  let simulateOutage = true;
+
+  const existingUser = {
+    id: 'u_existing_1',
+    name: 'Pradeep',
+    email: 'existing@example.com',
+    passwordHash: '$2a$10$7EqJtq98hPqEX7fNZaFWoOhiMbxC2/gIer3i2.f4Lh5gQ.Pquf6uG',
+    tokenVersion: 0,
+    wishlist: [],
+    priceAlerts: [],
+    createdAt: '2026-12-27T10:00:00.000Z',
+    updatedAt: '2026-12-27T10:00:00.000Z'
+  };
+  redis.store.set('haggle:users:guard', JSON.stringify([existingUser]));
+
+  const flakyFetch = async (url, opts) => {
+    assert.equal(url, 'https://example-upstash.test');
+    assert.equal(opts.headers.Authorization, 'Bearer quoted-token-999');
+    if (simulateOutage) {
+      return { ok: false, status: 503, json: async () => ({ error: 'temporary outage' }) };
+    }
+    return redis.fetchFn(url, opts);
+  };
+
+  try {
+    setUsersFileForTests(tmp.file);
+    setUsersRemoteConfigForTests({
+      url: '  "https://example-upstash.test/"  ',
+      token: '  "quoted-token-999"  ',
+      key: 'haggle:users:guard',
+      fetchFn: flakyFetch
+    });
+
+    // Startup hydration fails during transient outage
+    const hydFail = await hydrateUsersFromRemote();
+    assert.equal(hydFail.ok, false);
+    assert.equal(getAllUsers().length, 0);
+
+    // Local signup during outage MUST NOT overwrite existing remote user in Redis
+    await createNewUser({ name: 'NewUser', email: 'new@example.com', passwordHash: 'hash2' });
+    await flushUsersRemotePush();
+    const stillInRedis = JSON.parse(redis.store.get('haggle:users:guard'));
+    assert.equal(stillInRedis.length, 1);
+    assert.equal(stillInRedis[0].email, 'existing@example.com');
+
+    // Once Redis recovers, next push hydrates & merges BOTH users safely
+    simulateOutage = false;
+    await flushUsersRemotePush(); // flush queue check
+    const hydOk = await hydrateUsersFromRemote();
+    assert.equal(hydOk.ok, true);
+    const mergedInRedis = JSON.parse(redis.store.get('haggle:users:guard'));
+    assert.equal(mergedInRedis.length, 2);
+    assert.ok(mergedInRedis.some(u => u.email === 'existing@example.com'));
+    assert.ok(mergedInRedis.some(u => u.email === 'new@example.com'));
+  } finally {
+    setUsersRemoteConfigForTests(null);
+    setUsersFileForTests(null);
+    fs.rmSync(tmp.dir, { recursive: true, force: true });
+  }
+});
+

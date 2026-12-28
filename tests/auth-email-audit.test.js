@@ -203,3 +203,59 @@ test('Email diagnostics: detects Apps Script HTML redirect and accepts { success
     if (prevPass !== undefined) process.env.EMAIL_PASS = prevPass; else delete process.env.EMAIL_PASS;
   }
 });
+
+test('Email & persistence status: supports Resend HTTPS channel and exposes safe non-secret status', async () => {
+  const { getMailerStatus, isMailerConfigured } = await import('../server/mailer.js');
+  const prevUrl = process.env.GMAIL_WEBHOOK_URL;
+  const prevResend = process.env.RESEND_API_KEY;
+  const prevUser = process.env.EMAIL_USER;
+  const prevPass = process.env.EMAIL_PASS;
+  const prevFetch = globalThis.fetch;
+
+  const { server, baseUrl } = await startTestApp();
+  try {
+    delete process.env.GMAIL_WEBHOOK_URL;
+    delete process.env.EMAIL_USER;
+    delete process.env.EMAIL_PASS;
+    delete process.env.RESEND_API_KEY;
+
+    // Unconfigured state
+    assert.equal(isMailerConfigured(), false);
+    const rUnconf = await fetch(`${baseUrl}/api/auth/email-status`);
+    assert.equal(rUnconf.status, 200);
+    assert.equal(rUnconf.headers.get('cache-control'), 'no-store');
+    const stUnconf = await rUnconf.json();
+    assert.equal(stUnconf.emailConfigured, false);
+    assert.deepEqual(stUnconf.channels, { webhook: false, resend: false, smtp: false });
+    assert.ok(typeof stUnconf.remotePersistenceConfigured === 'boolean');
+    assert.equal(stUnconf.apiKey, undefined);
+
+    // Resend HTTPS API configured
+    process.env.RESEND_API_KEY = 're_test_placeholder_key';
+    assert.equal(isMailerConfigured(), true);
+    assert.equal(getMailerStatus().channels.resend, true);
+
+    globalThis.fetch = async (url, init) => {
+      assert.equal(url, 'https://api.resend.com/emails');
+      assert.equal(init.headers.Authorization, 'Bearer re_test_placeholder_key');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 'msg_123' })
+      };
+    };
+    assert.equal(await sendMail('shopper@example.com', 'OTP', '<p>654321</p>'), true);
+    const stSent = getMailerStatus();
+    assert.equal(stSent.lastSuccess, true);
+    assert.equal(stSent.lastChannel, 'resend');
+    assert.equal(stSent.lastErrorReason, null);
+  } finally {
+    server.close();
+    globalThis.fetch = prevFetch;
+    if (prevUrl !== undefined) process.env.GMAIL_WEBHOOK_URL = prevUrl; else delete process.env.GMAIL_WEBHOOK_URL;
+    if (prevResend !== undefined) process.env.RESEND_API_KEY = prevResend; else delete process.env.RESEND_API_KEY;
+    if (prevUser !== undefined) process.env.EMAIL_USER = prevUser; else delete process.env.EMAIL_USER;
+    if (prevPass !== undefined) process.env.EMAIL_PASS = prevPass; else delete process.env.EMAIL_PASS;
+  }
+});
+

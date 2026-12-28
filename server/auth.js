@@ -42,7 +42,9 @@ import {
   storeWaLoginOtp,
   incrementWaLoginOtpAttempts,
   clearWaLoginOtp,
-  flushUsersRemotePush
+  flushUsersRemotePush,
+  ensureUsersHydrated,
+  getUsersPersistenceStatus
 } from './users.js';
 import {
   sendMail,
@@ -340,6 +342,7 @@ router.post('/register', registerRateLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Password must contain at least one letter and one number.' });
     }
 
+    await ensureUsersHydrated().catch(() => {});
     const existingUser = await getUserByEmail(cleanEmail);
     if (existingUser) {
       return res.status(400).json({ error: 'An account with this email already exists. Please log in.' });
@@ -416,7 +419,8 @@ router.post('/login', async (req, res) => {
       return res.status(429).json({ error: 'Too many failed login attempts for this account. Please try again later.' });
     }
 
-    // 2. Lookup user by normalized email
+    // 2. Ensure remote user store finished hydrating, then lookup user by normalized email
+    await ensureUsersHydrated().catch(() => {});
     const user = await getUserByEmail(cleanEmail);
 
     // 3. Constant-time password check (uses dummy hash if user does not exist to prevent timing attacks)
@@ -665,6 +669,7 @@ router.post('/forgot-password', otpRateLimiter, async (req, res) => {
     }
     recordOtpCooldown(cleanEmail, now);
 
+    await ensureUsersHydrated().catch(() => {});
     const user = await getUserByEmail(cleanEmail);
     if (!user) {
       // Return generic response — don't reveal if email exists
@@ -679,12 +684,13 @@ router.post('/forgot-password', otpRateLimiter, async (req, res) => {
     const expiresAt = new Date(now + 10 * 60 * 1000).toISOString(); // 10 minutes
 
     storeOtpForUser(cleanEmail, otpHash, expiresAt);
+    await flushUsersRemotePush().catch(() => {});
 
-    // Dispatch email without leaking delivery status to prevent account enumeration
+    // Dispatch email without leaking account existence (failure reason is recorded in mailer status)
     sendMail(cleanEmail, 'Your Haggle password reset code', getOtpEmailHtml(otp), '', { urgent: true })
       .then(delivered => {
         if (!delivered) {
-          console.error('[auth] OTP email delivery failed. Check Gmail App Password / GMAIL_WEBHOOK_URL.');
+          console.error('[auth] OTP email delivery failed. Check GMAIL_WEBHOOK_URL, RESEND_API_KEY, or Gmail App Password.');
         }
       })
       .catch(() => {
@@ -830,6 +836,31 @@ router.get('/whatsapp-status', (_req, res) => {
     configured: isWhatsAppGatewayConfigured(),
     provider: hasMeta ? 'meta-cloud-api' : (hasCallMeBot ? 'callmebot' : (whatsappSenderOverride ? 'test-override' : 'none')),
     templateMode: hasMeta && hasTemplate
+  });
+});
+
+/**
+ * GET /api/auth/email-status
+ * Safe non-secret health check for Sign-In & Forgot-Password UI.
+ * Never exposes credentials, recipient emails, or account existence.
+ */
+router.get('/email-status', (_req, res) => {
+  const mailer = getMailerStatus();
+  const persistence = getUsersPersistenceStatus();
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    emailConfigured: Boolean(mailer.configured),
+    channels: {
+      webhook: Boolean(mailer.channels?.webhook),
+      resend: Boolean(mailer.channels?.resend),
+      smtp: Boolean(mailer.channels?.smtp)
+    },
+    lastSuccess: mailer.lastSuccess,
+    lastErrorReason: mailer.lastErrorReason || null,
+    persistenceMode: persistence.mode,
+    remotePersistenceConfigured: Boolean(persistence.remoteConfigured),
+    remoteLastSyncedAt: persistence.remoteLastSyncedAt || null,
+    remoteLastError: persistence.remoteLastError || null
   });
 });
 
@@ -1164,7 +1195,7 @@ router.post('/forgot-password-whatsapp', otpRateLimiter, async (req, res) => {
  * POST /api/auth/verify-otp
  * Validates OTP against hash + expiry. Returns a short-lived single-use reset token.
  */
-router.post('/verify-otp', otpRateLimiter, async (req, res) => {
+router.post('/verify-otp', otpVerifyRateLimiter, async (req, res) => {
   try {
     const { email, otp } = req.body || {};
     if (typeof email !== 'string' || typeof otp !== 'string') {
@@ -1182,6 +1213,7 @@ router.post('/verify-otp', otpRateLimiter, async (req, res) => {
     const user = await getUserByEmail(cleanEmail);
 
     if (!user || !user.otpHash || !user.otpExpiry) {
+      await bcrypt.compare(cleanOtp, '$2a$10$7EqJtq98hPqEX7fNZaFWoOhiMbxC2/gIer3i2.f4Lh5gQ.Pquf6uG');
       return res.status(400).json({ error: 'Invalid or expired OTP. Please request a new one.' });
     }
 
@@ -1212,6 +1244,7 @@ router.post('/verify-otp', otpRateLimiter, async (req, res) => {
     const resetTokenExpiry = new Date(Date.now() + 10 * 60 * 1000).toISOString(); // 10 min
 
     storeResetToken(cleanEmail, resetToken, resetTokenExpiry);
+    await flushUsersRemotePush().catch(() => {});
 
     return res.json({ success: true, resetToken });
   } catch (err) {
@@ -1224,7 +1257,7 @@ router.post('/verify-otp', otpRateLimiter, async (req, res) => {
  * POST /api/auth/reset-password
  * Accepts a valid reset token + new password, updates password, sends confirmation email.
  */
-router.post('/reset-password', otpRateLimiter, async (req, res) => {
+router.post('/reset-password', otpVerifyRateLimiter, async (req, res) => {
   try {
     const { resetToken, newPassword, confirmPassword } = req.body || {};
 

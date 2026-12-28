@@ -86,31 +86,40 @@ describe('Group 2 - Data Integrity Tests', () => {
   });
 
   it('checkAndSendPriceAlerts triggers email when live price <= targetPrice', async () => {
-    const { createNewUser, setPriceAlert } = await import('../server/users.js');
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const { createNewUser, setPriceAlert, setUsersFileForTests } = await import('../server/users.js');
     const { checkAndSendPriceAlerts } = await import('../server/chatbot/scheduler.js');
-    const uniqueName = `AuditAlertPhone_${Date.now()}`;
-    const user = await createNewUser({
-      name: 'Alert Tester',
-      email: `alert_${Date.now()}@example.com`,
-      passwordHash: 'hash'
-    });
-    await setPriceAlert(user.id, { productId: `a_${Date.now()}`, name: uniqueName, targetPrice: 50000 });
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'haggle-g2-alert-'));
+    setUsersFileForTests(path.join(tmpDir, 'users.json'));
+    try {
+      const uniqueName = `AuditAlertPhone_${Date.now()}`;
+      const user = await createNewUser({
+        name: 'Alert Tester',
+        email: `alert_${Date.now()}@example.com`,
+        passwordHash: 'hash'
+      });
+      await setPriceAlert(user.id, { productId: `a_${Date.now()}`, name: uniqueName, targetPrice: 50000 });
 
-    const sentEmails = [];
-    const mockFetch = async (q) => q === uniqueName
-      ? { products: [{ name: uniqueName, price: 48000, store: 'Flipkart', buyUrl: 'https://www.flipkart.com/p/1' }] }
-      : { products: [] };
-    const mockSend = async (to, subject, html) => {
-      sentEmails.push({ to, subject, html });
-      return true;
-    };
+      const sentEmails = [];
+      const mockFetch = async (q) => q === uniqueName
+        ? { products: [{ name: uniqueName, price: 48000, store: 'Flipkart', buyUrl: 'https://www.flipkart.com/p/1' }] }
+        : { products: [] };
+      const mockSend = async (to, subject, html) => {
+        sentEmails.push({ to, subject, html });
+        return true;
+      };
 
-    const count1 = await checkAndSendPriceAlerts(mockFetch, mockSend, Infinity);
-    assert.ok(count1 >= 1, 'Should send at least 1 price drop alert');
-    assert.ok(sentEmails.some(m => m.to === user.email && m.subject.includes(uniqueName)));
+      const count1 = await checkAndSendPriceAlerts(mockFetch, mockSend, Infinity);
+      assert.ok(count1 >= 1, 'Should send at least 1 price drop alert');
+      assert.ok(sentEmails.some(m => m.to === user.email && m.subject.includes(uniqueName)));
 
-    // Second run immediately after should respect 24h cooldown and not resend
-    const count2 = await checkAndSendPriceAlerts(mockFetch, mockSend, Infinity);
-    assert.strictEqual(count2, 0, 'Cooldown should prevent duplicate alert email');
+      // Second run immediately after should respect 24h cooldown and not resend
+      const count2 = await checkAndSendPriceAlerts(mockFetch, mockSend, Infinity);
+      assert.strictEqual(count2, 0, 'Cooldown should prevent duplicate alert email');
+    } finally {
+      setUsersFileForTests(null);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

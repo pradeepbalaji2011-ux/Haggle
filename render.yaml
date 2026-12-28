@@ -39,6 +39,10 @@ services:
         sync: false
       - key: MAIL_WEBHOOK_SECRET
         sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM
+        sync: false
       - key: AMAZON_AFFILIATE_TAG
         sync: false
       - key: FLIPKART_AFFILIATE_TAG

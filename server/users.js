@@ -24,7 +24,17 @@ let remotePushQueue = Promise.resolve();
 let remotePendingSnapshot = null;
 let remotePushTimer = null;
 let remoteWarned = false;
+let remoteHydratedOk = false;
+let remoteHydrateInFlight = null;
 const REMOTE_PUSH_DEBOUNCE_MS = 250;
+
+function stripWrappingQuotes(value) {
+  const s = String(value || '').trim();
+  if (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
 
 export function setUsersFileForTests(customPath) {
   if (remotePushTimer) {
@@ -35,6 +45,8 @@ export function setUsersFileForTests(customPath) {
   remoteLastSyncedAt = null;
   remoteLastError = null;
   remoteWarned = false;
+  remoteHydratedOk = false;
+  remoteHydrateInFlight = null;
   usersFilePath = customPath || path.join(DATA_DIR, 'users.json');
 }
 
@@ -43,6 +55,8 @@ export function setUsersRemoteConfigForTests(cfg) {
   remoteLastSyncedAt = null;
   remoteLastError = null;
   remoteWarned = false;
+  remoteHydratedOk = false;
+  remoteHydrateInFlight = null;
 }
 
 function getRemoteConfig() {
@@ -53,13 +67,13 @@ function getRemoteConfig() {
     encryptionKey: process.env.USERS_ENCRYPTION_KEY || '',
     fetchFn: globalThis.fetch
   };
-  const rawUrl = String(source.url || '').trim().replace(/\/+$/, '');
-  const token = String(source.token || '').trim();
-  const key = String(source.key || 'haggle:users:v1')
+  const rawUrl = stripWrappingQuotes(source.url).replace(/\/+$/, '');
+  const token = stripWrappingQuotes(source.token);
+  const key = stripWrappingQuotes(source.key || 'haggle:users:v1')
     .replace(/[\u0000-\u001F\u007F]/g, '')
     .trim()
     .slice(0, 120) || 'haggle:users:v1';
-  const rawEncKey = String(source.encryptionKey || '').trim();
+  const rawEncKey = stripWrappingQuotes(source.encryptionKey);
   const encryptionKey = rawEncKey.length >= 16
     ? crypto.createHash('sha256').update(rawEncKey).digest()
     : null;
@@ -165,6 +179,9 @@ function sanitizeUserRecord(raw) {
           name: clampString(item.name || item.title, 240, 'Product'),
           currentPrice: item.currentPrice != null && Number.isFinite(Number(item.currentPrice)) ? Number(item.currentPrice) : null,
           targetPrice: target,
+          baselinePrice: item.baselinePrice != null && Number.isFinite(Number(item.baselinePrice)) ? Number(item.baselinePrice) : null,
+          dropPercent: item.dropPercent != null && Number.isFinite(Number(item.dropPercent)) ? Number(item.dropPercent) : null,
+          alertMode: item.alertMode === 'percent' ? 'percent' : 'target',
           store: clampString(item.store, 80, 'Retailer'),
           image: sanitizeHttpUrl(item.image),
           buyUrl: sanitizeHttpUrl(item.buyUrl),
@@ -220,12 +237,22 @@ function sanitizeUserRecord(raw) {
   };
 }
 
-function pushUsersSnapshotToRemote(jsonStr) {
+function pushUsersSnapshotToRemote(jsonStr, { skipHydrateGuard = false } = {}) {
   const remote = getRemoteConfig();
   if (!remote) return Promise.resolve(false);
 
   remotePushQueue = remotePushQueue.then(async () => {
     try {
+      // Never overwrite Upstash Redis with a partial local snapshot if we haven't successfully read it yet
+      if (!skipHydrateGuard && !remoteHydratedOk) {
+        const hyd = await hydrateUsersFromRemote({ skipPushBack: true });
+        if (!hyd.ok) {
+          return false;
+        }
+        // Re-read merged local snapshot so remote users are preserved alongside local changes
+        jsonStr = JSON.stringify(getAllUsers());
+      }
+
       const payload = encodeSnapshotPayload(jsonStr, remote.encryptionKey);
       const res = await remote.fetchFn(remote.url, {
         method: 'POST',
@@ -241,6 +268,15 @@ function pushUsersSnapshotToRemote(jsonStr) {
         if (!remoteWarned) {
           remoteWarned = true;
           console.warn(`[users.js] Remote users snapshot push returned HTTP ${res.status}.`);
+        }
+        return false;
+      }
+      const resBody = typeof res.json === 'function' ? await res.json().catch(() => null) : null;
+      if (resBody && resBody.error) {
+        remoteLastError = 'redis_error';
+        if (!remoteWarned) {
+          remoteWarned = true;
+          console.warn('[users.js] Remote users snapshot push returned an error response.');
         }
         return false;
       }
@@ -299,10 +335,20 @@ export function getUsersPersistenceStatus() {
 }
 
 /**
- * Hydrates user accounts, wishlists, and price alerts from Upstash Redis on startup.
+ * Hydrates user accounts, wishlists, and price alerts from Upstash Redis on startup
+ * (and lazily retries on auth requests if startup hydration hit a transient failure).
  * Merges per user by updatedAt so newer edits (including deletions & alert cooldowns) win.
  */
-export async function hydrateUsersFromRemote() {
+export async function ensureUsersHydrated() {
+  if (remoteHydratedOk || !getRemoteConfig()) return { ok: remoteHydratedOk, skipped: true };
+  if (remoteHydrateInFlight) return remoteHydrateInFlight;
+  remoteHydrateInFlight = hydrateUsersFromRemote().finally(() => {
+    remoteHydrateInFlight = null;
+  });
+  return remoteHydrateInFlight;
+}
+
+export async function hydrateUsersFromRemote({ skipPushBack = false } = {}) {
   const remote = getRemoteConfig();
   if (!remote) return { ok: false, configured: false, added: 0, updated: 0 };
 
@@ -323,15 +369,21 @@ export async function hydrateUsersFromRemote() {
       return { ok: false, configured: true, error: `HTTP ${res.status}`, added: 0, updated: 0 };
     }
     const payload = await res.json().catch(() => null);
+    if (payload && payload.error) {
+      remoteLastError = 'redis_error';
+      console.warn('[users.js] Remote users hydrate returned an error response.');
+      return { ok: false, configured: true, error: 'Remote users store returned an error', added: 0, updated: 0 };
+    }
     const rawStr = payload && typeof payload.result === 'string' ? payload.result : null;
 
     if (!rawStr) {
+      remoteHydratedOk = true;
       remoteLastSyncedAt = new Date().toISOString();
       remoteLastError = null;
-      if (localUsers.length > 0) {
-        await pushUsersSnapshotToRemote(JSON.stringify(localUsers));
+      if (!skipPushBack && localUsers.length > 0) {
+        await pushUsersSnapshotToRemote(JSON.stringify(localUsers), { skipHydrateGuard: true });
       }
-      return { ok: true, configured: true, added: 0, updated: 0, seededRemote: localUsers.length > 0 };
+      return { ok: true, configured: true, added: 0, updated: 0, seededRemote: !skipPushBack && localUsers.length > 0 };
     }
 
     const remoteRows = decodeSnapshotPayload(rawStr, remote.encryptionKey);
@@ -374,20 +426,20 @@ export async function hydrateUsersFromRemote() {
       }
     }
 
-    if (localUsers.length > remoteRows.length) {
+    const merged = Array.from(byKey.values());
+    if (merged.length > remoteRows.length) {
       shouldPushBack = true;
     }
-
-    const merged = Array.from(byKey.values());
     if (added > 0 || updated > 0) {
       saveAllUsers(merged, { skipRemoteSync: true });
       console.info(`[users.js] Hydrated ${added} new and ${updated} updated user record(s) from remote store.`);
     }
 
+    remoteHydratedOk = true;
     remoteLastSyncedAt = new Date().toISOString();
     remoteLastError = null;
-    if (shouldPushBack) {
-      await pushUsersSnapshotToRemote(JSON.stringify(merged));
+    if (!skipPushBack && shouldPushBack) {
+      await pushUsersSnapshotToRemote(JSON.stringify(merged), { skipHydrateGuard: true });
     }
 
     return { ok: true, configured: true, added, updated, total: merged.length };

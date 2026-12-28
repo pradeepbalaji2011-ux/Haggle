@@ -7,11 +7,12 @@
  * 3. Unhappy path scenarios (XSS strings, malicious URI schemes, brute-force rate-limiting, DB corruption recovery)
  */
 
-import test, { describe } from 'node:test';
+import test, { describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, unlinkSync, mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -34,7 +35,8 @@ import {
   createNewUser,
   getUserByEmail,
   getAllUsers,
-  saveAllUsers
+  saveAllUsers,
+  setUsersFileForTests
 } from '../server/users.js';
 import {
   validateAndCleanBuyUrl,
@@ -42,8 +44,22 @@ import {
 } from '../server/links.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, '../data');
-const USERS_FILE = path.join(DATA_DIR, 'users.json');
+let tmpUsersDir = null;
+let USERS_FILE = '';
+
+before(() => {
+  tmpUsersDir = mkdtempSync(path.join(os.tmpdir(), 'haggle-qa-sec-'));
+  USERS_FILE = path.join(tmpUsersDir, 'users.json');
+  setUsersFileForTests(USERS_FILE);
+});
+
+after(() => {
+  setUsersFileForTests(null);
+  if (tmpUsersDir) {
+    rmSync(tmpUsersDir, { recursive: true, force: true });
+    tmpUsersDir = null;
+  }
+});
 
 // ============================================================================
 // 1. EXACT ORIGINAL BUG EDGE CASES

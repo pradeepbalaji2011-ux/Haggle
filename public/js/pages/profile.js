@@ -185,20 +185,30 @@ function renderAuthForm(container) {
                 />
                 <button type="button" id="togglePasswordVisibility" class="password-toggle-btn" aria-label="Show password" title="Show or hide password">${PROFILE_ICONS.eye}</button>
               </div>
-              <span id="signupPasswordHint" class="field-hint" style="display:none;">Use at least 8 characters with a letter and a number.</span>
+              <span id="passwordCapsHint" class="field-hint" style="display:none; color:#d97706; font-weight:600;">Caps Lock is on.</span>
+              <span id="passwordSpaceHint" class="field-hint" style="display:none; color:#d97706;">Note: Your password starts or ends with a space.</span>
+              <div id="signupPasswordHint" style="display:none; margin-top:6px;">
+                <div style="height:4px; border-radius:4px; background:var(--border, #e2e8f0); overflow:hidden;">
+                  <div id="signupStrengthFill" style="height:100%; width:0%; transition:width 0.25s, background 0.25s;"></div>
+                </div>
+                <span id="signupStrengthText" class="field-hint" style="display:block; margin-top:4px;">Use at least 8 characters with a letter and a number.</span>
+              </div>
               <div id="forgotPasswordRow" style="text-align:right; margin-top:4px;">
-                <a href="/forgot-password.html" style="font-size:0.8rem; color:#059669; text-decoration:none; font-weight:600;">Forgot password?</a>
+                <a id="forgotPasswordLink" href="/forgot-password.html" style="font-size:0.8rem; color:var(--hg-accent, #0F52BA); text-decoration:none; font-weight:600;">Forgot password?</a>
               </div>
             </div>
 
             <div id="authConfirmPasswordGroup" class="form-group" style="display: none;">
               <label for="authConfirmPassword">Confirm Password</label>
-              <input
-                type="password"
-                id="authConfirmPassword"
-                placeholder="Re-enter your password"
-                autocomplete="new-password"
-              />
+              <div class="password-input-wrap">
+                <input
+                  type="password"
+                  id="authConfirmPassword"
+                  placeholder="Re-enter your password"
+                  autocomplete="new-password"
+                />
+                <button type="button" id="toggleConfirmPasswordVisibility" class="password-toggle-btn" aria-label="Show confirm password" title="Show or hide password">${PROFILE_ICONS.eye}</button>
+              </div>
             </div>
 
             <button type="submit" id="authSubmitBtn" class="auth-submit-btn">
@@ -310,8 +320,8 @@ function renderAuthForm(container) {
     if (isSignUp) {
       tabSignUp?.classList.add('active');
       tabSignIn?.classList.remove('active');
-      if (nameGroup) nameGroup.style.display = 'block';
-      if (confirmGroup) confirmGroup.style.display = 'block';
+      if (nameGroup) nameGroup.style.display = 'flex';
+      if (confirmGroup) confirmGroup.style.display = 'flex';
       if (heading) heading.textContent = 'Create a Haggle Account';
       if (subtitle) subtitle.textContent = 'Sign up to sync your wishlist across devices and track lowest prices.';
       if (submitBtn) submitBtn.querySelector('span').textContent = 'Create Account';
@@ -320,7 +330,11 @@ function renderAuthForm(container) {
       if (waPanel) waPanel.style.display = 'none';
       if (waToggleBtn) waToggleBtn.setAttribute('aria-expanded', 'false');
       const pwdInput = container.querySelector('#authPassword');
-      if (pwdInput) pwdInput.setAttribute('autocomplete', 'new-password');
+      if (pwdInput) {
+        pwdInput.setAttribute('autocomplete', 'new-password');
+        pwdInput.type = 'password';
+      }
+      if (confirmInput) confirmInput.type = 'password';
       const hint = container.querySelector('#signupPasswordHint');
       if (hint) hint.style.display = 'block';
     } else {
@@ -328,35 +342,117 @@ function renderAuthForm(container) {
       tabSignUp?.classList.remove('active');
       if (nameGroup) nameGroup.style.display = 'none';
       if (confirmGroup) confirmGroup.style.display = 'none';
-      if (confirmInput) confirmInput.value = '';
+      if (confirmInput) {
+        confirmInput.value = '';
+        confirmInput.type = 'password';
+      }
       if (heading) heading.textContent = 'Welcome Back to Haggle';
       if (subtitle) subtitle.textContent = 'Sign in to access your profile, saved wishlist, and price tracking alerts.';
       if (submitBtn) submitBtn.querySelector('span').textContent = 'Sign In';
       if (forgotRow) forgotRow.style.display = 'block';
       if (otherWays) otherWays.style.display = 'block';
       const pwdInput = container.querySelector('#authPassword');
-      if (pwdInput) pwdInput.setAttribute('autocomplete', 'current-password');
+      if (pwdInput) {
+        pwdInput.setAttribute('autocomplete', 'current-password');
+        pwdInput.type = 'password';
+      }
       const hint = container.querySelector('#signupPasswordHint');
       if (hint) hint.style.display = 'none';
+    }
+    container.querySelectorAll('[aria-invalid]').forEach(el => el.removeAttribute('aria-invalid'));
+    const eyeBtn = container.querySelector('#togglePasswordVisibility');
+    if (eyeBtn) {
+      eyeBtn.innerHTML = PROFILE_ICONS.eye;
+      eyeBtn.setAttribute('aria-label', 'Show password');
+    }
+    const eyeConfirmBtn = container.querySelector('#toggleConfirmPasswordVisibility');
+    if (eyeConfirmBtn) {
+      eyeConfirmBtn.innerHTML = PROFILE_ICONS.eye;
+      eyeConfirmBtn.setAttribute('aria-label', 'Show confirm password');
     }
   };
 
   tabSignIn?.addEventListener('click', () => setMode(false));
   tabSignUp?.addEventListener('click', () => setMode(true));
 
-  // Password visibility toggle
-  container.querySelector('#togglePasswordVisibility')?.addEventListener('click', (e) => {
-    e.preventDefault();
-    const pwdInput = container.querySelector('#authPassword');
-    if (!pwdInput) return;
-    const show = pwdInput.type === 'password';
-    pwdInput.type = show ? 'text' : 'password';
-    const btn = container.querySelector('#togglePasswordVisibility');
-    if (btn) {
-      btn.innerHTML = show ? PROFILE_ICONS.eyeOff : PROFILE_ICONS.eye;
-      btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  const emailInput = container.querySelector('#authEmail');
+  const pwdInputEl = container.querySelector('#authPassword');
+  const confirmInputEl = container.querySelector('#authConfirmPassword');
+  const forgotLink = container.querySelector('#forgotPasswordLink');
+  const capsHint = container.querySelector('#passwordCapsHint');
+  const spaceHint = container.querySelector('#passwordSpaceHint');
+
+  const syncForgotHref = () => {
+    if (!forgotLink) return;
+    const typed = (emailInput?.value || '').trim();
+    forgotLink.href = typed && typed.includes('@')
+      ? `/forgot-password.html?email=${encodeURIComponent(typed)}`
+      : '/forgot-password.html';
+  };
+  emailInput?.addEventListener('input', () => {
+    emailInput.removeAttribute('aria-invalid');
+    syncForgotHref();
+  });
+
+  // Caps Lock & accidental leading/trailing space hints (never mutates password)
+  const handleCapsLock = (ev) => {
+    if (!capsHint) return;
+    const isOn = typeof ev.getModifierState === 'function' && ev.getModifierState('CapsLock');
+    capsHint.style.display = isOn ? 'block' : 'none';
+  };
+  pwdInputEl?.addEventListener('keydown', handleCapsLock);
+  pwdInputEl?.addEventListener('keyup', handleCapsLock);
+  pwdInputEl?.addEventListener('blur', () => { if (capsHint) capsHint.style.display = 'none'; });
+  confirmInputEl?.addEventListener('keydown', handleCapsLock);
+  confirmInputEl?.addEventListener('keyup', handleCapsLock);
+
+  pwdInputEl?.addEventListener('input', () => {
+    pwdInputEl.removeAttribute('aria-invalid');
+    const val = pwdInputEl.value || '';
+    if (spaceHint) {
+      spaceHint.style.display = (val.length > 0 && (val.startsWith(' ') || val.endsWith(' '))) ? 'block' : 'none';
+    }
+    const fill = container.querySelector('#signupStrengthFill');
+    const text = container.querySelector('#signupStrengthText');
+    if (fill && text) {
+      let score = 0;
+      if (val.length >= 8) score++;
+      if (/[a-zA-Z]/.test(val)) score++;
+      if (/[0-9]/.test(val)) score++;
+      if (/[^a-zA-Z0-9]/.test(val)) score++;
+      if (val.length >= 12) score++;
+      const levels = [
+        { pct: 0, color: 'transparent', label: 'Use at least 8 characters with a letter and a number.' },
+        { pct: 25, color: '#ef4444', label: 'Weak — add more characters, a letter, and a number.' },
+        { pct: 45, color: '#f97316', label: 'Fair — keep going (8+ chars, letter & number).' },
+        { pct: 65, color: '#eab308', label: 'Good — meets requirements.' },
+        { pct: 85, color: '#22c55e', label: 'Strong password.' },
+        { pct: 100, color: '#059669', label: 'Very strong password.' }
+      ];
+      const lvl = levels[val ? Math.min(score, 5) : 0];
+      fill.style.width = `${lvl.pct}%`;
+      fill.style.background = lvl.color;
+      text.textContent = lvl.label;
+      text.style.color = val ? lvl.color : '';
     }
   });
+  confirmInputEl?.addEventListener('input', () => confirmInputEl.removeAttribute('aria-invalid'));
+
+  // Password visibility toggles
+  const wirePasswordToggle = (btnId, inputId, labelWord) => {
+    container.querySelector(btnId)?.addEventListener('click', (e) => {
+      e.preventDefault();
+      const input = container.querySelector(inputId);
+      const btn = container.querySelector(btnId);
+      if (!input || !btn) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.innerHTML = show ? PROFILE_ICONS.eyeOff : PROFILE_ICONS.eye;
+      btn.setAttribute('aria-label', `${show ? 'Hide' : 'Show'} ${labelWord}`);
+    });
+  };
+  wirePasswordToggle('#togglePasswordVisibility', '#authPassword', 'password');
+  wirePasswordToggle('#toggleConfirmPasswordVisibility', '#authConfirmPassword', 'confirm password');
 
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -368,23 +464,33 @@ function renderAuthForm(container) {
     const name = (container.querySelector('#authName')?.value || '').trim();
 
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      emailInput?.setAttribute('aria-invalid', 'true');
+      emailInput?.focus();
       showAlert(alertBox, 'Please enter a valid email address.');
       return;
     }
     if (!password) {
+      pwdInputEl?.setAttribute('aria-invalid', 'true');
+      pwdInputEl?.focus();
       showAlert(alertBox, 'Please enter your password.');
       return;
     }
     if (isSignUp) {
       if (password.length < 8) {
+        pwdInputEl?.setAttribute('aria-invalid', 'true');
+        pwdInputEl?.focus();
         showAlert(alertBox, 'Password must be at least 8 characters long.');
         return;
       }
       if (!/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
+        pwdInputEl?.setAttribute('aria-invalid', 'true');
+        pwdInputEl?.focus();
         showAlert(alertBox, 'Password must contain at least one letter and one number.');
         return;
       }
       if (password !== confirmPassword) {
+        confirmInputEl?.setAttribute('aria-invalid', 'true');
+        confirmInputEl?.focus();
         showAlert(alertBox, 'Passwords do not match.');
         return;
       }
@@ -423,10 +529,29 @@ function renderAuthForm(container) {
     } catch (err) {
       console.warn('Auth error:', err.message);
       const rawMsg = err.message || 'Network problem, try again';
-      const friendlyMsg = !isSignUp && /invalid email or password/i.test(rawMsg)
-        ? 'Invalid email or password. If you created your account elsewhere or need to reset it, switch to Sign Up or use Forgot password.'
-        : rawMsg;
-      showAlert(alertBox, friendlyMsg);
+      if (!isSignUp && /invalid email or password/i.test(rawMsg) && alertBox) {
+        const safeFpUrl = `/forgot-password.html?email=${encodeURIComponent(email)}`;
+        alertBox.innerHTML = '';
+        const txt = document.createElement('span');
+        txt.textContent = 'Incorrect email or password. Double-check Caps Lock and spaces, or ';
+        const fpLink = document.createElement('a');
+        fpLink.href = safeFpUrl;
+        fpLink.textContent = 'reset your password';
+        fpLink.style.cssText = 'color:inherit; font-weight:700; text-decoration:underline;';
+        const mid = document.createElement('span');
+        mid.textContent = ' / ';
+        const suBtn = document.createElement('button');
+        suBtn.type = 'button';
+        suBtn.textContent = 'create a new account';
+        suBtn.style.cssText = 'background:none; border:none; padding:0; color:inherit; font:inherit; font-weight:700; text-decoration:underline; cursor:pointer;';
+        suBtn.addEventListener('click', () => setMode(true));
+        const end = document.createElement('span');
+        end.textContent = '.';
+        alertBox.append(txt, fpLink, mid, suBtn, end);
+        alertBox.style.display = 'block';
+      } else {
+        showAlert(alertBox, rawMsg);
+      }
     } finally {
       if (submitBtn) submitBtn.disabled = false;
       if (submitLabel) submitLabel.textContent = originalLabel;
@@ -813,15 +938,24 @@ async function renderLoggedInProfile(container, user) {
             <form id="changePasswordForm" class="settings-form">
               <div class="form-group">
                 <label for="currentPasswordInput">Current Password</label>
-                <input type="password" id="currentPasswordInput" autocomplete="current-password" required />
+                <div class="password-input-wrap">
+                  <input type="password" id="currentPasswordInput" autocomplete="current-password" required />
+                  <button type="button" class="password-toggle-btn" data-toggle-pwd="currentPasswordInput" aria-label="Show current password">${PROFILE_ICONS.eye}</button>
+                </div>
               </div>
               <div class="form-group">
                 <label for="newPasswordInput">New Password</label>
-                <input type="password" id="newPasswordInput" autocomplete="new-password" minlength="8" required />
+                <div class="password-input-wrap">
+                  <input type="password" id="newPasswordInput" autocomplete="new-password" minlength="8" required />
+                  <button type="button" class="password-toggle-btn" data-toggle-pwd="newPasswordInput" aria-label="Show new password">${PROFILE_ICONS.eye}</button>
+                </div>
               </div>
               <div class="form-group">
                 <label for="confirmPasswordInput">Confirm New Password</label>
-                <input type="password" id="confirmPasswordInput" autocomplete="new-password" minlength="8" required />
+                <div class="password-input-wrap">
+                  <input type="password" id="confirmPasswordInput" autocomplete="new-password" minlength="8" required />
+                  <button type="button" class="password-toggle-btn" data-toggle-pwd="confirmPasswordInput" aria-label="Show confirm password">${PROFILE_ICONS.eye}</button>
+                </div>
               </div>
               <button type="submit" id="changePasswordBtn" class="save-settings-btn">Update Password</button>
             </form>
@@ -883,6 +1017,20 @@ async function renderLoggedInProfile(container, user) {
 
   // Declare alertBox before both Change Password and Edit Name handlers
   const alertBox = container.querySelector('#profileUpdateAlert');
+
+  // Wire show/hide password toggles in Change Password form
+  container.querySelectorAll('[data-toggle-pwd]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      const targetId = btn.getAttribute('data-toggle-pwd');
+      const input = targetId ? container.querySelector(`#${targetId}`) : null;
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.innerHTML = show ? PROFILE_ICONS.eyeOff : PROFILE_ICONS.eye;
+      btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    });
+  });
 
   // Change Password Form Handler
   const changePwdForm = container.querySelector('#changePasswordForm');

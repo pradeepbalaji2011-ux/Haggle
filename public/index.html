@@ -76,15 +76,15 @@
   }
   </script>
 
-  <!-- Sync canonical & og:url dynamically without hardcoding a domain -->
+  <!-- Sync canonical & og:url dynamically only when not already set by server -->
   <script>
     (function () {
       try {
         var cleanUrl = window.location.origin + window.location.pathname;
         var canon = document.getElementById('canonicalLink');
         var ogUrl = document.getElementById('ogUrlMeta');
-        if (canon) canon.setAttribute('href', cleanUrl);
-        if (ogUrl) ogUrl.setAttribute('content', cleanUrl);
+        if (canon && !/^https?:\/\//i.test(canon.getAttribute('href') || '')) canon.setAttribute('href', cleanUrl);
+        if (ogUrl && !/^https?:\/\//i.test(ogUrl.getAttribute('content') || '')) ogUrl.setAttribute('content', cleanUrl);
       } catch (e) {}
     })();
   </script>

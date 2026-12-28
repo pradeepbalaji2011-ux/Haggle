@@ -66,8 +66,14 @@ function clearProductJsonLd() {
 export async function router() {
   if (!appRoot) return;
 
-  const rawHash = window.location.hash || '#/';
-  const cleanHash = rawHash.replace(/^#\/?/, ''); // strip leading # and /
+  const rawHash = window.location.hash || '';
+  let cleanHash = rawHash.replace(/^#\/?/, ''); // strip leading # and /
+  if (!cleanHash) {
+    const p = window.location.pathname.replace(/\/+$/, '');
+    if (p === '/deals' || p === '/extension' || p === '/contact' || p === '/wishlist' || p === '/alerts' || /^\/platform\/[a-z0-9-]+$/i.test(p)) {
+      cleanHash = p.slice(1);
+    }
+  }
 
   // Remove stale Product structured data unless the new route re-injects it
   if (!cleanHash.startsWith('product')) {
@@ -392,20 +398,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Sync authentication with /api/me (single source of truth)
-  await AuthState.syncCurrentUser();
-
-  // Map clean SEO entry URLs (from sitemap.xml / direct links) into hash routes
-  if (!window.location.hash || window.location.hash === '#') {
-    const p = window.location.pathname.replace(/\/+$/, '');
-    if (p === '/deals' || p === '/extension' || p === '/contact' || p === '/wishlist' || p === '/alerts') {
-      window.history.replaceState(null, '', '/#' + p);
-    } else if (/^\/platform\/[a-z0-9-]+$/i.test(p)) {
-      window.history.replaceState(null, '', '/#' + p);
-    }
+  // Route immediately on public SEO pages; only wait for auth sync on account/private views
+  const p = window.location.pathname.replace(/\/+$/, '');
+  const h = (window.location.hash || '').replace(/^#\/?/, '');
+  const needsAuthWait = /^(profile|login|wishlist|alerts)(\/|$)/.test(h || p.slice(1));
+  if (needsAuthWait) {
+    await AuthState.syncCurrentUser();
+  } else {
+    AuthState.syncCurrentUser().catch(() => {});
   }
 
-  // Route current page
+  // Route current page (keeps clean URLs like /deals intact for canonical & indexing)
   router();
   updateCategoryStrip();
 

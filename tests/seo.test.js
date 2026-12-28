@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveSiteOrigin, buildRobotsTxt, buildSitemapXml } from '../server/seo.js';
+import { resolveSiteOrigin, buildRobotsTxt, buildSitemapXml, isAlternateHostRequest, getSeoRouteMeta, buildInitialRouteHtml, injectSeoHead } from '../server/seo.js';
 
 test('resolveSiteOrigin prefers SITE_URL / APP_URL and blocks malformed hosts', () => {
   assert.equal(
@@ -42,3 +42,68 @@ test('buildSitemapXml emits valid XML containing core public routes and platform
   assert.ok(!xml.includes('/api/'));
   assert.ok(!xml.includes('forgot-password'));
 });
+
+test('isAlternateHostRequest and injectSeoHead consolidate ranking on primary SITE_URL', () => {
+  const env = { SITE_URL: 'https://www.haggledeals.in' };
+  assert.equal(isAlternateHostRequest({ headers: { host: 'haggle-2mki.onrender.com' } }, env), true);
+  assert.equal(isAlternateHostRequest({ headers: { host: 'www.haggledeals.in' } }, env), false);
+  assert.equal(isAlternateHostRequest({ headers: { host: 'haggledeals.in' } }, env), false);
+  assert.equal(isAlternateHostRequest({ headers: { host: 'haggle-2mki.onrender.com' } }, {}), false);
+
+  const sample = [
+    '<meta name="robots" content="index, follow">',
+    '<link id="canonicalLink" rel="canonical" href="/">',
+    '<meta id="ogUrlMeta" property="og:url" content="/">',
+    '<meta property="og:image" content="/images/haggle-logo.jpg?v=2">',
+    '<meta name="twitter:image" content="/images/haggle-logo.jpg?v=2">',
+    '"urlTemplate": "/#/search/{search_term_string}"'
+  ].join('\n');
+
+  const primary = injectSeoHead(sample, {
+    origin: 'https://www.haggledeals.in',
+    reqPath: '/platform/amazon',
+    isAlternateHost: false
+  });
+  assert.match(primary, /content="index, follow"/);
+  assert.match(primary, /rel="canonical" href="https:\/\/www\.haggledeals\.in\/platform\/amazon"/);
+  assert.match(primary, /property="og:image" content="https:\/\/www\.haggledeals\.in\/images\/haggle-logo\.jpg\?v=2"/);
+  assert.match(primary, /"urlTemplate": "https:\/\/www\.haggledeals\.in\/#\/search\/\{search_term_string\}"/);
+
+  const mirror = injectSeoHead(sample, {
+    origin: 'https://www.haggledeals.in',
+    reqPath: '/unknown-path?foo=bar',
+    isAlternateHost: true
+  });
+  assert.match(mirror, /content="noindex, follow"/);
+  assert.match(mirror, /rel="canonical" href="https:\/\/www\.haggledeals\.in\/"/);
+});
+
+test('getSeoRouteMeta and buildInitialRouteHtml emit unique non-empty HTML for /deals and escape product text', () => {
+  const dealsMeta = getSeoRouteMeta('/deals');
+  assert.match(dealsMeta.title, /Cross-Store Deals/i);
+  assert.notEqual(dealsMeta.title, getSeoRouteMeta('/').title);
+
+  const platformMeta = getSeoRouteMeta('/platform/amazon', [{ id: 'amazon', name: 'Amazon India' }]);
+  assert.match(platformMeta.title, /Amazon India/i);
+
+  const ssrHtml = buildInitialRouteHtml({
+    reqPath: '/deals',
+    dealsPayload: {
+      allDeals: [{ name: 'iPhone 16 <script>alert(1)</script>', store: 'Flipkart', platformId: 'flipkart', price: 69999 }],
+      stats: { multiStoreCount: 12, dropCount: 4, totalProducts: 85 }
+    },
+    platforms: [{ id: 'flipkart', name: 'Flipkart' }]
+  });
+  assert.match(ssrHtml, /<h1>Cross-Store Deals &amp; Price Drops<\/h1>/);
+  assert.match(ssrHtml, /₹69,999/);
+  assert.ok(!ssrHtml.includes('<script>'));
+
+  const doc = injectSeoHead(
+    '<title>Old</title><meta name="description" content="Old"><main id="app-root" class="app-root" role="main"></main>',
+    { origin: 'https://www.haggledeals.in', reqPath: '/deals', initialContentHtml: ssrHtml }
+  );
+  assert.match(doc, /<title>Cross-Store Deals &amp; Price Drops \| Haggle<\/title>/);
+  assert.match(doc, /<h1>Cross-Store Deals &amp; Price Drops<\/h1>/);
+});
+
+
