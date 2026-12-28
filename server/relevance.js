@@ -123,7 +123,8 @@ export function extractModifiers(text = '') {
     if (remaining.includes(paddedMod)) {
       found.push(mod);
       // Remove to prevent partial substring double matches (e.g. 'pro max' before 'pro')
-      remaining = remaining.replace(new RegExp(paddedMod, 'g'), ' ');
+      const escapedMod = paddedMod.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      remaining = remaining.replace(new RegExp(escapedMod, 'g'), ' ');
     }
   }
   return found;

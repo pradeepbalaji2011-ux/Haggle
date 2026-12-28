@@ -20,6 +20,8 @@ import {
   isValidProductImageUrl as clientIsValidProductImageUrl,
   proxyImg
 } from '../public/js/img.js';
+import { deduplicateProducts } from '../server/dedupe.js';
+import { extractModifiers } from '../server/relevance.js';
 
 describe('Catalog HTML entity decoding & product image filtering', () => {
   it('decodes named, numeric, hex, and double-encoded HTML entities safely', () => {
@@ -126,3 +128,22 @@ describe('SEO robots.txt & sitemap.xml builders', () => {
     assert.match(sitemap, /https:\/\/haggle\.example\.in\/platform\/amazon/);
   });
 });
+
+describe('Deduplication & relevance regex safety', () => {
+  it('handles brands with regex metacharacters and malformed entries without throwing', () => {
+    const items = [
+      { id: '1', name: 'Test Phone (Blue)', brand: '(test', price: 9999, store: 'Flipkart', platformId: 'flipkart' },
+      { id: '2', name: 'Test Shoes', brand: 'test[1', price: 1999, store: 'Myntra', platformId: 'myntra' },
+      { id: '3', name: 'Test Earbuds', brand: '+plus', price: 1299, store: 'Amazon India', platformId: 'amazon' },
+      { id: '4', name: 'Test Serum', brand: '*star', price: 499, store: 'Nykaa', platformId: 'nykaa' },
+      { id: '5', name: 'Test Watch', brand: 'a{2,1}', price: 2499, store: 'AJIO', platformId: 'ajio' },
+      { id: '6', name: 'Ai+ Nova 5G', brand: 'Ai+', price: 11999, store: 'Shopsy', platformId: 'shopsy', stores: [null, { store: 'Shopsy', platformId: 'shopsy', price: 11999 }] },
+      null,
+      'bad-row'
+    ];
+    const result = deduplicateProducts(items);
+    assert.equal(result.length, 6);
+    assert.ok(Array.isArray(extractModifiers('Apple iPhone 16 Pro Max')));
+  });
+});
+

@@ -41,7 +41,8 @@ import {
   unlinkUserPhone,
   storeWaLoginOtp,
   incrementWaLoginOtpAttempts,
-  clearWaLoginOtp
+  clearWaLoginOtp,
+  flushUsersRemotePush
 } from './users.js';
 import {
   sendMail,
@@ -352,6 +353,7 @@ router.post('/register', registerRateLimiter, async (req, res) => {
       email: cleanEmail,
       passwordHash
     });
+    await flushUsersRemotePush().catch(() => {});
 
     const token = signSessionToken(user);
 
@@ -564,6 +566,9 @@ router.put('/profile', requireAuth, profilePasswordRateLimiter, async (req, res)
     }
 
     const updatedUser = await updateProfile(req.userId, updates);
+    if (passwordChanged) {
+      await flushUsersRemotePush().catch(() => {});
+    }
     const refreshedToken = passwordChanged
       ? signSessionToken(updatedUser)
       : undefined;
@@ -1244,6 +1249,7 @@ router.post('/reset-password', otpRateLimiter, async (req, res) => {
     if (!email) {
       return res.status(400).json({ error: 'Invalid or expired reset token. Please request a new OTP.' });
     }
+    await flushUsersRemotePush().catch(() => {});
 
     res.json({ success: true, message: 'Password updated successfully. Please log in with your new password.' });
 

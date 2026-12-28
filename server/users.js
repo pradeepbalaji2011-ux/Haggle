@@ -19,6 +19,7 @@ let usersFilePath = path.join(DATA_DIR, 'users.json');
 // Optional remote persistence (Upstash Redis REST API — reuses existing env vars)
 let remoteConfigOverride = null; // used in unit tests
 let remoteLastSyncedAt = null;
+let remoteLastError = null;
 let remotePushQueue = Promise.resolve();
 let remotePendingSnapshot = null;
 let remotePushTimer = null;
@@ -32,6 +33,7 @@ export function setUsersFileForTests(customPath) {
   }
   remotePendingSnapshot = null;
   remoteLastSyncedAt = null;
+  remoteLastError = null;
   remoteWarned = false;
   usersFilePath = customPath || path.join(DATA_DIR, 'users.json');
 }
@@ -39,6 +41,7 @@ export function setUsersFileForTests(customPath) {
 export function setUsersRemoteConfigForTests(cfg) {
   remoteConfigOverride = cfg || null;
   remoteLastSyncedAt = null;
+  remoteLastError = null;
   remoteWarned = false;
 }
 
@@ -234,6 +237,7 @@ function pushUsersSnapshotToRemote(jsonStr) {
         signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined
       });
       if (!res.ok) {
+        remoteLastError = `HTTP ${res.status}`;
         if (!remoteWarned) {
           remoteWarned = true;
           console.warn(`[users.js] Remote users snapshot push returned HTTP ${res.status}.`);
@@ -241,9 +245,11 @@ function pushUsersSnapshotToRemote(jsonStr) {
         return false;
       }
       remoteLastSyncedAt = new Date().toISOString();
+      remoteLastError = null;
       remoteWarned = false;
       return true;
     } catch (err) {
+      remoteLastError = 'push_failed';
       if (!remoteWarned) {
         remoteWarned = true;
         console.warn('[users.js] Remote users snapshot push failed:', err?.message || 'network_error');
@@ -287,7 +293,8 @@ export function getUsersPersistenceStatus() {
     mode: remote ? 'remote-redis' : 'local-disk',
     remoteConfigured: Boolean(remote),
     encryptedAtRest: Boolean(remote && remote.encryptionKey),
-    remoteLastSyncedAt
+    remoteLastSyncedAt,
+    ...(remoteLastError ? { remoteLastError } : {})
   };
 }
 
@@ -311,6 +318,7 @@ export async function hydrateUsersFromRemote() {
       signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined
     });
     if (!res.ok) {
+      remoteLastError = `HTTP ${res.status}`;
       console.warn(`[users.js] Remote users hydrate returned HTTP ${res.status}.`);
       return { ok: false, configured: true, error: `HTTP ${res.status}`, added: 0, updated: 0 };
     }
@@ -318,6 +326,8 @@ export async function hydrateUsersFromRemote() {
     const rawStr = payload && typeof payload.result === 'string' ? payload.result : null;
 
     if (!rawStr) {
+      remoteLastSyncedAt = new Date().toISOString();
+      remoteLastError = null;
       if (localUsers.length > 0) {
         await pushUsersSnapshotToRemote(JSON.stringify(localUsers));
       }
@@ -326,6 +336,7 @@ export async function hydrateUsersFromRemote() {
 
     const remoteRows = decodeSnapshotPayload(rawStr, remote.encryptionKey);
     if (!Array.isArray(remoteRows)) {
+      remoteLastError = 'invalid_snapshot';
       return { ok: false, configured: true, error: 'Remote users snapshot is invalid', added: 0, updated: 0 };
     }
 
@@ -374,12 +385,14 @@ export async function hydrateUsersFromRemote() {
     }
 
     remoteLastSyncedAt = new Date().toISOString();
+    remoteLastError = null;
     if (shouldPushBack) {
       await pushUsersSnapshotToRemote(JSON.stringify(merged));
     }
 
     return { ok: true, configured: true, added, updated, total: merged.length };
   } catch (err) {
+    remoteLastError = /ENCRYPTION_KEY/i.test(err?.message || '') ? 'encryption_key_required' : 'hydrate_failed';
     console.warn('[users.js] Remote users hydrate failed:', err?.message || 'network_error');
     return { ok: false, configured: true, error: err?.message || 'network_error', added: 0, updated: 0 };
   }

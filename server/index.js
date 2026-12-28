@@ -150,6 +150,7 @@ app.get('/api/featured', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json(data);
   } catch (err) {
+    console.error('[featured] Route error:', err?.message || err);
     res.status(500).json({ error: 'Could not load featured products' });
   }
 });

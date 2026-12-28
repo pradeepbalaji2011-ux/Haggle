@@ -10,6 +10,10 @@
  * 3. Consolidate store offers, calculate lowest price, highest price, and savings.
  */
 
+function escapeRegExp(str = '') {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 const KNOWN_COLORS = [
   'desert titanium',
   'natural titanium',
@@ -140,7 +144,7 @@ function inferBrand(title = '', rawBrand = '') {
   if (/\bgalaxy\b/.test(lower)) return 'samsung';
   if (/\bpixel\b/.test(lower)) return 'google';
   for (const b of KNOWN_BRANDS) {
-    if (new RegExp(`\\b${b.replace(/\s+/g, '\\s+')}\\b`).test(lower)) {
+    if (new RegExp(`\\b${escapeRegExp(b).replace(/\s+/g, '\\s+')}\\b`).test(lower)) {
       return b;
     }
   }
@@ -166,14 +170,17 @@ export function normalizeCoreModel(title = '', brand = '') {
 
   // Remove color words
   for (const col of KNOWN_COLORS) {
-    clean = clean.replace(new RegExp(`\\b${col}\\b`, 'g'), '');
+    clean = clean.replace(new RegExp(`\\b${escapeRegExp(col)}\\b`, 'g'), '');
   }
 
   // Remove generic filler words & retailer marketing/warranty suffixes
   clean = clean.replace(/\b(5g|4g|lte|sim|dual sim|smartphone|mobile phone|phone|unlocked|official|with camera control|camera control|built for apple intelligence|works with airpods|india|new|latest|with\s+\d+\s*year\s*warranty|\d+\s*year\s*warranty|brand warranty|warranty|with mic|exchange offer|best seller|pack of 1|free size|for men|for women|mens|womens|men|women|unisex|sale|offer|deal|original|genuine|authentic)\b/g, '');
 
   if (brand && brand !== 'other / unknown') {
-    clean = clean.replace(new RegExp(`\\b${brand.replace(/\s+/g, '\\s+')}\\b`, 'g'), '');
+    const safeBrandPattern = escapeRegExp(String(brand).trim()).replace(/\s+/g, '\\s+');
+    if (safeBrandPattern) {
+      clean = clean.replace(new RegExp(`\\b${safeBrandPattern}\\b`, 'g'), '');
+    }
   }
   clean = clean.replace(/\b(apple|samsung)\b/g, '');
   clean = clean.replace(/\s+/g, ' ').trim();
@@ -206,6 +213,7 @@ function getGroupStoreIds(items) {
   for (const item of items) {
     if (Array.isArray(item.stores) && item.stores.length > 0) {
       for (const s of item.stores) {
+        if (!s || typeof s !== 'object') continue;
         const sid = s.platformId ? `plat:${String(s.platformId).toLowerCase()}` : String(s.store || '').toLowerCase().trim();
         if (sid) set.add(sid);
       }
@@ -306,7 +314,7 @@ export function deduplicateProducts(products = []) {
   const groups = new Map();
 
   for (const item of products) {
-    if (!item) continue;
+    if (!item || typeof item !== 'object') continue;
     const baseKey = getProductCanonicalKey(item);
     const itemPrice = cleanPrice(item.lowestPrice ?? item.price);
     const itemColor = extractColor(item.name || item.title || '');
@@ -404,7 +412,8 @@ export function deduplicateProducts(products = []) {
           }];
 
       for (const off of offers) {
-        const storeName = (off.store || 'Retailer').trim();
+        if (!off || typeof off !== 'object') continue;
+        const storeName = String(off.store || 'Retailer').trim();
         const storeKey = off.platformId ? `plat:${String(off.platformId).toLowerCase()}` : storeName.toLowerCase();
         const price = cleanPrice(off.price);
 

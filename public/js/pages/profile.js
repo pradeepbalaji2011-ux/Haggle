@@ -422,7 +422,11 @@ function renderAuthForm(container) {
       }
     } catch (err) {
       console.warn('Auth error:', err.message);
-      showAlert(alertBox, err.message || 'Network problem, try again');
+      const rawMsg = err.message || 'Network problem, try again';
+      const friendlyMsg = !isSignUp && /invalid email or password/i.test(rawMsg)
+        ? 'Invalid email or password. If you created your account elsewhere or need to reset it, switch to Sign Up or use Forgot password.'
+        : rawMsg;
+      showAlert(alertBox, friendlyMsg);
     } finally {
       if (submitBtn) submitBtn.disabled = false;
       if (submitLabel) submitLabel.textContent = originalLabel;
