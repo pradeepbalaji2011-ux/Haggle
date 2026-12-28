@@ -116,14 +116,79 @@ function resolveSeedFilePath() {
   return null;
 }
 
+const HTML_NAMED_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  ndash: '-',
+  mdash: '—',
+  rsquo: "'",
+  lsquo: "'",
+  rdquo: '"',
+  ldquo: '"',
+  hellip: '...',
+  times: '×',
+  trade: '™',
+  reg: '®'
+};
+
+export function decodeHtmlEntities(raw) {
+  if (raw == null) return '';
+  let str = String(raw);
+  // Decode up to 2 passes to fix double-encoded entities like &amp;quot; safely
+  for (let pass = 0; pass < 2; pass++) {
+    const next = str.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity) => {
+      const lower = entity.toLowerCase();
+      if (lower.startsWith('#x')) {
+        const code = parseInt(lower.slice(2), 16);
+        if (Number.isFinite(code) && code >= 32 && code <= 0x10ffff) {
+          try { return String.fromCodePoint(code); } catch { return match; }
+        }
+        return match;
+      }
+      if (lower.startsWith('#')) {
+        const code = parseInt(lower.slice(1), 10);
+        if (Number.isFinite(code) && code >= 32 && code <= 0x10ffff) {
+          try { return String.fromCodePoint(code); } catch { return match; }
+        }
+        return match;
+      }
+      return Object.prototype.hasOwnProperty.call(HTML_NAMED_ENTITIES, lower)
+        ? HTML_NAMED_ENTITIES[lower]
+        : match;
+    });
+    if (next === str) break;
+    str = next;
+  }
+  return str;
+}
+
+const NON_PRODUCT_IMAGE_RE = /\.svg(\?|$|#)|filled-star|empty-star|\/general\/components\/img\/|\/pdp\/components\/img\/|\/icons?\/|via\.placeholder\.com|placeholder\.(?:png|jpe?g|gif|webp)|sprite|1x1|no[-_]?image|default[-_]?(?:img|image|prod)|blank\.gif|pixel\.gif/i;
+
+export function isValidProductImageUrl(raw) {
+  const safe = safeHttpUrl(raw);
+  if (!safe) return false;
+  return !NON_PRODUCT_IMAGE_RE.test(safe);
+}
+
 function cleanText(raw, maxLen = 240) {
   if (raw == null) return '';
-  return String(raw)
+  return decodeHtmlEntities(String(raw))
     .replace(/\uFFFD/g, '')
     .replace(/[\u0000-\u001F\u007F]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxLen);
+}
+
+function cleanProductTitle(raw, maxLen = 220) {
+  let text = cleanText(raw, maxLen + 40);
+  // Remove noisy trailing storefront category tags seen on Tata CLiQ slugs
+  text = text.replace(/-(?:diza|zuba|westside|nuon|utsa|lov|eta|wardrobe|ascot|soleplay|studiofit|bombay-paisley|vara|y&f)-apparel$/i, '').trim();
+  return text.slice(0, maxLen);
 }
 
 function safeHttpUrl(raw) {
@@ -199,9 +264,11 @@ function mergeEntryByFreshness(map, incoming, fallbackSource = 'restore') {
 
   if (!incomingIsNewer) {
     // Still backfill missing image/url/rating/price range without downgrading fresher price
+    const validExistingImage = isValidProductImageUrl(existing.image) ? existing.image : null;
+    const validEntryImage = isValidProductImageUrl(entry.image) ? entry.image : null;
     const patched = {
       ...existing,
-      image: existing.image || entry.image || null,
+      image: validExistingImage || validEntryImage || null,
       buyUrl: existing.buyUrl || entry.buyUrl || null,
       rating: existing.rating ?? entry.rating ?? null,
       reviews: existing.reviews ?? entry.reviews ?? null,
@@ -223,7 +290,7 @@ function mergeEntryByFreshness(map, incoming, fallbackSource = 'restore') {
     ...existing,
     name: entry.name.length >= existing.name.length ? entry.name : existing.name,
     brand: (entry.brand && entry.brand !== 'Other / Unknown') ? entry.brand : existing.brand,
-    image: entry.image || existing.image || null,
+    image: (isValidProductImageUrl(entry.image) ? entry.image : null) || (isValidProductImageUrl(existing.image) ? existing.image : null) || null,
     buyUrl: entry.buyUrl || existing.buyUrl || null,
     price: entry.price ?? existing.price ?? null,
     lowestPrice: mergedLowCandidates.length > 0 ? Math.min(...mergedLowCandidates) : null,
@@ -706,7 +773,7 @@ export function beautifyTitleFromSlug(rawName = '', buyUrl = '', rawBrand = '', 
 export function normalizeCatalogEntry(raw, source = 'live') {
   if (!raw || typeof raw !== 'object') return null;
 
-  const rawName = cleanText(raw.name || raw.title, 220);
+  const rawName = cleanProductTitle(raw.name || raw.title, 220);
   if (!rawName || rawName.length < 3) return null;
 
   const rawBuyUrl = safeHttpUrl(raw.buyUrl || raw.url);
@@ -741,7 +808,7 @@ export function normalizeCatalogEntry(raw, source = 'live') {
   const name = repaired.name || rawName;
   const brand = repaired.brand || cleanText(raw.brand, 60) || 'Other / Unknown';
 
-  const image = safeHttpUrl(raw.image);
+  const image = isValidProductImageUrl(raw.image) ? safeHttpUrl(raw.image) : null;
   const rawRating = raw.rating != null ? Number(raw.rating) : NaN;
   const rating = Number.isFinite(rawRating) && rawRating > 0 && rawRating <= 5
     ? Number(rawRating.toFixed(2))
@@ -810,7 +877,7 @@ export function upsertCatalogProducts(items, source = 'live') {
       ...existing,
       name: entry.name.length >= existing.name.length ? entry.name : existing.name,
       brand: (entry.brand && entry.brand !== 'Other / Unknown') ? entry.brand : existing.brand,
-      image: entry.image || existing.image || null,
+      image: (isValidProductImageUrl(entry.image) ? entry.image : null) || (isValidProductImageUrl(existing.image) ? existing.image : null) || null,
       buyUrl: entry.buyUrl || existing.buyUrl || null,
       price: updatedPrice,
       lowestPrice: (updatedPrice != null && prevLow != null) ? Math.min(updatedPrice, prevLow) : (updatedPrice ?? prevLow ?? null),

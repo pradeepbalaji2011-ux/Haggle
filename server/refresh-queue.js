@@ -17,18 +17,33 @@ import { matchPlatform } from './platforms.js';
 import { searchShopping } from './providers/hybrid.js';
 import { recordPrices } from './db.js';
 import { checkObservedPricesAgainstAlerts, scheduleTrendingRefresh } from './chatbot/scheduler.js';
+import { classifyProductCategory, getCategoryLabel, getProductUniqueKey } from './category.js';
 
 export const DEFAULT_POPULAR_QUERIES = [
   'iPhone 16',
   'Samsung Galaxy S25',
-  'OnePlus 12',
   'Sony WH-1000XM5',
   'MacBook Air M3',
-  'boAt Airdopes 141',
-  'Realme Narzo 70',
-  'iPad Air M2',
+  'Nike Running Shoes',
+  'Philips Air Fryer',
+  'Minimalist Vitamin C Serum',
+  'Cotton Kurta Men',
+  'Noise Smartwatch',
+  'FirstCry Baby Stroller',
   'Smart TV 55 inch',
-  'Xiaomi 14 Civi'
+  'American Tourister Backpack',
+  'Prestige Mixer Grinder',
+  'Puma Sneakers',
+  'boAt Airdopes 141',
+  'iPad Air M2',
+  'Philips Beard Trimmer',
+  'Milton Thermosteel Flask',
+  'Canon DSLR Camera',
+  'Boldfit Yoga Mat',
+  'Casio Analog Watch',
+  'Levi Jeans',
+  'JBL Flip 6 Speaker',
+  'OnePlus 13'
 ];
 
 export const DEFAULT_STALE_AFTER_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -40,6 +55,7 @@ const MAX_QUERIES_PER_RUN = 8;
 let isRunning = false;
 let lastRun = null;
 let refreshTimer = null;
+let popularQueryCursor = 0;
 const queryLastRun = new Map(); // normalized query -> timestamp ms
 
 // Optional dependency overrides for unit testing
@@ -150,15 +166,93 @@ export function interleaveUrlsByPlatform(urlItems = []) {
 }
 
 /**
+ * Interleaves URL items so consecutive checks cover UNIQUE products across
+ * BOTH different categories AND different platforms, avoiding recently checked keys
+ * until the fresh pool is exhausted.
+ */
+export function interleaveUrlsByPlatformAndCategory(urlItems = [], { excludeKeys = [] } = {}) {
+  const seenKeys = new Set();
+  const deduped = [];
+  for (const item of (Array.isArray(urlItems) ? urlItems : [])) {
+    if (!item || !item.platformId) continue;
+    const uKey = item.uniqueKey || getProductUniqueKey(item);
+    if (uKey && seenKeys.has(uKey)) continue;
+    if (uKey) seenKeys.add(uKey);
+    const category = item.category || classifyProductCategory(item);
+    deduped.push({
+      ...item,
+      category,
+      categoryLabel: item.categoryLabel || getCategoryLabel(category),
+      uniqueKey: uKey || ''
+    });
+  }
+
+  const excludeSet = new Set(
+    (Array.isArray(excludeKeys) ? excludeKeys : [])
+      .map(k => String(k || '').toLowerCase().trim())
+      .filter(Boolean)
+  );
+
+  const fresh = [];
+  const previouslySeen = [];
+  for (const item of deduped) {
+    if (item.uniqueKey && excludeSet.has(item.uniqueKey)) {
+      previouslySeen.push(item);
+    } else {
+      fresh.push(item);
+    }
+  }
+
+  const orderPool = (pool) => {
+    const remaining = [...pool];
+    const out = [];
+    const platCount = new Map();
+    const catCount = new Map();
+    let prevPlat = null;
+    let prevCat = null;
+
+    while (remaining.length > 0) {
+      let bestIdx = 0;
+      let bestScore = Infinity;
+      for (let i = 0; i < remaining.length; i++) {
+        const it = remaining[i];
+        const pCnt = platCount.get(it.platformId) || 0;
+        const cCnt = catCount.get(it.category) || 0;
+        const samePlatPenalty = it.platformId === prevPlat ? 100 : 0;
+        const sameCatPenalty = it.category === prevCat ? 80 : 0;
+        const priorityWeight = (Number(it.priority) || 3) * 2;
+        const score = sameCatPenalty + samePlatPenalty + cCnt * 12 + pCnt * 10 + priorityWeight + i * 0.001;
+        if (score < bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+      }
+      const [picked] = remaining.splice(bestIdx, 1);
+      out.push(picked);
+      prevPlat = picked.platformId;
+      prevCat = picked.category;
+      platCount.set(picked.platformId, (platCount.get(picked.platformId) || 0) + 1);
+      catCount.set(picked.category, (catCount.get(picked.category) || 0) + 1);
+    }
+    return out;
+  };
+
+  return [...orderPool(fresh), ...orderPool(previouslySeen)];
+}
+
+/**
  * Builds a prioritized, anonymized refresh queue.
- * When `interleave: true` is passed, URLs rotate round-robin across all platforms
- * (1 product per store per cycle) so high-speed auto-checks cover every platform evenly.
+ * When `interleave: true` is passed, URLs rotate round-robin across all platforms.
+ * When `diversify: true` is also passed, URLs rotate across UNIQUE products from
+ * DIFFERENT categories AND different platforms, avoiding `excludeKeys` until exhausted.
  */
 export function buildRefreshQueue(options = {}) {
   const deps = getDeps();
   const limit = Math.max(1, Math.min(120, Math.floor(Number(options.limit) || 15)));
   const mode = ['all', 'urls', 'queries'].includes(options.mode) ? options.mode : 'all';
   const interleave = Boolean(options.interleave);
+  const diversify = Boolean(options.diversify);
+  const excludeKeys = Array.isArray(options.excludeKeys) ? options.excludeKeys : [];
   const staleAfterMs = Math.max(60 * 1000, Number(options.staleAfterMs) || DEFAULT_STALE_AFTER_MS);
   const now = Number(options.now) || Date.now();
   const staleCutoff = now - staleAfterMs;
@@ -178,12 +272,18 @@ export function buildRefreshQueue(options = {}) {
     const key = canonicalUrlKey(valid.url);
     if (seenUrls.has(key)) return;
     seenUrls.add(key);
+    const cleanName = cleanText(name, 120);
+    const category = classifyProductCategory({ name: cleanName, platformId: valid.platformId, store: valid.store });
+    const uniqueKey = getProductUniqueKey({ name: cleanName, buyUrl: valid.url });
     urls.push({
       type: 'url',
       url: valid.url,
       platformId: valid.platformId,
       store: valid.store,
-      name: cleanText(name, 120),
+      name: cleanName,
+      category,
+      categoryLabel: getCategoryLabel(category),
+      uniqueKey,
       reason,
       priority,
       lastUpdatedAt: lastUpdatedAt || null
@@ -247,27 +347,45 @@ export function buildRefreshQueue(options = {}) {
     .sort((a, b) => parseIsoMs(a.lastUpdatedAt) - parseIsoMs(b.lastUpdatedAt));
 
   staleCatalogCount = staleEntries.length;
-  const maxCatalogScan = interleave ? 400 : 100;
+  const maxCatalogScan = (interleave || diversify) ? 400 : 100;
   for (const entry of staleEntries.slice(0, maxCatalogScan)) {
     pushUrl(entry.buyUrl, entry.name, 'stale-catalog', 3, entry.lastUpdatedAt);
     pushQuery(entry.name, 'stale-catalog', 3);
   }
 
-  // Tier 4: Popular discovery queries (ensures continuous coverage even with few wishlists)
-  for (const term of DEFAULT_POPULAR_QUERIES) {
-    pushQuery(term, 'trending', 4);
+  // When diversifying for Turbo mode, include remaining verified catalog items (lower priority)
+  // so every category gets covered even when stale items are skewed toward one category.
+  if (diversify) {
+    const fresherEntries = catalog
+      .filter(p => p && p.buyUrl && p.name && parseIsoMs(p.lastUpdatedAt) >= staleCutoff)
+      .sort((a, b) => parseIsoMs(a.lastUpdatedAt) - parseIsoMs(b.lastUpdatedAt));
+    for (const entry of fresherEntries.slice(0, 400)) {
+      pushUrl(entry.buyUrl, entry.name, 'catalog', 4, entry.lastUpdatedAt);
+    }
   }
 
-  const orderedUrls = interleave ? interleaveUrlsByPlatform(urls) : urls;
+  // Tier 4: Rotating multi-category discovery queries (ensures continuous variety across categories)
+  for (let i = 0; i < DEFAULT_POPULAR_QUERIES.length; i++) {
+    const term = DEFAULT_POPULAR_QUERIES[(popularQueryCursor + i) % DEFAULT_POPULAR_QUERIES.length];
+    pushQuery(term, 'trending', 4);
+  }
+  popularQueryCursor = (popularQueryCursor + 4) % DEFAULT_POPULAR_QUERIES.length;
+
+  const orderedUrls = diversify
+    ? interleaveUrlsByPlatformAndCategory(urls, { excludeKeys })
+    : (interleave ? interleaveUrlsByPlatform(urls) : urls);
   const finalUrls = mode === 'queries' ? [] : orderedUrls.slice(0, limit);
   const finalQueries = mode === 'urls' ? [] : queries.slice(0, limit);
   const platformsIncluded = [...new Set(finalUrls.map(u => u.platformId).filter(Boolean))];
+  const categoriesIncluded = [...new Set(finalUrls.map(u => u.category).filter(Boolean))];
 
   return {
     generatedAt: new Date(now).toISOString(),
     staleAfterHours: Math.round((staleAfterMs / (60 * 60 * 1000)) * 10) / 10,
-    interleaved: interleave,
+    interleaved: interleave || diversify,
+    diversified: diversify,
     platformsIncluded,
+    categoriesIncluded,
     counts: {
       alerts: alertCount,
       wishlists: wishlistCount,

@@ -13,7 +13,7 @@ import { PLATFORM_META } from './platform.js';
 
 let activeTab = 'all';
 let activeStore = 'all';
-let activeSort = 'savings';
+let activeSort = 'diverse';
 let cachedPayload = null;
 let latestDealsReqId = 0;
 
@@ -53,7 +53,7 @@ function renderDealsList(container) {
     });
   } else if (activeSort === 'drop_pct') {
     items.sort((a, b) => (b.dropPercent || 0) - (a.dropPercent || 0));
-  } else {
+  } else if (activeSort === 'savings') {
     items.sort((a, b) => {
       if ((b.savings || 0) !== (a.savings || 0)) return (b.savings || 0) - (a.savings || 0);
       if ((b.hasMultipleOffers ? 1 : 0) !== (a.hasMultipleOffers ? 1 : 0)) {
@@ -62,6 +62,7 @@ function renderDealsList(container) {
       return (a.lowestPrice ?? a.price ?? Infinity) - (b.lowestPrice ?? b.price ?? Infinity);
     });
   }
+  // 'diverse' preserves the server's unique category-interleaved order
 
   if (countEl) {
     countEl.textContent = `${items.length} ${items.length === 1 ? 'listing' : 'listings'}`;
@@ -123,7 +124,7 @@ export async function renderDealsPage(container) {
   const reqId = ++latestDealsReqId;
   activeTab = 'all';
   activeStore = 'all';
-  activeSort = 'savings';
+  activeSort = 'diverse';
   document.title = 'Cross-Store Deals & Drops | Haggle';
 
   container.innerHTML = `
@@ -160,6 +161,7 @@ export async function renderDealsPage(container) {
               ${PLATFORM_META.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('')}
             </select>
             <select id="dealsSortSelect" class="deals-select" aria-label="Sort deals">
+              <option value="diverse">Mixed categories</option>
               <option value="savings">Biggest savings</option>
               <option value="stores">Most stores</option>
               <option value="drop_pct">Highest drop %</option>
@@ -185,6 +187,7 @@ export async function renderDealsPage(container) {
       activeTab = btn.getAttribute('data-tab') || 'all';
       if (activeTab === 'drops') activeSort = 'drop_pct';
       else if (activeTab === 'multistore') activeSort = 'savings';
+      else activeSort = 'diverse';
       syncControlState(container);
       renderDealsList(container);
     });

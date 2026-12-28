@@ -5,6 +5,7 @@ import express from 'express';
 import {
   buildRefreshQueue,
   interleaveUrlsByPlatform,
+  interleaveUrlsByPlatformAndCategory,
   runScheduledRefresh,
   getRefreshStatus,
   setRefreshDepsForTests
@@ -252,6 +253,76 @@ test('buildRefreshQueue with interleave=true alternates stores and supports limi
     assert.equal(q.urls[1].platformId, 'flipkart');
     assert.equal(q.urls[2].platformId, 'amazon');
     assert.equal(q.urls[3].platformId, 'flipkart');
+  } finally {
+    setRefreshDepsForTests(null);
+  }
+});
+
+test('interleaveUrlsByPlatformAndCategory deduplicates products and rotates both categories and platforms', () => {
+  const input = [
+    { platformId: 'amazon', name: 'Samsung Galaxy S25 256GB', priority: 3 },
+    { platformId: 'flipkart', name: 'Samsung Galaxy S25 256GB', priority: 3 }, // duplicate product
+    { platformId: 'amazon', name: 'OnePlus 13 5G Smartphone', priority: 3 },
+    { platformId: 'flipkart', name: 'Nike Running Shoes Men', priority: 3 },
+    { platformId: 'myntra', name: 'Roadster Cotton Kurta Men', priority: 3 },
+    { platformId: 'nykaa', name: 'Minimalist Vitamin C Serum', priority: 3 },
+    { platformId: 'firstcry', name: 'Babyhug Soft Bath Toy', priority: 3 },
+    { platformId: 'ajio', name: 'Puma Sneakers Unisex', priority: 3 }
+  ];
+  const out = interleaveUrlsByPlatformAndCategory(input);
+  // Duplicate Samsung S25 dropped
+  assert.equal(out.filter(x => /samsung galaxy s25/i.test(x.name)).length, 1);
+  // First 5 picks must have distinct categories and no back-to-back same store
+  for (let i = 1; i < 5; i++) {
+    assert.notEqual(out[i].category, out[i - 1].category, `category repeated at index ${i}`);
+    assert.notEqual(out[i].platformId, out[i - 1].platformId, `platform repeated at index ${i}`);
+  }
+
+  // Excluding first two keys pushes them behind unseen unique items
+  const exclude = [out[0].uniqueKey, out[1].uniqueKey];
+  const next = interleaveUrlsByPlatformAndCategory(input, { excludeKeys: exclude });
+  assert.equal(exclude.includes(next[0].uniqueKey), false);
+  assert.equal(exclude.includes(next[1].uniqueKey), false);
+});
+
+test('buildRefreshQueue with diversify=true spreads Turbo queue across categories and excludes seen keys', () => {
+  const staleIso = '2026-12-20T00:00:00.000Z';
+  const freshIso = '2026-12-26T11:50:00.000Z';
+  const catalog = [
+    { name: 'Redmi Note 14 5G 128GB', buyUrl: 'https://www.amazon.in/dp/B0PHONE1', lastUpdatedAt: staleIso },
+    { name: 'Realme Narzo 70 5G 128GB', buyUrl: 'https://www.flipkart.com/narzo/p/itm2', lastUpdatedAt: staleIso },
+    { name: 'Nike Running Shoes Men', buyUrl: 'https://www.myntra.com/shoes/nike/3/buy', lastUpdatedAt: freshIso },
+    { name: 'Minimalist Vitamin C Serum', buyUrl: 'https://www.nykaa.com/serum/p/4', lastUpdatedAt: freshIso },
+    { name: 'Babyhug Soft Toy', buyUrl: 'https://www.firstcry.com/toy/5/product-detail', lastUpdatedAt: freshIso }
+  ];
+  setRefreshDepsForTests({
+    getAllUsers: () => [],
+    exportCatalogEntries: () => catalog
+  });
+  try {
+    const q = buildRefreshQueue({
+      limit: 10,
+      mode: 'urls',
+      interleave: true,
+      diversify: true,
+      now: Date.parse('2026-12-26T12:00:00.000Z')
+    });
+    assert.equal(q.diversified, true);
+    assert.equal(q.urls.length, 5);
+    assert.ok(q.categoriesIncluded.length >= 4);
+    assert.notEqual(q.urls[0].category, q.urls[1].category);
+    assert.ok(q.urls[0].categoryLabel);
+    assert.ok(q.urls[0].uniqueKey);
+
+    const q2 = buildRefreshQueue({
+      limit: 10,
+      mode: 'urls',
+      interleave: true,
+      diversify: true,
+      excludeKeys: [q.urls[0].uniqueKey],
+      now: Date.parse('2026-12-26T12:00:00.000Z')
+    });
+    assert.notEqual(q2.urls[0].uniqueKey, q.urls[0].uniqueKey);
   } finally {
     setRefreshDepsForTests(null);
   }

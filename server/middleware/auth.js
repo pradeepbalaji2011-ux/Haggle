@@ -4,8 +4,7 @@
  * Attaches req.user = { id, email, name } on success.
  */
 
-import jwt from 'jsonwebtoken';
-import { JWT_SECRET } from '../auth.js';
+import { verifySessionToken } from '../auth.js';
 import { getUserById } from '../users.js';
 
 export async function requireAuth(req, res, next) {
@@ -17,7 +16,7 @@ export async function requireAuth(req, res, next) {
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = verifySessionToken(token);
     if (!decoded || !decoded.id) {
       return res.status(401).json({ error: 'Session expired or invalid. Please log in again.' });
     }

@@ -32,10 +32,20 @@ const handleSetAlert = async (req, res) => {
       return res.status(400).json({ error: normalized.error });
     }
 
-    const updated = await setPriceAlert(req.userId, {
-      ...alertData,
-      ...normalized.value
-    });
+    const safeAlertPayload = {
+      productId: normalized.value.productId,
+      name: normalized.value.name,
+      currentPrice: normalized.value.currentPrice,
+      targetPrice: normalized.value.targetPrice,
+      baselinePrice: normalized.value.baselinePrice,
+      dropPercent: normalized.value.dropPercent,
+      alertMode: normalized.value.alertMode,
+      store: normalized.value.store,
+      image: normalized.value.image,
+      buyUrl: normalized.value.buyUrl
+    };
+
+    const updated = await setPriceAlert(req.userId, safeAlertPayload);
     res.json({ success: true, alerts: updated });
   } catch (err) {
     console.error('Error setting price alert:', err);

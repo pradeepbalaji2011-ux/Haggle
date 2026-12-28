@@ -25,7 +25,18 @@ import {
 import { Wishlist } from '../wishlist.js';
 import { PriceAlerts } from '../alerts.js';
 import { escapeHtml, formatPrice } from '../product-card.js';
-import { proxyImg, IMG_FALLBACK, IMG_PERF_ATTRS } from '../img.js';
+import { proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from '../img.js';
+
+const PROFILE_ICONS = {
+  heart: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>',
+  bell: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+  eye: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>',
+  eyeOff: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>',
+  lock: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+  key: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>',
+  message: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  shield: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>'
+};
 
 export async function renderProfilePage(container) {
   if (!container) return;
@@ -79,7 +90,7 @@ export async function renderWishlistPage(container, focusSection = 'wishlist') {
     <div class="profile-page-container">
       <div class="wishlist-guest-banner">
         <div>
-          <h2>${focusSection === 'alerts' ? '🔔 Price Drop Alerts' : '♡ Your Saved Wishlist'}</h2>
+          <h2 class="inline-heading">${focusSection === 'alerts' ? `${PROFILE_ICONS.bell}<span>Price Drop Alerts</span>` : `${PROFILE_ICONS.heart}<span>Your Saved Wishlist</span>`}</h2>
           <p>Saved locally on this device. Sign in anytime to sync your wishlist &amp; email alerts across devices.</p>
         </div>
         <a href="#/profile" class="header-login-btn" style="text-decoration:none;">Sign In to Sync →</a>
@@ -172,7 +183,7 @@ function renderAuthForm(container) {
                   autocomplete="current-password"
                   required
                 />
-                <button type="button" id="togglePasswordVisibility" class="password-toggle-btn" aria-label="Show or hide password" title="Show / hide password">👁</button>
+                <button type="button" id="togglePasswordVisibility" class="password-toggle-btn" aria-label="Show password" title="Show or hide password">${PROFILE_ICONS.eye}</button>
               </div>
               <span id="signupPasswordHint" class="field-hint" style="display:none;">Use at least 8 characters with a letter and a number.</span>
               <div id="forgotPasswordRow" style="text-align:right; margin-top:4px;">
@@ -210,7 +221,7 @@ function renderAuthForm(container) {
               aria-expanded="false"
               style="width:100%; display:flex; align-items:center; justify-content:center; gap:8px; padding:10px 14px; border-radius:10px; border:1px solid rgba(5,150,105,0.45); background:rgba(5,150,105,0.08); color:#10b981; font-weight:600; font-size:0.9rem; cursor:pointer;"
             >
-              <span aria-hidden="true">💬</span>
+              ${PROFILE_ICONS.message}
               <span>Sign in with WhatsApp OTP</span>
             </button>
 
@@ -269,7 +280,7 @@ function renderAuthForm(container) {
           </div>
 
           <div style="text-align:center; margin-top:16px; padding-top:14px; border-top:1px solid var(--border-graphite, #26262E);">
-            <a href="#/wishlist" style="font-size:0.85rem; color:var(--cerulean-light, #2BB8EA); text-decoration:none; font-weight:600;">♡ View saved Wishlist &amp; Alerts without signing in →</a>
+            <a href="#/wishlist" style="font-size:0.85rem; color:var(--cerulean-light, #2BB8EA); text-decoration:none; font-weight:600;">View saved Wishlist &amp; Alerts without signing in →</a>
           </div>
         </div>
       </div>
@@ -342,7 +353,7 @@ function renderAuthForm(container) {
     pwdInput.type = show ? 'text' : 'password';
     const btn = container.querySelector('#togglePasswordVisibility');
     if (btn) {
-      btn.textContent = show ? '🙈' : '👁';
+      btn.innerHTML = show ? PROFILE_ICONS.eyeOff : PROFILE_ICONS.eye;
       btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
     }
   });
@@ -560,7 +571,7 @@ function buildWishlistMarkup(wishlist) {
   if (!wishlist || wishlist.length === 0) {
     return `
       <div class="wishlist-empty-box">
-        <span class="empty-icon">❤️</span>
+        <span class="empty-icon" aria-hidden="true">${PROFILE_ICONS.heart}</span>
         <h3>Your wishlist is empty</h3>
         <p>Save items by clicking the heart button on any product page, and track price changes here.</p>
         <a href="#/" class="browse-link">Find Best Prices →</a>
@@ -581,7 +592,7 @@ function buildWishlistMarkup(wishlist) {
         const drop = addedP - currentP;
         priceDiffHtml = `
           <div class="wishlist-diff-row">
-            <span class="price-drop-badge">🎉 Dropped ${formatPrice(drop)}</span>
+            <span class="price-drop-badge">Dropped ${formatPrice(drop)}</span>
             <span class="price-added-note">Added at ${formatPrice(addedP)}</span>
           </div>
         `;
@@ -609,15 +620,19 @@ function buildWishlistMarkup(wishlist) {
          </a>`
       : `<a href="${detailUrl}" class="wishlist-buy-link"><span>Compare Stores</span><span aria-hidden="true">↗</span></a>`;
 
+    const cleanName = decodeEntities(item.name || 'Product');
+    const imgUrl = isValidProductImageUrl(item.image) ? proxyImg(item.image) : '';
     return `
       <div class="wishlist-item-card" data-item-id="${escapeHtml(prodId)}">
         <a href="${detailUrl}" class="wishlist-thumb-link">
-          <img src="${escapeHtml(proxyImg(item.image || ''))}" alt="${escapeHtml(item.name)}" class="wishlist-item-img" ${IMG_PERF_ATTRS} width="100" height="100" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />
+          ${imgUrl
+            ? `<img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(cleanName)}" class="wishlist-item-img" ${IMG_PERF_ATTRS} width="100" height="100" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />`
+            : PRODUCT_NO_IMG_HTML}
         </a>
         <div class="wishlist-item-info">
           <span class="wishlist-store-badge">${escapeHtml(item.store || 'Verified Store')}</span>
           <a href="${detailUrl}" class="wishlist-item-title-link">
-            <h4 class="wishlist-item-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</h4>
+            <h4 class="wishlist-item-name" title="${escapeHtml(cleanName)}">${escapeHtml(cleanName)}</h4>
           </a>
           <div class="wishlist-price-block">
             <span class="wishlist-current-price">${formatPrice(item.price)}</span>
@@ -639,7 +654,7 @@ function buildAlertsMarkup(alerts) {
   if (!alerts || alerts.length === 0) {
     return `
       <div class="alerts-empty-box">
-        <span class="empty-icon">🔔</span>
+        <span class="empty-icon" aria-hidden="true">${PROFILE_ICONS.bell}</span>
         <h4>No active price alerts</h4>
         <p>Set a target price on any product page, and we will monitor it 24/7 across Indian stores.</p>
       </div>
@@ -659,7 +674,7 @@ function buildAlertsMarkup(alerts) {
             <span class="alert-store-pill">${escapeHtml(a.store || 'Retailer')}</span>
             ${a.alertMode === 'percent' && a.dropPercent ? `<span class="alert-drop-pill">−${escapeHtml(String(a.dropPercent))}% drop</span>` : ''}
             <span class="alert-status-pill ${isReached ? 'reached' : 'tracking'}">
-              ${isReached ? '🎯 Target Reached!' : '⏱️ Tracking'}
+              ${isReached ? 'Target reached' : 'Tracking'}
             </span>
           </div>
           <h4 class="alert-product-title" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</h4>
@@ -743,7 +758,7 @@ async function renderLoggedInProfile(container, user) {
           <!-- Wishlist Panel -->
           <div class="profile-wishlist-panel">
             <div class="panel-header-row">
-              <h2>❤️ Saved Wishlist</h2>
+              <h2 class="inline-heading">${PROFILE_ICONS.heart}<span>Saved Wishlist</span></h2>
               <span class="wishlist-count-tag">${wishlist.length} item${wishlist.length === 1 ? '' : 's'}</span>
             </div>
             <div id="wishlistCardsContainer" class="wishlist-cards-list">
@@ -754,7 +769,7 @@ async function renderLoggedInProfile(container, user) {
           <!-- Active Price Alerts Panel -->
           <div class="profile-alerts-panel">
             <div class="panel-header-row">
-              <h2>🔔 Active Price Alerts</h2>
+              <h2 class="inline-heading">${PROFILE_ICONS.bell}<span>Active Price Alerts</span></h2>
               <span class="wishlist-count-tag">${alerts.length} alert${alerts.length === 1 ? '' : 's'}</span>
             </div>
             <div id="alertsContainer" class="alerts-cards-list">
@@ -789,7 +804,7 @@ async function renderLoggedInProfile(container, user) {
 
           <!-- Change Password Form -->
           <div class="password-change-block" style="margin-top:22px; padding-top:18px; border-top:1px solid var(--border);">
-            <h4 style="margin:0 0 6px; font-weight:700; color:var(--text-main);">🔑 Change Password</h4>
+            <h4 class="inline-heading">${PROFILE_ICONS.key}<span>Change Password</span></h4>
             <p style="margin:0 0 12px; font-size:0.8rem; color:var(--text-muted);">Use at least 8 characters with a letter and a number.</p>
             <form id="changePasswordForm" class="settings-form">
               <div class="form-group">
@@ -810,7 +825,7 @@ async function renderLoggedInProfile(container, user) {
 
           <!-- WhatsApp Sign-In & Recovery Card -->
           <div class="whatsapp-link-block" style="margin-top:22px; padding-top:18px; border-top:1px solid var(--border);">
-            <h4 style="margin:0 0 6px; font-weight:700; color:var(--text-main);">💬 WhatsApp Sign-In &amp; Recovery</h4>
+            <h4 class="inline-heading">${PROFILE_ICONS.message}<span>WhatsApp Sign-In &amp; Recovery</span></h4>
             <div id="waLinkAlert" class="settings-alert" style="display:none; margin-bottom:10px;" role="alert"></div>
             ${user.phoneVerified && user.phoneMasked ? `
               <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; border-radius:10px; border:1px solid rgba(16,185,129,0.4); background:rgba(16,185,129,0.08); margin-bottom:10px;">
@@ -846,7 +861,7 @@ async function renderLoggedInProfile(container, user) {
           </div>
 
           <div class="security-card">
-            <h4>🔒 Security &amp; Privacy</h4>
+            <h4 class="inline-heading">${PROFILE_ICONS.shield}<span>Security &amp; Privacy</span></h4>
             <p>Your password is cryptographically hashed with bcrypt. We never share your data with advertisers.</p>
           </div>
         </div>
@@ -855,8 +870,8 @@ async function renderLoggedInProfile(container, user) {
   `;
 
   // Logout Handler
-  container.querySelector('#profileLogoutBtn')?.addEventListener('click', () => {
-    AuthState.logout();
+  container.querySelector('#profileLogoutBtn')?.addEventListener('click', async () => {
+    await AuthState.logout();
     window.location.hash = '#/';
   });
 

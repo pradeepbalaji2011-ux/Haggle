@@ -13,7 +13,7 @@
 
 import { formatPrice as formatInr } from './config.js';
 import { Wishlist } from './wishlist.js';
-import { proxyImg, IMG_FALLBACK, IMG_PERF_ATTRS } from './img.js';
+import { proxyImg, decodeEntities as sharedDecodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from './img.js';
 
 export function escapeHtml(str = '') {
   return String(str || '').replace(/[&<>"']/g, ch => ({
@@ -55,17 +55,14 @@ export function storeColor(storeName = '') {
 }
 
 export function decodeEntities(str = '') {
-  return String(str || '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&#x27;/g, "'");
+  return sharedDecodeEntities(str);
 }
 
 export function buildDetailUrl(product, prodId = product?.id || product?.productId || product?.name || '') {
-  return `#/product/${encodeURIComponent(prodId)}?title=${encodeURIComponent(product.name || '')}&image=${encodeURIComponent(product.image || '')}&price=${encodeURIComponent(product.price || '')}&store=${encodeURIComponent(product.store || '')}&brand=${encodeURIComponent(product.brand || '')}&rating=${encodeURIComponent(product.rating || '')}&pageToken=${encodeURIComponent(product.pageToken || '')}&buyUrl=${encodeURIComponent(product.buyUrl || '')}`;
+  const cleanName = decodeEntities(product.name || '');
+  const cleanBrand = decodeEntities(product.brand || '');
+  const cleanImg = isValidProductImageUrl(product.image) ? product.image : '';
+  return `#/product/${encodeURIComponent(prodId)}?title=${encodeURIComponent(cleanName)}&image=${encodeURIComponent(cleanImg)}&price=${encodeURIComponent(product.price || '')}&store=${encodeURIComponent(product.store || '')}&brand=${encodeURIComponent(cleanBrand)}&rating=${encodeURIComponent(product.rating || '')}&pageToken=${encodeURIComponent(product.pageToken || '')}&buyUrl=${encodeURIComponent(product.buyUrl || '')}`;
 }
 
 function heartSvg(filled = false) {
@@ -98,15 +95,17 @@ export function renderProductCard(product) {
   const prodId = product.productId || product.id || encodeURIComponent(product.name);
   const detailUrl = buildDetailUrl(product, prodId);
 
-  const safeImg = (typeof product.image === 'string' && (product.image.startsWith('https://') || product.image.startsWith('/')))
+  const cleanName = decodeEntities(product.name || 'Product');
+  const cleanBrand = decodeEntities(product.brand || 'Retail');
+  const safeImg = (typeof product.image === 'string' && (product.image.startsWith('/') || isValidProductImageUrl(product.image)))
     ? product.image
     : '';
 
   const proxiedImg = safeImg ? proxyImg(safeImg) : '';
 
   const imageSrc = proxiedImg
-    ? `<img src="${escapeHtml(proxiedImg)}" alt="${escapeHtml(product.name)}" class="card-img" loading="lazy" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
-    : `<div class="card-img-placeholder" aria-hidden="true">\uD83D\uDECD\uFE0F</div>`;
+    ? `<img src="${escapeHtml(proxiedImg)}" alt="${escapeHtml(cleanName)}" class="card-img" loading="lazy" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
+    : PRODUCT_NO_IMG_HTML;
 
   const thumbHtml = proxiedImg
     ? `<img src="${escapeHtml(proxiedImg)}" alt="" class="gd-thumb" loading="lazy" ${IMG_PERF_ATTRS} onerror="this.style.display='none';">`
@@ -172,7 +171,7 @@ export function renderProductCard(product) {
   return `
     <article class="product-card" data-product-id="${escapeHtml(prodId)}">
       <div class="gd-specular" aria-hidden="true"></div>
-      <a href="${detailUrl}" class="card-link" aria-label="View details for ${escapeHtml(product.name)}">
+      <a href="${detailUrl}" class="card-link" aria-label="View details for ${escapeHtml(cleanName)}">
         <div class="card-image-wrap">
           ${imageSrc}
           <div class="card-badge-row">
@@ -182,10 +181,10 @@ export function renderProductCard(product) {
         </div>
         <div class="card-content">
           <div class="card-meta-top">
-            <span class="card-brand">${escapeHtml(product.brand || 'Electronics')}</span>
+            <span class="card-brand">${escapeHtml(cleanBrand)}</span>
             <span class="card-store-count">${escapeHtml(storeCountText)}</span>
           </div>
-          <h3 class="card-title" title="${escapeHtml(product.name)}">${escapeHtml(product.name)}</h3>
+          <h3 class="card-title" title="${escapeHtml(cleanName)}">${escapeHtml(cleanName)}</h3>
           <div class="card-pricing-row">
             <div class="price-stack">
               <span class="card-price-label">Lowest at <strong class="store-highlight">${escapeHtml(primaryStore)}</strong></span>
@@ -200,11 +199,11 @@ export function renderProductCard(product) {
       </a>
 
       <!-- Frosted Glass Hover-Reveal Dashboard -->
-      <div class="glass-dashboard" role="region" aria-label="Quick comparison for ${escapeHtml(product.name)}">
+      <div class="glass-dashboard" role="region" aria-label="Quick comparison for ${escapeHtml(cleanName)}">
         <div class="gd-row gd-head" style="--stagger: 0">
           <div class="gd-title-wrap">
             ${thumbHtml}
-            <span class="gd-name" title="${escapeHtml(product.name)}">${escapeHtml(product.name)}</span>
+            <span class="gd-name" title="${escapeHtml(cleanName)}">${escapeHtml(cleanName)}</span>
           </div>
           <button type="button" class="gd-wishlist-btn" data-product-id="${escapeHtml(prodId)}" aria-label="Toggle wishlist" title="Save to wishlist">
             ${heartSvg(false)}

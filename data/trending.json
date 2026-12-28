@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-26T17:49:40.969Z",
+  "updatedAt": "2026-12-28T05:50:53.230Z",
   "trending": [
     {
       "name": "iPhone 16"
@@ -28,20 +28,12 @@
   ],
   "biggestDrops": [
     {
-      "name": "nike boys girls slip walking shoes",
-      "price": 3495,
-      "oldPrice": 5595,
-      "drop": 2100,
-      "dropPercent": 38,
-      "store": "Flipkart"
-    },
-    {
-      "name": "Mens Winflo 12 Running Shoes",
-      "price": 7196,
-      "oldPrice": 8995,
-      "drop": 1799,
-      "dropPercent": 20,
-      "store": "Amazon India"
+      "name": "Printed Apple iPhone 16 Plus Back Cover",
+      "price": 299,
+      "oldPrice": 449,
+      "drop": 150,
+      "dropPercent": 33,
+      "store": "AJIO"
     },
     {
       "name": "boAt Airdopes 141 Gen 2, 4 Mics ENx Tech,48H Battery,ASAP Charge,Low Latency,BT v5.4 Bluetooth",
@@ -52,60 +44,20 @@
       "store": "Shopsy"
     },
     {
-      "name": "boAt Airdopes Prime Supreme,Spatial Audio,60H Battery,Quad Mic,ENx,ASAP Charge,BTv6.1 Bluetooth",
-      "price": 1499,
-      "oldPrice": 1699,
-      "drop": 200,
-      "dropPercent": 12,
-      "store": "Shopsy"
-    },
-    {
-      "name": "Pine Kids Marvel Casual Shoes With Velcro Closure & Captain America Print - Blue",
-      "price": 1077.23,
-      "oldPrice": 1199.2,
-      "drop": 121.97000000000003,
-      "dropPercent": 10,
-      "store": "FirstCry"
-    },
-    {
-      "name": "boAt Airdopes 161/163,ASAP Charge, 40 Hours Battery Bluetooth",
-      "price": 899,
-      "oldPrice": 999,
-      "drop": 100,
-      "dropPercent": 10,
-      "store": "Flipkart"
-    },
-    {
-      "name": "Mens Run Defy Running Shoes",
-      "price": 3196,
-      "oldPrice": 3395,
-      "drop": 199,
-      "dropPercent": 6,
-      "store": "Amazon India"
-    },
-    {
-      "name": "Samsung Vision AI 138 cm (55 inch) Ultra HD (4K) Mini LED Smart Tizen TV 2026 Edition with Vision AI C...",
-      "price": 46999,
-      "oldPrice": 49250,
-      "drop": 2251,
-      "dropPercent": 5,
-      "store": "Flipkart"
-    },
-    {
-      "name": "Samsung 330 L Frost Free Double Door 3 Star Refrigerator  with Convertible 5-in-1, Wifi Enabled, Bespo...",
-      "price": 42990,
-      "oldPrice": 43990,
+      "name": "JBL Flip 6 with 12Hr Playtime, Customize Audio by App,IP67 Rating, Portable 30 W Bluetooth Speaker",
+      "price": 7999,
+      "oldPrice": 8999,
       "drop": 1000,
-      "dropPercent": 2,
+      "dropPercent": 11,
       "store": "Shopsy"
     },
     {
-      "name": "asics gt 2000 14 running shoes men",
-      "price": 6999,
-      "oldPrice": 7139,
-      "drop": 140,
-      "dropPercent": 2,
-      "store": "Shopsy"
+      "name": "Women Pack of 16 Glass Bangle Set",
+      "price": 845,
+      "oldPrice": 889,
+      "drop": 44,
+      "dropPercent": 5,
+      "store": "AJIO"
     }
   ],
   "mostWishlisted": [],

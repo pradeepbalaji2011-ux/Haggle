@@ -99,7 +99,7 @@ export function computePriceVerdict({ lowestPrice, avgPrice, highestPrice, price
   if (isAllTimeLow) {
     tier = 'atl';
     label = 'All-Time Low';
-    icon = '🔥';
+    icon = '↓';
     sentence = pctBelowAvg > 0
       ? `Lowest price across ${histCount} recorded checks — ${pctBelowAvg}% below average.`
       : `Lowest price across ${histCount} recorded checks.`;

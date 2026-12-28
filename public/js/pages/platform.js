@@ -75,7 +75,6 @@ export async function renderPlatformPage(container, platformId, query = '') {
         <section class="platform-hero-card" aria-label="${escapeHtml(meta.name)} storefront">
           <div class="platform-hero-main">
             <div class="platform-identity">
-              <span class="platform-badge-dot" style="background-color:${meta.color};" aria-hidden="true"></span>
               <div>
                 <h1 class="platform-title">${escapeHtml(meta.name)}</h1>
                 <div class="platform-meta-line">

@@ -18,7 +18,9 @@ export function renderContactPage(container) {
         <!-- Left: Contact Details & Cards -->
         <div class="contact-info-cards">
           <div class="contact-card">
-            <span class="card-icon" aria-hidden="true">✉️</span>
+            <span class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22,6 12,13 2,6"/></svg>
+            </span>
             <div>
               <h3>Email Support</h3>
               <p>For inquiries, support, and retailer partnerships:</p>
@@ -28,7 +30,9 @@ export function renderContactPage(container) {
           </div>
 
           <div class="contact-card">
-            <span class="card-icon" aria-hidden="true">📞</span>
+            <span class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+            </span>
             <div>
               <h3>Toll-Free Helpline</h3>
               <p>Toll-free customer assistance across all Indian telecom circles:</p>
@@ -38,7 +42,9 @@ export function renderContactPage(container) {
           </div>
 
           <div class="contact-card">
-            <span class="card-icon" aria-hidden="true">📍</span>
+            <span class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            </span>
             <div>
               <h3>Campus &amp; Headquarters</h3>
               <p>Haggle Technologies</p>
@@ -47,11 +53,13 @@ export function renderContactPage(container) {
           </div>
 
           <div class="contact-card">
-            <span class="card-icon" aria-hidden="true">⏱️</span>
+            <span class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            </span>
             <div>
               <h3>Operating Hours</h3>
               <p>Support team active hours:</p>
-              <span class="contact-highlight" style="font-size: 0.95rem;">Mon – Sat: 9:00 AM – 8:00 PM IST</span>
+              <span class="contact-highlight contact-hours">Mon – Sat: 9:00 AM – 8:00 PM IST</span>
               <span class="response-time">Automated price alerts run 24/7</span>
             </div>
           </div>

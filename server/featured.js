@@ -15,21 +15,60 @@ import { deduplicateProducts } from './dedupe.js';
 import { validateAndCleanBuyUrl } from './links.js';
 import { exportCatalogEntries } from './catalog.js';
 import { resolveDataDir } from './data-dir.js';
+import {
+  classifyProductCategory,
+  getCategoryLabel,
+  getProductUniqueKey,
+  interleaveByCategory,
+  selectUniqueDiverseProducts
+} from './category.js';
 
 const POPULAR_SEARCHES = [
+  // Mobiles
   'iPhone 16',
   'Samsung Galaxy S25',
-  'MacBook Air M3',
-  'Sony WH 1000XM5',
   'OnePlus 13',
-  'Nike Running Shoes',
+  // Laptops & Tablets
+  'MacBook Air M3',
+  'iPad Air M2',
+  // Audio
+  'Sony WH 1000XM5',
   'boAt Airdopes 141',
-  'Philips Air Fryer'
+  'JBL Flip 6 Speaker',
+  // Watches & Wearables
+  'Noise Smartwatch',
+  'Casio Analog Watch',
+  // TV & Appliances
+  'Smart TV 55 inch',
+  'Samsung Refrigerator',
+  // Home & Kitchen
+  'Philips Air Fryer',
+  'Prestige Mixer Grinder',
+  'Milton Thermosteel Flask',
+  // Footwear
+  'Nike Running Shoes',
+  'Puma Sneakers',
+  // Fashion
+  'Cotton Kurta Men',
+  'Levi Jeans',
+  // Beauty & Grooming
+  'Minimalist Vitamin C Serum',
+  'Philips Beard Trimmer',
+  // Bags & Travel
+  'American Tourister Backpack',
+  // Cameras
+  'Canon DSLR Camera',
+  // Baby & Kids
+  'FirstCry Baby Stroller',
+  // Sports & Fitness
+  'Boldfit Yoga Mat'
 ];
 
 // Cache for 6 hours (21,600,000 ms) for live results; 5 min for catalog fallback
 const FEATURED_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const FEATURED_FALLBACK_TTL_MS = 5 * 60 * 1000;
+const MAX_RECENT_SERVED_KEYS = 60;
+const FEATURED_QUERY_BATCH_PER_REFRESH = 8;
 
 let featuredCache = {
   products: [],
@@ -37,18 +76,58 @@ let featuredCache = {
   fromCatalog: false
 };
 let featuredInFlight = null;
+let featuredQueryCursor = 0;
+let recentlyServedKeys = [];
+
+function buildCombinedCandidatePool() {
+  const catalogEntries = exportCatalogEntries().filter(p => p && p.name && Number(p.lowestPrice ?? p.price) > 0);
+  const liveEntries = Array.isArray(featuredCache.products)
+    ? featuredCache.products.filter(p => p && p.name && Number(p.lowestPrice ?? p.price) > 0)
+    : [];
+  const combined = [...liveEntries, ...catalogEntries];
+  if (combined.length === 0) return [];
+  return deduplicateProducts(combined);
+}
+
+function pickRotatingFeaturedBatch(pool, { count = 16, excludeKeys = [] } = {}) {
+  const combinedExclude = [
+    ...(Array.isArray(excludeKeys) ? excludeKeys : []),
+    ...recentlyServedKeys
+  ];
+  const { products, poolExhausted, categoriesRepresented } = selectUniqueDiverseProducts(pool, {
+    count,
+    excludeKeys: combinedExclude
+  });
+
+  const batchKeys = products.map(getProductUniqueKey).filter(Boolean);
+  if (poolExhausted) {
+    recentlyServedKeys = batchKeys.slice(0, MAX_RECENT_SERVED_KEYS);
+  } else {
+    recentlyServedKeys = [...new Set([...batchKeys, ...recentlyServedKeys])].slice(0, MAX_RECENT_SERVED_KEYS);
+  }
+
+  return {
+    products,
+    uniqueKeys: batchKeys,
+    categoriesRepresented,
+    poolExhausted
+  };
+}
 
 function buildCatalogFeaturedFallback() {
   const catalogEntries = exportCatalogEntries().filter(p => p && p.price > 0);
   if (catalogEntries.length === 0) return [];
   const mergedCatalog = deduplicateProducts(catalogEntries);
-  mergedCatalog.sort((a, b) => {
-    const aScore = (a.hasMultipleOffers ? 25 : 0) + (a.savings > 0 ? 15 : 0) + Math.min(a.top12Count || 0, 5) * 4 + (a.image ? 3 : 0) + (a.rating != null ? 1 : 0);
-    const bScore = (b.hasMultipleOffers ? 25 : 0) + (b.savings > 0 ? 15 : 0) + Math.min(b.top12Count || 0, 5) * 4 + (b.image ? 3 : 0) + (b.rating != null ? 1 : 0);
-    if (bScore !== aScore) return bScore - aScore;
-    return (b.savings || 0) - (a.savings || 0);
-  });
-  return mergedCatalog.slice(0, 16);
+  return selectUniqueDiverseProducts(mergedCatalog, { count: 24 }).products;
+}
+
+function nextQuerySlice(size = FEATURED_QUERY_BATCH_PER_REFRESH) {
+  const out = [];
+  for (let i = 0; i < Math.min(size, POPULAR_SEARCHES.length); i++) {
+    out.push(POPULAR_SEARCHES[(featuredQueryCursor + i) % POPULAR_SEARCHES.length]);
+  }
+  featuredQueryCursor = (featuredQueryCursor + size) % POPULAR_SEARCHES.length;
+  return out;
 }
 
 function refreshFeaturedLive() {
@@ -56,6 +135,7 @@ function refreshFeaturedLive() {
 
   featuredInFlight = (async () => {
     try {
+      const queriesToRun = nextQuerySlice(FEATURED_QUERY_BATCH_PER_REFRESH);
       const allFound = [];
       const BATCH_SIZE = 3;
 
@@ -90,34 +170,39 @@ function refreshFeaturedLive() {
             const bScore = (b.platformId ? 10 : 0) + Math.min(b.top12Count || 0, 5) * 2 + (b.image ? 3 : 0) + (b.price != null ? 2 : 0) + (b.buyUrl ? 1 : 0);
             return bScore - aScore;
           });
-          return deduped.slice(0, 2);
+          return deduped.slice(0, 3);
         } catch (queryErr) {
           console.warn(`[featured] Search error for query "${query}":`, queryErr.message);
           return [];
         }
       };
 
-      for (let i = 0; i < POPULAR_SEARCHES.length; i += BATCH_SIZE) {
-        const batch = POPULAR_SEARCHES.slice(i, i + BATCH_SIZE);
+      for (let i = 0; i < queriesToRun.length; i += BATCH_SIZE) {
+        const batch = queriesToRun.slice(i, i + BATCH_SIZE);
         const batchResults = await Promise.all(batch.map(processQuery));
         for (const candidates of batchResults) {
           for (const candidate of candidates) {
-            const normKey = String(candidate.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 32);
-            if (!allFound.some(existing => String(existing.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 32) === normKey)) {
-              allFound.push(candidate);
+            const normKey = getProductUniqueKey(candidate);
+            if (!allFound.some(existing => getProductUniqueKey(existing) === normKey)) {
+              const category = classifyProductCategory(candidate);
+              allFound.push({ ...candidate, category, categoryLabel: getCategoryLabel(category) });
             }
           }
         }
       }
 
       if (allFound.length > 0) {
+        // Keep a diverse rolling pool combining new finds with prior live items
+        const prevLive = Array.isArray(featuredCache.products) && !featuredCache.fromCatalog ? featuredCache.products : [];
+        const combinedLive = deduplicateProducts([...allFound, ...prevLive]);
+        const pooled = selectUniqueDiverseProducts(combinedLive, { count: 48 }).products;
         featuredCache = {
-          products: allFound,
+          products: pooled,
           timestamp: Date.now(),
           fromCatalog: false
         };
         return {
-          products: allFound,
+          products: pooled,
           cached: false,
           updatedAt: new Date(featuredCache.timestamp).toISOString()
         };
@@ -166,53 +251,56 @@ function refreshFeaturedLive() {
 }
 
 /**
- * Loads featured products across popular searches via Hybrid provider with 6h caching.
- * When cache is cold or stale and verified catalog entries exist, returns them immediately
- * while refreshing live results in the background so home page loads stay snappy.
+ * Loads unique featured products spread across different categories every time.
+ * Combines cached live results with verified catalog listings, excludes recently
+ * shown keys so reloads/shuffles rotate to fresh products across categories, and
+ * warms live results asynchronously when cache is cold or stale.
  */
-export async function getFeaturedProducts() {
+export async function getFeaturedProducts({ count = 16, excludeKeys = [], fresh = false } = {}) {
+  const safeCount = Math.max(4, Math.min(32, Math.floor(Number(count) || 16)));
   const now = Date.now();
   const activeTtl = featuredCache.fromCatalog ? FEATURED_FALLBACK_TTL_MS : FEATURED_CACHE_TTL_MS;
+  const cacheIsWarm = featuredCache.products.length > 0 && (now - featuredCache.timestamp < activeTtl);
 
-  if (featuredCache.products.length > 0 && (now - featuredCache.timestamp < activeTtl)) {
-    return {
-      products: featuredCache.products,
-      cached: true,
-      ...(featuredCache.fromCatalog ? { fromCatalog: true } : {}),
-      updatedAt: new Date(featuredCache.timestamp).toISOString()
-    };
-  }
-
-  // If we have stale cached products, serve them instantly and refresh asynchronously
-  if (featuredCache.products.length > 0) {
+  if (!cacheIsWarm && featuredCache.products.length > 0) {
     refreshFeaturedLive().catch(() => {});
-    return {
-      products: featuredCache.products,
-      cached: true,
-      stale: true,
-      ...(featuredCache.fromCatalog ? { fromCatalog: true } : {}),
-      updatedAt: new Date(featuredCache.timestamp).toISOString()
-    };
-  }
-
-  // Cold start: if verified catalog already has real priced products, serve right away & warm live cache
-  const instantCatalog = buildCatalogFeaturedFallback();
-  if (instantCatalog.length > 0) {
-    featuredCache = {
-      products: instantCatalog,
-      timestamp: now,
-      fromCatalog: true
-    };
+  } else if (!cacheIsWarm && fresh) {
     refreshFeaturedLive().catch(() => {});
+  }
+
+  const pool = buildCombinedCandidatePool();
+  if (pool.length > 0) {
+    if (!cacheIsWarm && featuredCache.products.length === 0) {
+      featuredCache = {
+        products: pool.slice(0, 48),
+        timestamp: now,
+        fromCatalog: true
+      };
+      refreshFeaturedLive().catch(() => {});
+    }
+    const picked = pickRotatingFeaturedBatch(pool, { count: safeCount, excludeKeys });
     return {
-      products: instantCatalog,
-      cached: true,
-      fromCatalog: true,
-      updatedAt: new Date(now).toISOString()
+      products: picked.products,
+      uniqueKeys: picked.uniqueKeys,
+      categories: picked.categoriesRepresented,
+      poolSize: pool.length,
+      poolExhausted: picked.poolExhausted,
+      cached: cacheIsWarm,
+      ...(featuredCache.fromCatalog ? { fromCatalog: true } : {}),
+      updatedAt: new Date(featuredCache.timestamp || now).toISOString()
     };
   }
 
-  return refreshFeaturedLive();
+  const live = await refreshFeaturedLive();
+  const picked = pickRotatingFeaturedBatch(live.products || [], { count: safeCount, excludeKeys });
+  return {
+    ...live,
+    products: picked.products,
+    uniqueKeys: picked.uniqueKeys,
+    categories: picked.categoriesRepresented,
+    poolSize: (live.products || []).length,
+    poolExhausted: picked.poolExhausted
+  };
 }
 
 /**
@@ -292,25 +380,31 @@ export function buildCrossStoreDeals({ catalogItems = [], featuredItems = [], tr
     .sort((a, b) => (b.dropPercent || 0) - (a.dropPercent || 0))
     .slice(0, 40);
 
-  // 3. Best priced catalog listings (prioritize multi-store, images, ratings)
-  const allDeals = [...merged]
+  // 3. Best priced catalog listings interleaved across categories (no wall of one category)
+  const rankedDeals = [...merged]
     .sort((a, b) => {
       const aScore = (a.hasMultipleOffers ? 40 : 0) + (a.savings > 0 ? 20 : 0) + (a.image ? 4 : 0) + (a.rating != null ? 2 : 0) + (a.buyUrl ? 1 : 0);
       const bScore = (b.hasMultipleOffers ? 40 : 0) + (b.savings > 0 ? 20 : 0) + (b.image ? 4 : 0) + (b.rating != null ? 2 : 0) + (b.buyUrl ? 1 : 0);
       if (bScore !== aScore) return bScore - aScore;
       return (b.savings || 0) - (a.savings || 0);
-    })
-    .slice(0, 80);
+    });
+  const allDeals = interleaveByCategory(rankedDeals).slice(0, 80);
+
+  const enrichList = (arr) => arr.map(p => {
+    const category = classifyProductCategory(p);
+    return { ...p, category, categoryLabel: getCategoryLabel(category) };
+  });
 
   return {
-    multiStoreDeals,
-    priceDrops,
+    multiStoreDeals: enrichList(multiStoreDeals),
+    priceDrops: enrichList(priceDrops),
     allDeals,
     stats: {
       totalProducts: merged.length,
       multiStoreCount: multiStoreDeals.length,
       dropCount: priceDrops.length,
-      storeCount: storeSet.size
+      storeCount: storeSet.size,
+      categoryCount: new Set(allDeals.map(p => p.category).filter(Boolean)).size
     }
   };
 }

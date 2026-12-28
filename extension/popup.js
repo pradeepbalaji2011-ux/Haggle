@@ -63,10 +63,13 @@ function renderRefreshUi(config, rs) {
   if (metricQueue) {
     metricQueue.textContent = `Queue: ${Number(rs.queueRemaining || 0)}`;
   }
-  const backoffs = Object.entries(rs.platformBackoffs || {}).filter(([, ts]) => Number(ts) > Date.now());
+  const now = Date.now();
+  const backoffs = Object.entries(rs.platformBackoffs || {}).filter(([, ts]) => Number(ts) > now);
   if (refreshBackoffNote) {
     if (backoffs.length > 0) {
-      const names = backoffs.map(([pid]) => pid).join(', ');
+      const names = backoffs
+        .map(([pid, ts]) => `${pid} (${Math.max(1, Math.ceil((Number(ts) - now) / 60000))}m)`)
+        .join(', ');
       refreshBackoffNote.hidden = false;
       refreshBackoffNote.textContent = `Paused temporarily (CAPTCHA): ${names}. Other stores continue checking.`;
     } else {

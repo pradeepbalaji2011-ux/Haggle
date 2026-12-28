@@ -50,6 +50,10 @@ app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: http: data: blob:; connect-src 'self' https://cdn.jsdelivr.net; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+  );
   next();
 });
 
@@ -133,10 +137,17 @@ app.use('/api/img', imagesRouter);
 // Global /api/me single source of truth for header & profile
 app.get('/api/me', handleMeEndpoint);
 
-// Global /api/featured for home page live shuffling products
-app.get('/api/featured', async (_req, res) => {
+// Global /api/featured for home page unique cross-category rotating products
+app.get('/api/featured', async (req, res) => {
   try {
-    const data = await getFeaturedProducts();
+    const rawExclude = String(req.query?.exclude || '').slice(0, 3000);
+    const excludeKeys = rawExclude
+      ? rawExclude.split(',').map(s => s.trim().toLowerCase().slice(0, 80)).filter(Boolean).slice(0, 80)
+      : [];
+    const count = req.query?.count != null ? Number(req.query.count) : 16;
+    const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
+    const data = await getFeaturedProducts({ count, excludeKeys, fresh });
+    res.setHeader('Cache-Control', 'no-store');
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: 'Could not load featured products' });
@@ -204,7 +215,7 @@ app.get('/api/affiliate/status', (_req, res) => {
 
 // Safe public status endpoint for the Haggle Companion download & sync page (#/extension)
 app.get('/api/extension/status', (_req, res) => {
-  let version = '1.2.0';
+  let version = '1.2.2';
   let zipSizeBytes = 0;
   try {
     const manifestPath = path.join(__dirname, '../extension/manifest.json');

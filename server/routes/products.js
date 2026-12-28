@@ -164,13 +164,19 @@ if (cacheCleanupTimer.unref) cacheCleanupTimer.unref();
  * GET /api/products/featured & GET /api/featured
  * Returns real cached search results from popular searches for home page shuffle
  */
-router.get(['/featured', '/api/featured'], async (_req, res) => {
+router.get(['/featured', '/api/featured'], async (req, res) => {
   try {
-    const data = await getFeaturedProducts();
+    const rawExclude = String(req.query?.exclude || '').slice(0, 3000);
+    const excludeKeys = rawExclude
+      ? rawExclude.split(',').map(s => s.trim().toLowerCase().slice(0, 80)).filter(Boolean).slice(0, 80)
+      : [];
+    const count = req.query?.count != null ? Number(req.query.count) : 16;
+    const fresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
+    const data = await getFeaturedProducts({ count, excludeKeys, fresh });
     if (Array.isArray(data?.products) && data.products.length > 0) {
       upsertCatalogProducts(data.products, 'featured');
-      res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
     }
+    res.setHeader('Cache-Control', 'no-store');
     res.json(data);
   } catch (err) {
     console.error('Featured products error:', err.message);
@@ -257,19 +263,20 @@ router.get('/search', searchRateLimiter, async (req, res) => {
             if (Array.isArray(p.stores)) {
               for (const s of p.stores) {
                 if (s && s.platformId && (s.buyUrl || s.price > 0)) {
+                  const samePlatform = s.platformId === p.platformId;
                   nestedOffers.push({
                     id: `${p.id}-${s.platformId}`,
-                    productId: p.productId,
-                    pageToken: p.pageToken,
+                    productId: s.productId || (samePlatform ? p.productId : null),
+                    pageToken: s.pageToken || (samePlatform ? p.pageToken : null),
                     name: p.name,
                     brand: p.brand,
-                    image: p.image,
+                    image: s.image || (samePlatform ? p.image : null),
                     price: s.price,
                     store: s.store,
                     platformId: s.platformId,
                     buyUrl: s.buyUrl,
-                    rating: s.rating ?? p.rating,
-                    reviews: s.reviews ?? p.reviews,
+                    rating: s.rating ?? (samePlatform ? p.rating : null),
+                    reviews: s.reviews ?? (samePlatform ? p.reviews : null),
                     delivery: s.delivery,
                     inStock: s.inStock
                   });
@@ -473,9 +480,29 @@ router.get('/compare', detailRateLimiter, async (req, res) => {
   }
 });
 
+function mergePlatformWithCatalog(platformId, q, liveProducts) {
+  const cat = getCatalogByPlatform(platformId, q, 40);
+  const catProducts = Array.isArray(cat.products) ? cat.products : [];
+  if (catProducts.length === 0) {
+    return { products: liveProducts, fromCatalog: false, catalogMergedCount: 0, lastUpdatedAt: null };
+  }
+  if (liveProducts.length === 0) {
+    return { products: catProducts, fromCatalog: true, catalogMergedCount: catProducts.length, lastUpdatedAt: cat.lastUpdatedAt };
+  }
+  const merged = deduplicateProducts([...liveProducts, ...catProducts])
+    .filter(p => String(p.platformId || '').toLowerCase() === platformId);
+  return {
+    products: merged,
+    fromCatalog: false,
+    catalogMergedCount: Math.max(0, merged.length - liveProducts.length),
+    lastUpdatedAt: cat.lastUpdatedAt
+  };
+}
+
 /**
  * GET /api/products/platform/:platformId
  * Returns real, verified products strictly from one of the Top 12 Indian platforms.
+ * Merges live results with extension-synced catalog listings so synced items always appear.
  * Supports optional ?q=<term> for searching inside that platform.
  */
 router.get('/platform/:platformId', searchRateLimiter, async (req, res) => {
@@ -489,8 +516,16 @@ router.get('/platform/:platformId', searchRateLimiter, async (req, res) => {
   const cacheKey = `${platform.id}::${q.toLowerCase()}`;
   const cached = platformCache.get(cacheKey);
   if (cached && Date.now() - cached.time < ttlSeconds() * 1000) {
+    const merged = mergePlatformWithCatalog(platform.id, q, cached.data.products || []);
     res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
-    return res.json({ ...cached.data, cached: true, updatedAt: new Date(cached.time).toISOString() });
+    return res.json({
+      ...cached.data,
+      products: merged.products,
+      count: merged.products.length,
+      catalogMergedCount: merged.catalogMergedCount,
+      cached: true,
+      updatedAt: new Date(cached.time).toISOString()
+    });
   }
 
   try {
@@ -527,23 +562,19 @@ router.get('/platform/:platformId', searchRateLimiter, async (req, res) => {
     }
 
     const responseData = await work;
-    if (responseData.products.length === 0) {
-      const cat = getCatalogByPlatform(platform.id, q, 40);
-      if (cat.products.length > 0) {
-        res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
-        return res.json({
-          ...responseData,
-          products: cat.products,
-          count: cat.products.length,
-          fromCatalog: true,
-          cached: true,
-          updatedAt: cat.lastUpdatedAt || new Date().toISOString()
-        });
-      }
-    }
-
+    const merged = mergePlatformWithCatalog(platform.id, q, responseData.products || []);
     res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
-    res.json({ ...responseData, cached: false, updatedAt: new Date().toISOString() });
+    res.json({
+      ...responseData,
+      products: merged.products,
+      count: merged.products.length,
+      fromCatalog: merged.fromCatalog,
+      catalogMergedCount: merged.catalogMergedCount,
+      cached: merged.fromCatalog,
+      updatedAt: merged.fromCatalog
+        ? (merged.lastUpdatedAt || new Date().toISOString())
+        : new Date().toISOString()
+    });
   } catch (err) {
     console.error(`Platform products error (${platform.id}):`, err.message);
     if (cached && Date.now() - cached.time < STALE_FALLBACK_MAX_MS) {
@@ -685,13 +716,18 @@ router.get('/catalog/refresh-queue', ingestRateLimiter, (req, res) => {
   const limit = Number(req.query.limit) || 15;
   const mode = String(req.query.mode || 'all').toLowerCase();
   const interleave = req.query.interleave === 'true' || req.query.interleave === '1';
+  const diversify = req.query.diversify === 'true' || req.query.diversify === '1';
+  const rawExclude = String(req.query.exclude || '').slice(0, 3000);
+  const excludeKeys = rawExclude
+    ? rawExclude.split(',').map(s => s.trim().toLowerCase().slice(0, 80)).filter(Boolean).slice(0, 80)
+    : [];
   const staleHours = Number(req.query.staleHours);
   const staleAfterMs = Number.isFinite(staleHours) && staleHours > 0
     ? staleHours * 60 * 60 * 1000
     : undefined;
 
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ ok: true, ...buildRefreshQueue({ limit, mode, interleave, staleAfterMs }) });
+  res.json({ ok: true, ...buildRefreshQueue({ limit, mode, interleave, diversify, excludeKeys, staleAfterMs }) });
 });
 
 /**

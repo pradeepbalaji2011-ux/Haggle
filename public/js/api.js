@@ -13,6 +13,11 @@ const DEFAULT_TIMEOUT_MS = 25000;
 const apiCache = new Map();
 const inFlightGets = new Map();
 
+export function clearApiCache() {
+  apiCache.clear();
+  inFlightGets.clear();
+}
+
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -119,10 +124,20 @@ export async function fetchPlatformProducts(platformId, query = '') {
 }
 
 /**
- * Fetch featured products for home page rotation
+ * Fetch unique, category-diverse featured products for home page rotation.
+ * Always bypasses stale browser cache so every load/shuffle returns fresh items.
  */
-export async function fetchFeaturedProducts() {
-  return cachedGet('/api/featured', 5 * 60 * 1000);
+export async function fetchFeaturedProducts({ exclude = [], count = 16, fresh = false } = {}) {
+  const params = new URLSearchParams();
+  if (Number.isFinite(Number(count)) && Number(count) > 0) params.set('count', String(Math.floor(Number(count))));
+  if (fresh) params.set('fresh', '1');
+  if (Array.isArray(exclude) && exclude.length > 0) {
+    params.set('exclude', exclude.slice(0, 60).join(','));
+  }
+  params.set('_t', String(Date.now()));
+  return request(`/api/featured?${params.toString()}`, {
+    cache: 'no-store'
+  });
 }
 
 /**
@@ -197,6 +212,18 @@ export async function updateProfile(token, payload) {
     method: 'PUT',
     headers: { 'Authorization': `Bearer ${token}` },
     body: payload
+  });
+}
+
+/**
+ * Log out and revoke the active session token on the server
+ */
+export async function logoutUser(token) {
+  if (!token) return { success: true };
+  return request('/api/auth/logout', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${token}` },
+    timeoutMs: 8000
   });
 }
 

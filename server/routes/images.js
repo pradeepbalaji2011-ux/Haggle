@@ -221,6 +221,30 @@ async function readBoundedBody(res, maxBytes) {
   return Buffer.concat(chunks, total);
 }
 
+const RETAILER_REFERER_MAP = [
+  ['tatacliq.com', 'https://www.tatacliq.com/'],
+  ['flixcart.com', 'https://www.flipkart.com/'],
+  ['fkcdn.com', 'https://www.flipkart.com/'],
+  ['myntassets.com', 'https://www.myntra.com/'],
+  ['ajio.com', 'https://www.ajio.com/'],
+  ['meesho.com', 'https://www.meesho.com/'],
+  ['media-amazon.com', 'https://www.amazon.in/'],
+  ['ssl-images-amazon.com', 'https://www.amazon.in/'],
+  ['fcglcdn.com', 'https://www.firstcry.com/'],
+  ['nykaa.com', 'https://www.nykaa.com/'],
+  ['jiomart.com', 'https://www.jiomart.com/'],
+  ['sdlcdn.com', 'https://www.snapdeal.com/'],
+  ['imimg.com', 'https://www.indiamart.com/']
+];
+
+function resolveRefererForHost(url) {
+  const host = url.hostname.toLowerCase();
+  for (const [suffix, referer] of RETAILER_REFERER_MAP) {
+    if (host === suffix || host.endsWith('.' + suffix)) return referer;
+  }
+  return url.origin + '/';
+}
+
 /**
  * Downloads the image following up to MAX_REDIRECTS hops,
  * re-validating SSRF safety on every redirect and capping body size under one timeout.
@@ -245,7 +269,7 @@ async function fetchImageWithRedirects(rawUrl, depth = 0, deadline = Date.now() 
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
         'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
         'Accept-Language': 'en-IN,en;q=0.9',
-        'Referer': check.url.origin + '/'
+        'Referer': resolveRefererForHost(check.url)
       }
     });
 
@@ -411,12 +435,13 @@ export async function resolveImage(rawUrl) {
 // ─── Placeholder ───────────────────────────────────────────────────────────────
 
 const PLACEHOLDER_SVG = Buffer.from(
-  `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">` +
-  `<rect width="400" height="400" fill="#1a1a20"/>` +
-  `<circle cx="200" cy="165" r="52" fill="none" stroke="#3f3f46" stroke-width="10"/>` +
-  `<circle cx="200" cy="165" r="18" fill="#3f3f46"/>` +
-  `<path d="M110 285 Q200 215 290 285" fill="none" stroke="#3f3f46" stroke-width="12" stroke-linecap="round"/>` +
-  `<text x="200" y="340" text-anchor="middle" fill="#52525b" font-family="sans-serif" font-size="20" font-weight="700">Haggle</text>` +
+  `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320">` +
+  `<rect width="320" height="320" fill="none"/>` +
+  `<g fill="none" stroke="#8a96a8" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">` +
+  `<path d="M116 118h88l-8 78h-72z"/>` +
+  `<path d="M136 118a24 24 0 0 1 48 0"/>` +
+  `</g>` +
+  `<text x="160" y="230" text-anchor="middle" fill="#7c8798" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="500" letter-spacing="0.2">Photo unavailable</text>` +
   `</svg>`,
   'utf8'
 );

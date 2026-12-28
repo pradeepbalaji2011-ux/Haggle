@@ -29,20 +29,38 @@
   <meta name="twitter:image" content="/images/haggle-logo.jpg?v=2">
 
   <!-- Structured Data (JSON-LD) -->
-  <script type="application/ld+json">
+  <script type="application/ld+json" id="haggleSiteJsonLd">
   {
     "@context": "https://schema.org",
-    "@type": "WebApplication",
-    "name": "Haggle",
-    "applicationCategory": "ShoppingApplication",
-    "operatingSystem": "All",
-    "inLanguage": "en-IN",
-    "description": "Compare live prices across Amazon, Flipkart, Myntra, AJIO, Tata CLiQ and 7 more Indian stores. Track real price history and set drop alerts.",
-    "offers": {
-      "@type": "Offer",
-      "price": "0",
-      "priceCurrency": "INR"
-    }
+    "@graph": [
+      {
+        "@type": "WebApplication",
+        "name": "Haggle",
+        "applicationCategory": "ShoppingApplication",
+        "operatingSystem": "All",
+        "inLanguage": "en-IN",
+        "description": "Compare live prices across Amazon, Flipkart, Myntra, AJIO, Tata CLiQ and 7 more Indian stores. Track real price history and set drop alerts.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "INR"
+        }
+      },
+      {
+        "@type": "WebSite",
+        "name": "Haggle",
+        "inLanguage": "en-IN",
+        "description": "Live price comparison and price drop tracking across 12 major Indian shopping platforms.",
+        "potentialAction": {
+          "@type": "SearchAction",
+          "target": {
+            "@type": "EntryPoint",
+            "urlTemplate": "/#/search/{search_term_string}"
+          },
+          "query-input": "required name=search_term_string"
+        }
+      }
+    ]
   }
   </script>
 
@@ -158,6 +176,7 @@
       <a href="#/wishlist" class="nav-link">Wishlist</a>
       <a href="#/extension" class="nav-link">Extension</a>
       <a href="#/contact" class="nav-link">Contact</a>
+      <div id="mobileNavAuth" class="mobile-nav-auth"></div>
     </nav>
   </header>
 
@@ -182,18 +201,18 @@
       <div class="v4-footer-platforms">
         <h4>CONNECTED PLATFORMS</h4>
         <div class="v4-footer-platform-list" id="footerPlatformList">
-          <span class="fp-item"><i class="fp-dot" style="background:#FF9900"></i>Amazon</span>
-          <span class="fp-item"><i class="fp-dot" style="background:#2874F0"></i>Flipkart</span>
-          <span class="fp-item"><i class="fp-dot" style="background:#FF3F6C"></i>Myntra</span>
-          <span class="fp-item"><i class="fp-dot" style="background:#E91E63"></i>Meesho</span>
-          <span class="fp-item"><i class="fp-dot" style="background:#2C4152"></i>AJIO</span>
-          <span class="fp-item"><i class="fp-dot" style="background:#0078AD"></i>JioMart</span>
-          <span class="fp-item"><i class="fp-dot" style="background:#7C3AED"></i>Shopsy</span>
-          <span class="fp-item"><i class="fp-dot" style="background:#E40046"></i>Snapdeal</span>
-          <span class="fp-item"><i class="fp-dot" style="background:#0F172A"></i>Tata CLiQ</span>
-          <span class="fp-item"><i class="fp-dot" style="background:#FC2779"></i>Nykaa</span>
-          <span class="fp-item"><i class="fp-dot" style="background:#FF6F61"></i>FirstCry</span>
-          <span class="fp-item"><i class="fp-dot" style="background:#00A699"></i>IndiaMART</span>
+          <a href="#/platform/amazon" class="fp-item">Amazon</a>
+          <a href="#/platform/flipkart" class="fp-item">Flipkart</a>
+          <a href="#/platform/myntra" class="fp-item">Myntra</a>
+          <a href="#/platform/meesho" class="fp-item">Meesho</a>
+          <a href="#/platform/ajio" class="fp-item">AJIO</a>
+          <a href="#/platform/jiomart" class="fp-item">JioMart</a>
+          <a href="#/platform/shopsy" class="fp-item">Shopsy</a>
+          <a href="#/platform/snapdeal" class="fp-item">Snapdeal</a>
+          <a href="#/platform/tatacliq" class="fp-item">Tata CLiQ</a>
+          <a href="#/platform/nykaa" class="fp-item">Nykaa</a>
+          <a href="#/platform/firstcry" class="fp-item">FirstCry</a>
+          <a href="#/platform/indiamart" class="fp-item">IndiaMART</a>
         </div>
       </div>
     </div>

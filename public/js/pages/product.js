@@ -19,7 +19,7 @@ import { fetchProductDetail, searchProducts, buildAffiliateGoUrl } from '../api.
 import { Wishlist } from '../wishlist.js';
 import { PriceAlerts } from '../alerts.js';
 import { escapeHtml, decodeEntities, renderProductCard, initGlassDashboardGrid } from '../product-card.js';
-import { proxyImg, IMG_FALLBACK, IMG_PERF_ATTRS } from '../img.js';
+import { proxyImg, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from '../img.js';
 import { formatPrice } from '../config.js';
 import { recordRecentlyViewed, renderRecentlyViewedStrip } from '../recently-viewed.js';
 import { computePriceVerdict, computeDropTargetPrice, DROP_PRESETS } from '../price-verdict.js';
@@ -168,10 +168,9 @@ async function renderProductContent(container, data, productId) {
   const brand = (!rawBrand || /^other\s*\/\s*unknown$/i.test(rawBrand))
     ? (title.trim().split(/\s+/)[0] || 'Product')
     : rawBrand;
-  const thumbnails = Array.isArray(data.thumbnails) && data.thumbnails.length > 0
-    ? data.thumbnails
-    : ['https://via.placeholder.com/400?text=Product'];
-  const activeImage = thumbnails[0];
+  const rawThumbs = Array.isArray(data.thumbnails) ? data.thumbnails : [];
+  const thumbnails = rawThumbs.filter(u => isValidProductImageUrl(u) || (typeof u === 'string' && u.startsWith('/')));
+  const activeImage = thumbnails[0] || '';
 
   const stores = Array.isArray(data.stores) ? data.stores : [];
   const matchedTop12Set = new Set(stores.map(s => s.platformId).filter(Boolean));
@@ -191,6 +190,68 @@ async function renderProductContent(container, data, productId) {
   const maxSavingsPct = (maxSavings > 0 && highestPrice > 0)
     ? Math.round((maxSavings / highestPrice) * 100)
     : 0;
+
+  // Dynamic Product JSON-LD (strictly real verified offers & prices; omit aggregateRating if absent)
+  try {
+    const existingLd = document.getElementById('haggleProductJsonLd');
+    if (existingLd) existingLd.remove();
+    if (title && (lowestPrice != null || stores.length > 0)) {
+      const ld = {
+        '@context': 'https://schema.org',
+        '@type': 'Product',
+        name: title,
+        ...(brand && brand !== 'Other / Unknown' ? { brand: { '@type': 'Brand', name: brand } } : {}),
+        ...(activeImage ? { image: activeImage } : {}),
+        ...(data.rating != null && data.reviewsCount != null && Number(data.reviewsCount) > 0
+          ? {
+              aggregateRating: {
+                '@type': 'AggregateRating',
+                ratingValue: Number(Number(data.rating).toFixed(1)),
+                reviewCount: Math.floor(Number(data.reviewsCount))
+              }
+            }
+          : {})
+      };
+      const pricedStores = stores.filter(s => Number.isFinite(Number(s.price)) && Number(s.price) > 0);
+      if (pricedStores.length > 1) {
+        ld.offers = {
+          '@type': 'AggregateOffer',
+          priceCurrency: 'INR',
+          lowPrice: Number(lowestPrice),
+          highPrice: Number(highestPrice),
+          offerCount: pricedStores.length
+        };
+      } else if (pricedStores.length === 1) {
+        ld.offers = {
+          '@type': 'Offer',
+          priceCurrency: 'INR',
+          price: Number(pricedStores[0].price),
+          availability: pricedStores[0].inStock === false
+            ? 'https://schema.org/OutOfStock'
+            : 'https://schema.org/InStock',
+          ...(pricedStores[0].buyUrl ? { url: pricedStores[0].buyUrl } : {})
+        };
+      }
+      const script = document.createElement('script');
+      script.type = 'application/ld+json';
+      script.id = 'haggleProductJsonLd';
+      script.textContent = JSON.stringify(ld);
+      document.head.appendChild(script);
+    }
+  } catch {}
+
+  // Update dynamic meta description & OG tags with verified product info
+  try {
+    const desc = lowestPrice != null
+      ? `Compare live prices for ${title} starting at ${formatPrice(lowestPrice)} across ${stores.length || 1} verified Indian store${stores.length === 1 ? '' : 's'} on Haggle.`
+      : `Compare live offers and observed price history for ${title} across 12 Indian stores on Haggle.`;
+    const setMeta = (sel, val) => { const el = document.querySelector(sel); if (el) el.setAttribute('content', val); };
+    setMeta('meta[name="description"]', desc);
+    setMeta('meta[property="og:title"]', `${title} — Compare Prices | Haggle`);
+    setMeta('meta[property="og:description"]', desc);
+    setMeta('meta[name="twitter:title"]', `${title} — Compare Prices | Haggle`);
+    setMeta('meta[name="twitter:description"]', desc);
+  } catch {}
 
   // Record in Recently Viewed (localStorage)
   recordRecentlyViewed({
@@ -385,7 +446,9 @@ async function renderProductContent(container, data, productId) {
         <!-- Left: Image Gallery & Price Alert Command Box -->
         <div class="product-gallery-panel">
           <div class="main-image-viewport">
-            <img id="mainProductPhoto" src="${escapeHtml(proxyImg(activeImage))}" alt="${escapeHtml(title)}" class="main-product-photo" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />
+            ${activeImage
+              ? `<img id="mainProductPhoto" src="${escapeHtml(proxyImg(activeImage))}" alt="${escapeHtml(title)}" class="main-product-photo" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />`
+              : PRODUCT_NO_IMG_HTML}
             <button type="button" id="toggleWishlistBtn" class="product-wishlist-btn ${isSavedInWishlist ? 'saved' : ''}" aria-label="Save to Wishlist" title="Save to Wishlist">
               <span class="heart-icon">${ICONS.heart(isSavedInWishlist)}</span>
             </button>
@@ -457,7 +520,7 @@ async function renderProductContent(container, data, productId) {
             ${(data.rating != null) ? `
             <div class="product-rating-badge">
               <span class="rating-stars">${ICONS.starBadge}${Number(data.rating).toFixed(1)}</span>
-              ${data.reviewsCount != null ? `<span class="reviews-count">(${Number(data.reviewsCount).toLocaleString('en-IN')})</span>` : ''}
+              ${data.reviewsCount != null && Number(data.reviewsCount) > 0 ? `<span class="reviews-count">(${Number(data.reviewsCount).toLocaleString('en-IN')})</span>` : ''}
             </div>` : ''}
 
             <div class="${verdictClass}">${verdictHtml}</div>
@@ -489,7 +552,8 @@ async function renderProductContent(container, data, productId) {
                 <span aria-hidden="true">↗</span><span>Share</span>
               </button>
               <button type="button" id="v4AskAiBtn" class="v4-ghost-btn v4-ai-btn" title="Ask Haggle Assistant about this product">
-                <span aria-hidden="true">✨</span><span>Ask AI</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                <span>Ask Assistant</span>
               </button>
             </div>
             <div id="shareFeedbackMsg" class="share-feedback-msg" style="display:none;"></div>
@@ -565,7 +629,6 @@ async function renderProductContent(container, data, productId) {
           <div class="ph-bento-card ph-bento-main">
             <div class="ph-card-head">
               <span class="ph-card-title">Price History Trend</span>
-              <span class="ph-card-dots" aria-hidden="true">•••</span>
             </div>
             <div id="priceChartContainer" class="chart-svg-container ph-glass-chart-container">
               <!-- Rendered when glass dashboard opens -->
@@ -587,7 +650,7 @@ async function renderProductContent(container, data, productId) {
               <div class="ph-hero-value">${lowestPrice != null ? formatPrice(lowestPrice) : '—'}</div>
               <div class="ph-hero-label">${verdict.isAllTimeLow ? 'All-Time Low Price' : 'Lowest Observed Price'}</div>
               ${verdict.isAllTimeLow
-                ? `<div class="ph-hero-delta atl">🔥 All-time low across ${verdict.historyCount} checks</div>`
+                ? `<div class="ph-hero-delta atl">All-time low across ${verdict.historyCount} checks</div>`
                 : (avgPrice && lowestPrice && lowestPrice < avgPrice)
                   ? `<div class="ph-hero-delta good">▼ ${Math.round(((avgPrice - lowestPrice) / avgPrice) * 100)}% below avg</div>`
                   : (verdict.pctAboveAvg > 0)

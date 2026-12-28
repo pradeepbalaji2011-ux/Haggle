@@ -2,11 +2,17 @@
  * public/js/recently-viewed.js — LocalStorage-backed Recently Viewed Products strip
  */
 import { escapeHtml } from './product-card.js';
-import { proxyImg, IMG_FALLBACK, IMG_PERF_ATTRS } from './img.js';
+import { proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from './img.js';
 import { formatPrice } from './config.js';
 
 const STORAGE_KEY = 'haggle_recently_viewed';
 const MAX_ITEMS = 8;
+
+function sanitizeHashUrl(rawUrl, fallbackId) {
+  const s = String(rawUrl || '').trim();
+  if (s.startsWith('#/')) return s;
+  return `#/product/${encodeURIComponent(String(fallbackId || ''))}`;
+}
 
 export function getRecentlyViewed() {
   try {
@@ -25,12 +31,12 @@ export function recordRecentlyViewed(item) {
     const next = [
       {
         id,
-        title: String(item.title).slice(0, 140),
-        brand: String(item.brand || '').slice(0, 60),
+        title: decodeEntities(item.title).slice(0, 140),
+        brand: decodeEntities(item.brand || '').slice(0, 60),
         price: Number.isFinite(Number(item.price)) && Number(item.price) > 0 ? Number(item.price) : null,
-        store: String(item.store || '').slice(0, 60),
-        image: typeof item.image === 'string' ? item.image : '',
-        url: String(item.url || window.location.hash || `#/product/${encodeURIComponent(id)}`)
+        store: decodeEntities(item.store || '').slice(0, 60),
+        image: isValidProductImageUrl(item.image) ? item.image.trim() : '',
+        url: sanitizeHashUrl(item.url || window.location.hash, id)
       },
       ...getRecentlyViewed().filter(x => String(x.id) !== id)
     ].slice(0, MAX_ITEMS);
@@ -63,17 +69,23 @@ export function renderRecentlyViewedStrip(container, { excludeId = null } = {}) 
         <button type="button" class="rv-clear-btn" data-rv-clear>Clear</button>
       </div>
       <div class="rv-strip">
-        ${items.map(item => `
-          <a href="${escapeHtml(item.url)}" class="rv-card" title="${escapeHtml(item.title)}">
+        ${items.map(item => {
+          const safeTitle = escapeHtml(decodeEntities(item.title));
+          const safeUrl = escapeHtml(sanitizeHashUrl(item.url, item.id));
+          const imgSrc = isValidProductImageUrl(item.image) ? proxyImg(item.image) : '';
+          return `
+          <a href="${safeUrl}" class="rv-card" title="${safeTitle}">
             <div class="rv-thumb-wrap">
-              <img src="${escapeHtml(proxyImg(item.image || ''))}" alt="${escapeHtml(item.title)}" class="rv-thumb" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />
+              ${imgSrc
+                ? `<img src="${escapeHtml(imgSrc)}" alt="${safeTitle}" class="rv-thumb" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />`
+                : PRODUCT_NO_IMG_HTML}
             </div>
             <div class="rv-meta">
-              <div class="rv-title">${escapeHtml(item.title)}</div>
+              <div class="rv-title">${safeTitle}</div>
               <div class="rv-price">${item.price != null ? formatPrice(item.price) : 'Check price'}</div>
             </div>
-          </a>
-        `).join('')}
+          </a>`;
+        }).join('')}
       </div>
     </div>
   `;

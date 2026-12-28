@@ -197,19 +197,88 @@ const profilePasswordRateLimiter = rateLimit({
   message: { error: 'Too many profile update attempts. Please wait 15 minutes and try again.' }
 });
 
-// ─── Session Helpers ───────────────────────────────────────────────────────────
+// ─── Session Helpers & Token Revocation ────────────────────────────────────────
+
+const revokedTokenJtis = new Map(); // jti -> expMs
+const MAX_REVOKED_TOKENS = 10000;
+
+function pruneExpiredRevocations(now = Date.now()) {
+  for (const [jti, expMs] of revokedTokenJtis.entries()) {
+    if (!expMs || now >= expMs) {
+      revokedTokenJtis.delete(jti);
+    }
+  }
+}
+
+export function isTokenRevoked(jti) {
+  if (!jti || typeof jti !== 'string') return false;
+  const expMs = revokedTokenJtis.get(jti);
+  if (!expMs) return false;
+  if (Date.now() >= expMs) {
+    revokedTokenJtis.delete(jti);
+    return false;
+  }
+  return true;
+}
+
+export function signSessionToken(user) {
+  return jwt.sign(
+    {
+      id: user.id,
+      email: user.email,
+      tv: user.tokenVersion || 0,
+      jti: crypto.randomUUID()
+    },
+    JWT_SECRET,
+    {
+      algorithm: 'HS256',
+      expiresIn: TOKEN_EXPIRY
+    }
+  );
+}
 
 /**
  * Extracts and verifies JWT from Authorization header or cookie
  */
 export function verifySessionToken(token) {
-  if (!token) return null;
+  if (!token || typeof token !== 'string') return null;
   try {
-    return jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
+    if (!decoded || typeof decoded !== 'object') return null;
+    if (decoded.jti && isTokenRevoked(decoded.jti)) return null;
+    return decoded;
   } catch {
     return null;
   }
 }
+
+/**
+ * Revokes a verified JWT by its jti until its natural expiration
+ */
+export function revokeToken(token) {
+  if (!token || typeof token !== 'string') return false;
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
+    if (!decoded || !decoded.jti) return false;
+    const now = Date.now();
+    const expMs = decoded.exp ? decoded.exp * 1000 : now + 7 * 24 * 60 * 60 * 1000;
+    if (expMs <= now) return false;
+    if (revokedTokenJtis.size >= MAX_REVOKED_TOKENS) {
+      pruneExpiredRevocations(now);
+      if (revokedTokenJtis.size >= MAX_REVOKED_TOKENS) {
+        const oldest = revokedTokenJtis.keys().next().value;
+        if (oldest !== undefined) revokedTokenJtis.delete(oldest);
+      }
+    }
+    revokedTokenJtis.set(decoded.jti, expMs);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const revokedCleanupTimer = setInterval(() => pruneExpiredRevocations(), 30 * 60 * 1000);
+if (revokedCleanupTimer.unref) revokedCleanupTimer.unref();
 
 /**
  * Express middleware to authenticate session
@@ -284,7 +353,7 @@ router.post('/register', registerRateLimiter, async (req, res) => {
       passwordHash
     });
 
-    const token = jwt.sign({ id: user.id, email: user.email, tv: user.tokenVersion || 0 }, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
+    const token = signSessionToken(user);
 
     res.json({
       success: true,
@@ -363,7 +432,7 @@ router.post('/login', async (req, res) => {
     resetLoginAttempts(rateLimitKey);
     resetLoginAttempts(emailRateKey);
 
-    const token = jwt.sign({ id: user.id, email: user.email, tv: user.tokenVersion || 0 }, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
+    const token = signSessionToken(user);
     const wishlist = await getWishlist(user.id);
 
     res.json({
@@ -455,8 +524,11 @@ router.put('/profile', requireAuth, profilePasswordRateLimiter, async (req, res)
     const updates = {};
     let passwordChanged = false;
 
-    if (name && typeof name === 'string' && name.trim()) {
-      updates.name = name.trim();
+    if (typeof name === 'string') {
+      const cleanName = name.replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+      if (cleanName) {
+        updates.name = cleanName;
+      }
     }
 
     if (newPassword !== undefined && newPassword !== '') {
@@ -493,7 +565,7 @@ router.put('/profile', requireAuth, profilePasswordRateLimiter, async (req, res)
 
     const updatedUser = await updateProfile(req.userId, updates);
     const refreshedToken = passwordChanged
-      ? jwt.sign({ id: updatedUser.id, email: updatedUser.email, tv: updatedUser.tokenVersion || 0 }, JWT_SECRET, { expiresIn: TOKEN_EXPIRY })
+      ? signSessionToken(updatedUser)
       : undefined;
 
     res.json({
@@ -520,7 +592,12 @@ router.put('/profile', requireAuth, profilePasswordRateLimiter, async (req, res)
 /**
  * POST /api/auth/logout
  */
-router.post('/logout', (_req, res) => {
+router.post('/logout', (req, res) => {
+  const authHeader = req.headers['authorization'] || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (token) {
+    revokeToken(token);
+  }
   res.json({ success: true, message: 'Logged out successfully' });
 });
 
@@ -981,7 +1058,7 @@ router.post('/login/whatsapp/verify', otpVerifyRateLimiter, async (req, res) => 
     // Consume OTP immediately (single-use)
     clearWaLoginOtp(user.id);
 
-    const token = jwt.sign({ id: user.id, email: user.email, tv: user.tokenVersion || 0 }, JWT_SECRET, { expiresIn: TOKEN_EXPIRY });
+    const token = signSessionToken(user);
     const wishlist = await getWishlist(user.id);
 
     return res.json({

@@ -9,23 +9,44 @@
 import { fetchFeaturedProducts, fetchCatalogStats } from '../api.js';
 import { escapeHtml } from '../product-card.js';
 import { formatPrice } from '../config.js';
-import { proxyImg, IMG_FALLBACK, IMG_PERF_ATTRS } from '../img.js';
+import { proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from '../img.js';
 
 let currentProducts = [];
 let currentPage = 0;
+const SEEN_FEATURED_STORAGE_KEY = 'hg_seen_featured_v1';
+
+function readSeenFeaturedKeys() {
+  try {
+    const raw = sessionStorage.getItem(SEEN_FEATURED_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.slice(0, 60) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSeenFeaturedKeys(keys, reset = false) {
+  try {
+    const next = reset
+      ? [...new Set(keys)].slice(0, 60)
+      : [...new Set([...keys, ...readSeenFeaturedKeys()])].slice(0, 60);
+    sessionStorage.setItem(SEEN_FEATURED_STORAGE_KEY, JSON.stringify(next));
+  } catch {}
+}
 
 function sanitizeImageUrl(url) {
   if (!url || typeof url !== 'string') return '';
   const trimmed = url.trim();
-  if (trimmed.startsWith('https://') || trimmed.startsWith('/')) {
-    return trimmed;
-  }
-  return '';
+  if (trimmed.startsWith('/')) return trimmed;
+  return isValidProductImageUrl(trimmed) ? trimmed : '';
 }
 
 function buildProductDetailUrl(p) {
   const prodId = p.productId || p.id || encodeURIComponent(p.name || 'product');
-  return `#/product/${encodeURIComponent(prodId)}?title=${encodeURIComponent(p.name || '')}&image=${encodeURIComponent(p.image || '')}&price=${encodeURIComponent(p.price || '')}&store=${encodeURIComponent(p.store || '')}&brand=${encodeURIComponent(p.brand || '')}&rating=${encodeURIComponent(p.rating || '')}&pageToken=${encodeURIComponent(p.pageToken || '')}&buyUrl=${encodeURIComponent(p.buyUrl || '')}`;
+  const cleanName = decodeEntities(p.name || '');
+  const cleanBrand = decodeEntities(p.brand || '');
+  const cleanImg = sanitizeImageUrl(p.image);
+  return `#/product/${encodeURIComponent(prodId)}?title=${encodeURIComponent(cleanName)}&image=${encodeURIComponent(cleanImg)}&price=${encodeURIComponent(p.price || '')}&store=${encodeURIComponent(p.store || '')}&brand=${encodeURIComponent(cleanBrand)}&rating=${encodeURIComponent(p.rating || '')}&pageToken=${encodeURIComponent(p.pageToken || '')}&buyUrl=${encodeURIComponent(p.buyUrl || '')}`;
 }
 
 const CATEGORY_ITEMS = [
@@ -169,6 +190,9 @@ export async function renderHomePage(container) {
             <div class="hg-section-actions">
               <a href="#/deals" class="hg-text-link">View all deals</a>
               <div class="hg-pager">
+                <button type="button" id="shuffleRefreshBtn" class="hg-pager-btn" aria-label="Shuffle unique deals" title="Load a new mix from different categories">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+                </button>
                 <button type="button" id="shufflePrevBtn" class="hg-pager-btn" aria-label="Previous deals">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
                 </button>
@@ -225,7 +249,6 @@ export async function renderHomePage(container) {
           <div class="hg-retailer-grid">
             ${RETAILER_ITEMS.map(store => `
               <a href="#/platform/${encodeURIComponent(store.id)}" class="hg-retailer-tile" data-platform-id="${escapeHtml(store.id)}">
-                <span class="hg-retailer-dot" style="background-color:${store.color};" aria-hidden="true"></span>
                 <span class="hg-retailer-name">${escapeHtml(store.name)}</span>
                 <span class="hg-retailer-count" data-count-for="${escapeHtml(store.id)}"></span>
               </a>
@@ -272,60 +295,77 @@ export async function renderHomePage(container) {
   // Hydrate real indexed product counts on the 12 retailer tiles (non-blocking)
   hydrateRetailerCounts(container);
 
-  // Load real cached featured deals
+  // Load unique cross-category featured deals (rotates every load & on Shuffle click)
   const viewport = container.querySelector('#homeShuffleViewport');
+  const refreshBtn = container.querySelector('#shuffleRefreshBtn');
   const prevBtn = container.querySelector('#shufflePrevBtn');
   const nextBtn = container.querySelector('#shuffleNextBtn');
 
-  try {
-    const data = await fetchFeaturedProducts();
-    currentProducts = Array.isArray(data.products) && data.products.length > 0 ? data.products : [];
+  const totalPages = () => Math.max(1, Math.ceil(currentProducts.length / getPageSize()));
+  const updatePagerState = () => {
+    const multi = totalPages() > 1;
+    if (prevBtn) prevBtn.disabled = !multi;
+    if (nextBtn) nextBtn.disabled = !multi;
+  };
 
+  async function loadUniqueBatch(isManualShuffle = false) {
     if (!viewport) return;
+    if (refreshBtn) refreshBtn.disabled = true;
+    try {
+      const exclude = readSeenFeaturedKeys();
+      const data = await fetchFeaturedProducts({ exclude, count: 16, fresh: isManualShuffle });
+      currentProducts = Array.isArray(data.products) && data.products.length > 0 ? data.products : [];
+      currentPage = 0;
 
-    if (currentProducts.length === 0) {
-      viewport.innerHTML = `
-        <div class="hg-empty-state">
-          <p>Live prices are temporarily unavailable. Use the search bar above to fetch real-time offers across stores.</p>
-        </div>
-      `;
-      if (prevBtn) prevBtn.disabled = true;
-      if (nextBtn) nextBtn.disabled = true;
-      return;
-    }
+      if (Array.isArray(data.uniqueKeys) && data.uniqueKeys.length > 0) {
+        writeSeenFeaturedKeys(data.uniqueKeys, Boolean(data.poolExhausted));
+      }
 
-    renderDealsGrid(viewport);
+      if (currentProducts.length === 0) {
+        viewport.innerHTML = `
+          <div class="hg-empty-state">
+            <p>Live prices are temporarily unavailable. Use the search bar above to fetch real-time offers across stores.</p>
+          </div>
+        `;
+        if (prevBtn) prevBtn.disabled = true;
+        if (nextBtn) nextBtn.disabled = true;
+        return;
+      }
 
-    const totalPages = () => Math.max(1, Math.ceil(currentProducts.length / getPageSize()));
-    const updatePagerState = () => {
-      const multi = totalPages() > 1;
-      if (prevBtn) prevBtn.disabled = !multi;
-      if (nextBtn) nextBtn.disabled = !multi;
-    };
-    updatePagerState();
-
-    prevBtn?.addEventListener('click', () => {
-      const pages = totalPages();
-      currentPage = (currentPage - 1 + pages) % pages;
       renderDealsGrid(viewport);
-    });
-
-    nextBtn?.addEventListener('click', () => {
-      const pages = totalPages();
-      currentPage = (currentPage + 1) % pages;
-      renderDealsGrid(viewport);
-    });
-  } catch {
-    if (viewport) {
-      viewport.innerHTML = `
-        <div class="hg-empty-state">
-          <p>Live prices are temporarily unavailable. Please try again shortly.</p>
-        </div>
-      `;
+      updatePagerState();
+    } catch {
+      if (currentProducts.length === 0) {
+        viewport.innerHTML = `
+          <div class="hg-empty-state">
+            <p>Live prices are temporarily unavailable. Please try again shortly.</p>
+          </div>
+        `;
+        if (prevBtn) prevBtn.disabled = true;
+        if (nextBtn) nextBtn.disabled = true;
+      }
+    } finally {
+      if (refreshBtn) refreshBtn.disabled = false;
     }
-    if (prevBtn) prevBtn.disabled = true;
-    if (nextBtn) nextBtn.disabled = true;
   }
+
+  refreshBtn?.addEventListener('click', () => {
+    loadUniqueBatch(true);
+  });
+
+  prevBtn?.addEventListener('click', () => {
+    const pages = totalPages();
+    currentPage = (currentPage - 1 + pages) % pages;
+    renderDealsGrid(viewport);
+  });
+
+  nextBtn?.addEventListener('click', () => {
+    const pages = totalPages();
+    currentPage = (currentPage + 1) % pages;
+    renderDealsGrid(viewport);
+  });
+
+  await loadUniqueBatch(false);
 }
 
 async function hydrateRetailerCounts(container) {
@@ -370,8 +410,10 @@ function renderDealsGrid(viewport) {
   const cardsHtml = slice.map(p => {
     const detailUrl = buildProductDetailUrl(p);
     const safeImg = sanitizeImageUrl(p.image);
-    const title = escapeHtml(p.name || 'Product');
-    const store = escapeHtml(p.store || 'Verified Store');
+    const title = escapeHtml(decodeEntities(p.name || 'Product'));
+    const store = escapeHtml(decodeEntities(p.store || 'Verified Store'));
+    const categoryLabel = p.categoryLabel ? escapeHtml(p.categoryLabel) : '';
+    const metaLine = categoryLabel ? `${store} \u00b7 ${categoryLabel}` : store;
     const price = formatPrice(p.lowestPrice ?? p.price);
     const savingsText = p.savings > 0 ? `Save ${formatPrice(p.savings)}` : '';
 
@@ -382,10 +424,10 @@ function renderDealsGrid(viewport) {
         <div class="hg-deal-media">
           ${proxiedImg
             ? `<img src="${escapeHtml(proxiedImg)}" alt="${title}" loading="lazy" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
-            : '<span class="hg-deal-noimg">No image</span>'}
+            : PRODUCT_NO_IMG_HTML}
         </div>
         <div class="hg-deal-body">
-          <div class="hg-deal-store">${store}</div>
+          <div class="hg-deal-store">${metaLine}</div>
           <h3 class="hg-deal-title" title="${title}">${title}</h3>
           <div class="hg-deal-price-row">
             <span class="hg-deal-price">${price}</span>

@@ -19,6 +19,46 @@ import { renderProfilePage } from './pages/profile.js';
 
 const appRoot = document.getElementById('app-root');
 
+const DEFAULT_SEO = {
+  title: 'Haggle — Compare Real Prices Across 12 Indian Stores',
+  description: 'Compare live prices across Amazon, Flipkart, Myntra, AJIO, Tata CLiQ and 7 more Indian stores. Track real price history and set drop alerts.',
+  path: '/'
+};
+
+export function updateSeoMeta({ title, description, path } = {}) {
+  const safeTitle = String(title || DEFAULT_SEO.title).trim();
+  const safeDesc = String(description || DEFAULT_SEO.description).trim();
+  const safePath = String(path || DEFAULT_SEO.path).trim();
+
+  document.title = safeTitle;
+
+  const setMeta = (selector, attr, val) => {
+    const el = document.querySelector(selector);
+    if (el) el.setAttribute(attr, val);
+  };
+
+  setMeta('meta[name="description"]', 'content', safeDesc);
+  setMeta('meta[property="og:title"]', 'content', safeTitle);
+  setMeta('meta[property="og:description"]', 'content', safeDesc);
+  setMeta('meta[name="twitter:title"]', 'content', safeTitle);
+  setMeta('meta[name="twitter:description"]', 'content', safeDesc);
+
+  try {
+    const canonicalUrl = safePath.startsWith('http')
+      ? safePath
+      : `${window.location.origin}${safePath.startsWith('/') ? safePath : '/' + safePath}`;
+    const canonEl = document.getElementById('canonicalLink');
+    const ogUrlEl = document.getElementById('ogUrlMeta');
+    if (canonEl) canonEl.setAttribute('href', canonicalUrl);
+    if (ogUrlEl) ogUrlEl.setAttribute('content', canonicalUrl);
+  } catch {}
+}
+
+function clearProductJsonLd() {
+  const el = document.getElementById('haggleProductJsonLd');
+  if (el) el.remove();
+}
+
 /**
  * Hash router matching URL hashes to page renderers
  */
@@ -27,6 +67,11 @@ export async function router() {
 
   const rawHash = window.location.hash || '#/';
   const cleanHash = rawHash.replace(/^#\/?/, ''); // strip leading # and /
+
+  // Remove stale Product structured data unless the new route re-injects it
+  if (!cleanHash.startsWith('product')) {
+    clearProductJsonLd();
+  }
 
   // Scroll to top on navigation
   window.scrollTo({ top: 0, behavior: 'instant' });
@@ -43,7 +88,13 @@ export async function router() {
     const query = cleanHash.slice('search/'.length);
     const decoded = decodeURIComponent(query || '').trim();
     setHeaderSearch(decoded);
-    document.title = decoded ? `${decoded} — Compare Prices | Haggle` : 'Search | Haggle';
+    updateSeoMeta({
+      title: decoded ? `${decoded} — Compare Prices | Haggle` : 'Search Products | Haggle',
+      description: decoded
+        ? `Compare live prices for ${decoded} across Amazon, Flipkart, Myntra, AJIO, Tata CLiQ and 7 more Indian stores.`
+        : DEFAULT_SEO.description,
+      path: '/'
+    });
     await renderSearchPage(appRoot, query);
     return;
   }
@@ -56,6 +107,26 @@ export async function router() {
     const params = qIndex !== -1 ? new URLSearchParams(remaining.slice(qIndex + 1)) : null;
     const platformQuery = params ? String(params.get('q') || '').trim() : '';
     setHeaderSearch('');
+    const STORE_DISPLAY_NAMES = {
+      amazon: 'Amazon India',
+      flipkart: 'Flipkart',
+      myntra: 'Myntra',
+      ajio: 'AJIO',
+      tatacliq: 'Tata CLiQ',
+      jiomart: 'JioMart',
+      nykaa: 'Nykaa',
+      meesho: 'Meesho',
+      shopsy: 'Shopsy',
+      snapdeal: 'Snapdeal',
+      firstcry: 'FirstCry',
+      indiamart: 'IndiaMART'
+    };
+    const storeName = STORE_DISPLAY_NAMES[platformId.toLowerCase()] || (platformId ? platformId.charAt(0).toUpperCase() + platformId.slice(1) : 'Store');
+    updateSeoMeta({
+      title: `${storeName} Live Prices & Deals | Haggle`,
+      description: `Browse verified product listings and real-time prices from ${storeName} alongside 11 other Indian retailers on Haggle.`,
+      path: `/platform/${encodeURIComponent(platformId)}`
+    });
     const { renderPlatformPage } = await import('./pages/platform.js');
     await renderPlatformPage(appRoot, platformId, platformQuery);
     return;
@@ -90,9 +161,15 @@ export async function router() {
       productId = queryParams.id || queryParams.productId || '';
     }
 
-    document.title = queryParams.title
-      ? `${queryParams.title} — Compare Prices | Haggle`
-      : 'Product Comparison | Haggle';
+    updateSeoMeta({
+      title: queryParams.title
+        ? `${queryParams.title} — Compare Prices | Haggle`
+        : 'Product Comparison | Haggle',
+      description: queryParams.title
+        ? `Compare live offers and observed price history for ${queryParams.title} across 12 Indian shopping platforms.`
+        : DEFAULT_SEO.description,
+      path: '/'
+    });
     await renderProductPage(appRoot, productId, queryParams);
     return;
   }
@@ -101,7 +178,13 @@ export async function router() {
   if (cleanHash === 'wishlist' || cleanHash.startsWith('wishlist') || cleanHash === 'alerts' || cleanHash.startsWith('alerts')) {
     setHeaderSearch('');
     const isAlerts = cleanHash.startsWith('alerts');
-    document.title = isAlerts ? 'Price Alerts | Haggle' : 'Wishlist | Haggle';
+    updateSeoMeta({
+      title: isAlerts ? 'Price Drop Alerts | Haggle' : 'Saved Wishlist | Haggle',
+      description: isAlerts
+        ? 'Manage your target price drop alerts and receive notifications when prices fall across Indian stores.'
+        : 'View and track your saved products across 12 Indian shopping platforms.',
+      path: isAlerts ? '/alerts' : '/wishlist'
+    });
     const { renderWishlistPage } = await import('./pages/profile.js');
     await renderWishlistPage(appRoot, isAlerts ? 'alerts' : 'wishlist');
     return;
@@ -110,7 +193,11 @@ export async function router() {
   // Route 4: Profile & Login Page — #/profile or #/login
   if (cleanHash === 'profile' || cleanHash.startsWith('profile') || cleanHash === 'login' || cleanHash.startsWith('login')) {
     setHeaderSearch('');
-    document.title = 'Account | Haggle';
+    updateSeoMeta({
+      title: 'Account & Settings | Haggle',
+      description: 'Sign in to sync your Haggle wishlist, price drop alerts, and account settings across devices.',
+      path: '/profile'
+    });
     await renderProfilePage(appRoot);
     return;
   }
@@ -118,7 +205,11 @@ export async function router() {
   // Route 5: Contact & Support Page — #/contact
   if (cleanHash === 'contact' || cleanHash.startsWith('contact')) {
     setHeaderSearch('');
-    document.title = 'Contact & Support | Haggle';
+    updateSeoMeta({
+      title: 'Contact & Support | Haggle',
+      description: 'Reach Haggle support to report price inaccuracies, suggest stores, or ask questions about price alerts.',
+      path: '/contact'
+    });
     const { renderContactPage } = await import('./pages/contact.js');
     renderContactPage(appRoot);
     return;
@@ -127,7 +218,11 @@ export async function router() {
   // Route 6: Deals Page — #/deals (dedicated cross-store matches & observed price drops)
   if (cleanHash === 'deals' || cleanHash.startsWith('deals')) {
     setHeaderSearch('');
-    document.title = 'Cross-Store Deals & Drops | Haggle';
+    updateSeoMeta({
+      title: 'Cross-Store Deals & Price Drops | Haggle',
+      description: 'Discover verified cross-store savings and observed price drops across Amazon, Flipkart, Myntra, AJIO and more.',
+      path: '/deals'
+    });
     const { renderDealsPage } = await import('./pages/deals.js');
     await renderDealsPage(appRoot);
     return;
@@ -136,7 +231,11 @@ export async function router() {
   // Route 7: Chrome Extension Download & Live Sync Status — #/extension
   if (cleanHash === 'extension' || cleanHash.startsWith('extension')) {
     setHeaderSearch('');
-    document.title = 'Chrome Extension & Sync Status | Haggle';
+    updateSeoMeta({
+      title: 'Chrome Extension & Sync Status | Haggle',
+      description: 'Download the Haggle Companion browser extension to compare live prices on product pages and sync fresh prices across 12 Indian stores.',
+      path: '/extension'
+    });
     const { renderExtensionPage } = await import('./pages/extension.js');
     await renderExtensionPage(appRoot);
     return;
@@ -144,7 +243,7 @@ export async function router() {
 
   // Default Route: Home Page — #/ or empty
   setHeaderSearch('');
-  document.title = 'Haggle — Compare Real Prices Across 12 Indian Stores';
+  updateSeoMeta(DEFAULT_SEO);
   await renderHomePage(appRoot);
 }
 

@@ -10,7 +10,7 @@
 import { searchProducts } from '../api.js';
 import { renderProductCard, initGlassDashboardGrid, escapeHtml, buildDetailUrl } from '../product-card.js';
 import { renderRecentlyViewedStrip } from '../recently-viewed.js';
-import { proxyImg, IMG_FALLBACK } from '../img.js';
+import { proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, PRODUCT_NO_IMG_HTML } from '../img.js';
 import { formatPrice } from '../config.js';
 
 let latestSearchRequestId = 0;
@@ -130,7 +130,9 @@ export async function renderSearchPage(container, query) {
       if (statusText) statusText.textContent = '0 products found';
       gridContainer.innerHTML = `
         <div class="search-empty-box">
-          <span class="empty-icon">🛍️</span>
+          <span class="empty-icon" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+          </span>
           <h3>No matching products found</h3>
           <p>We could not find verified offers matching “${escapeHtml(decodedQuery)}”.</p>
           <p class="empty-tip">Tip: Try searching for a brand and model name (e.g. “iPhone 16” or “Sony WH-1000XM5”).</p>
@@ -296,7 +298,9 @@ export async function renderSearchPage(container, query) {
       if (filtered.length === 0) {
         gridContainer.innerHTML = `
           <div class="search-empty-box" style="grid-column: 1 / -1;">
-            <span class="empty-icon">🔍</span>
+            <span class="empty-icon" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+            </span>
             <h3>No products match these filters</h3>
             <p>Try resetting the store filter or showing all items.</p>
           </div>
@@ -334,9 +338,11 @@ export async function renderSearchPage(container, query) {
                 <div class="compare-col ${isCheapest ? 'is-winner' : ''}">
                   ${isCheapest ? '<span class="compare-winner-badge">LOWEST PRICE</span>' : ''}
                   <div class="compare-col-img">
-                    <img src="${escapeHtml(proxyImg(p.image || ''))}" alt="${escapeHtml(p.name || '')}" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />
+                    ${isValidProductImageUrl(p.image)
+                      ? `<img src="${escapeHtml(proxyImg(p.image))}" alt="${escapeHtml(decodeEntities(p.name || ''))}" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />`
+                      : PRODUCT_NO_IMG_HTML}
                   </div>
-                  <div class="compare-col-title">${escapeHtml(p.name || '')}</div>
+                  <div class="compare-col-title">${escapeHtml(decodeEntities(p.name || ''))}</div>
                   <div class="compare-col-price">${Number.isFinite(price) && price > 0 ? formatPrice(price) : 'Check price'}</div>
                   <div class="compare-col-meta">
                     <div><span>Store</span><strong>${escapeHtml(p.store || 'Multiple')}</strong></div>
@@ -480,7 +486,9 @@ export async function renderSearchPage(container, query) {
     if (gridContainer) {
       gridContainer.innerHTML = `
         <div class="search-error-box">
-          <span class="error-icon">⚠️</span>
+          <span class="error-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </span>
           <h3>Could not complete search</h3>
           <p>${escapeHtml(err.message || 'Network problem or API quota exceeded. Please try again.')}</p>
           <button type="button" id="searchRetryBtn" class="retry-btn">Try Again</button>
