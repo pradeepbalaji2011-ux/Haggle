@@ -149,8 +149,8 @@ const inFlightDetails = new Map();
 const inFlightPlatform = new Map();
 const STALE_FALLBACK_MAX_MS = 6 * 60 * 60 * 1000;
 const ttlSeconds = () => {
-  const n = Number(process.env.CACHE_TTL_SECONDS || 300);
-  return Number.isFinite(n) && n >= 30 ? n : 300;
+  const n = Number(process.env.CACHE_TTL_SECONDS || 900);
+  return Number.isFinite(n) && n >= 30 ? n : 900;
 };
 
 // Prune expired cache entries every 10 minutes (unref prevents blocking process exit)
@@ -196,12 +196,16 @@ router.get('/search', searchRateLimiter, async (req, res) => {
 
   const key = q.toLowerCase();
   const cached = searchCache.get(key);
-  if (cached && Date.now() - cached.time < ttlSeconds() * 1000) {
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+  const now = Date.now();
+  const isFresh = cached && (now - cached.time < ttlSeconds() * 1000);
+  const isStaleUsable = cached && (now - cached.time < STALE_FALLBACK_MAX_MS);
+
+  if (isFresh) {
+    res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
     return res.json({ ...cached.data, cached: true, updatedAt: new Date(cached.time).toISOString() });
   }
 
-  try {
+  const startSearchRefresh = () => {
     let work = inFlightSearches.get(key);
     if (!work) {
       work = (async () => {
@@ -294,8 +298,18 @@ router.get('/search', searchRateLimiter, async (req, res) => {
       });
       inFlightSearches.set(key, work);
     }
+    return work;
+  };
 
-    const responseData = await work;
+  // Stale-While-Revalidate: serve cached results instantly while refreshing in background
+  if (isStaleUsable) {
+    startSearchRefresh().catch(() => {});
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=600');
+    return res.json({ ...cached.data, cached: true, stale: true, updatedAt: new Date(cached.time).toISOString() });
+  }
+
+  try {
+    const responseData = await startSearchRefresh();
     if (responseData.products.length === 0) {
       const cat = searchCatalog(q, 40);
       if (cat.products.length > 0) {
@@ -331,7 +345,7 @@ router.get('/search', searchRateLimiter, async (req, res) => {
       return res.json({ query: q, products: [], count: 0, message: 'Live prices are temporarily unavailable, please try again shortly.', cached: false, updatedAt: new Date().toISOString() });
     }
 
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+    res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
     res.json({ ...responseData, cached: false, updatedAt: new Date().toISOString() });
   } catch (err) {
     console.error('Product search error:', err.message);
@@ -361,12 +375,16 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
   const cleanTitle = String(req.query.title || '').trim().slice(0, 240);
   const detailCacheKey = `${productId}::${cleanTitle.toLowerCase()}`;
   const cached = detailCache.get(detailCacheKey);
-  if (cached && Date.now() - cached.time < ttlSeconds() * 1000) {
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+  const now = Date.now();
+  const isFresh = cached && (now - cached.time < ttlSeconds() * 1000);
+  const isStaleUsable = cached && (now - cached.time < STALE_FALLBACK_MAX_MS);
+
+  if (isFresh) {
+    res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
     return res.json({ ...cached.data, cached: true });
   }
 
-  try {
+  const startDetailRefresh = () => {
     let work = inFlightDetails.get(detailCacheKey);
     if (!work) {
       const cleanBuyUrl = safeHttpUrl(req.query.buyUrl);
@@ -471,9 +489,19 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
       });
       inFlightDetails.set(detailCacheKey, work);
     }
+    return work;
+  };
 
-    const data = await work;
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+  // Stale-While-Revalidate: return cached detail immediately while refreshing in background
+  if (isStaleUsable) {
+    startDetailRefresh().catch(() => {});
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=600');
+    return res.json({ ...cached.data, cached: true, stale: true });
+  }
+
+  try {
+    const data = await startDetailRefresh();
+    res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
     res.json({ ...data, cached: false });
   } catch (err) {
     console.error('Product detail error:', err.message);
@@ -641,7 +669,7 @@ router.get('/platform/:platformId', searchRateLimiter, async (req, res) => {
  * Real cross-store matched deals and observed price drops across the verified catalog.
  */
 router.get('/deals', (_req, res) => {
-  res.setHeader('Cache-Control', 'public, max-age=60');
+  res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
   res.json(getCrossStoreDealsPayload());
 });
 
@@ -650,7 +678,7 @@ router.get('/deals', (_req, res) => {
  * Public summary of verified indexed product counts per Top 12 platform.
  */
 router.get('/catalog/stats', (_req, res) => {
-  res.setHeader('Cache-Control', 'public, max-age=60');
+  res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
   res.json({ ok: true, ...getCatalogStats() });
 });
 

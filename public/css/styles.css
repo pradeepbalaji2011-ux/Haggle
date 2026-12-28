@@ -10634,6 +10634,43 @@ h1, h2, h3, h4 {
   line-height: 1.45;
 }
 
+.pdp-section-sub.is-hydrating {
+  color: var(--accent, #0f52ba);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.pdp-section-sub.is-hydrating::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: currentColor;
+  animation: pdpHydratePulse 1s ease-in-out infinite;
+}
+
+@keyframes pdpHydratePulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.1); }
+}
+
+.pdp-section-sub.is-error {
+  color: var(--text-muted, #64748b);
+}
+
+.pdp-inline-retry {
+  background: none;
+  border: none;
+  padding: 0;
+  margin-left: 2px;
+  color: var(--accent, #0f52ba);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* Deduplicated Compare Table annotations */
 .pdp-upgraded .price-table-wrapper {
   overflow-x: auto;

@@ -57,7 +57,7 @@ import {
 
 const router = express.Router();
 
-const SITE_URL = process.env.SITE_URL || 'https://haggle-2mki.onrender.com';
+const SITE_URL = process.env.SITE_URL || 'https://www.haggledeals.in';
 
 const rawJwtSecret = (process.env.JWT_SECRET || '').trim();
 if (process.env.NODE_ENV === 'production') {

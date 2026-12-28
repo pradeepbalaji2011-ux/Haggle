@@ -77,7 +77,27 @@ export function getScrapersHealth() {
 // ─── Configuration ──────────────────────────────────────────────────────────
 
 const MAX_PER_STORE = 20;
-const FETCH_TIMEOUT_MS = 10000;
+const FETCH_TIMEOUT_MS = 3500;
+const SEARCH_DEADLINE_MS = 2300;
+const DETAIL_SEARCH_DEADLINE_MS = 1800;
+
+function withTimeoutReject(promise, ms, label = 'timeout') {
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(label);
+      err.code = 'ETIMEDOUT';
+      reject(err);
+    }, ms);
+    if (timer.unref) timer.unref();
+  });
+  return Promise.race([
+    Promise.resolve(promise).finally(() => {
+      if (timer) clearTimeout(timer);
+    }),
+    timeoutPromise
+  ]);
+}
 
 const USER_AGENTS = [
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -509,7 +529,7 @@ export async function scrapeShopsy(query) {
     let res = null;
     try {
       res = await fetch(directUrl, {
-        signal: AbortSignal.timeout(3500),
+        signal: AbortSignal.timeout(1200),
         headers: {
           'User-Agent': nextUserAgent(),
           'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
@@ -527,7 +547,7 @@ export async function scrapeShopsy(query) {
     if (!html || html.length < 500) {
       const fkUrl = `https://www.flipkart.com/search?q=${encodeURIComponent(query)}`;
       const fkRes = await fetch(fkUrl, {
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        signal: AbortSignal.timeout(1800),
         headers: {
           'User-Agent': nextUserAgent(),
           'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
@@ -1224,7 +1244,7 @@ export async function scrapeFirstCry(query) {
  * Note: ShopClues, Lenskart, and Tata Neu were removed — they returned 100% fabricated
  * prices with no real HTTP requests to product pages.
  */
-export async function searchShopping(query) {
+export async function searchShopping(query, options = {}) {
   const cleanQuery = String(query || '').trim();
   const providerLabel = 'Live Scraper (Amazon + Flipkart + AJIO + JioMart + IndiaMART + Shopsy + Myntra + Nykaa + Meesho + Tata CLiQ + FirstCry + Snapdeal)';
   if (!cleanQuery) {
@@ -1237,24 +1257,28 @@ export async function searchShopping(query) {
     };
   }
 
-  // Scrape all 12 platforms concurrently
+  // Scrape all 12 platforms concurrently with a soft deadline so one slow store never stalls results
+  const deadlineMs = Number.isFinite(Number(options?.deadlineMs))
+    ? Math.max(500, Number(options.deadlineMs))
+    : SEARCH_DEADLINE_MS;
+  const run = (fn) => withTimeoutReject(fn(cleanQuery), deadlineMs, `scraper timeout after ${deadlineMs}ms`);
   const [
     amzResult, fkResult, ajioResult, jioResult, imResult,
     shopsyResult, myntraResult, nykaaResult, meeshoResult, tatacliqResult,
     fcResult, snapResult
   ] = await Promise.allSettled([
-    scrapeAmazonIndia(cleanQuery),
-    scrapeFlipkart(cleanQuery),
-    scrapeAJIO(cleanQuery),
-    scrapeJioMart(cleanQuery),
-    scrapeIndiaMART(cleanQuery),
-    scrapeShopsy(cleanQuery),
-    scrapeMyntra(cleanQuery),
-    scrapeNykaa(cleanQuery),
-    scrapeMeesho(cleanQuery),
-    scrapeTataCLiQ(cleanQuery),
-    scrapeFirstCry(cleanQuery),
-    scrapeSnapdeal(cleanQuery)
+    run(scrapeAmazonIndia),
+    run(scrapeFlipkart),
+    run(scrapeAJIO),
+    run(scrapeJioMart),
+    run(scrapeIndiaMART),
+    run(scrapeShopsy),
+    run(scrapeMyntra),
+    run(scrapeNykaa),
+    run(scrapeMeesho),
+    run(scrapeTataCLiQ),
+    run(scrapeFirstCry),
+    run(scrapeSnapdeal)
   ]);
 
   const amzItems = amzResult.status === 'fulfilled' ? amzResult.value : [];
@@ -1369,7 +1393,11 @@ export async function getProductDetail(productId, options = {}) {
         .replace(/\s+/g, ' ')
         .trim();
       const shortQuery = cleaned.split(' ').filter(Boolean).slice(0, 6).join(' ') || searchTitle.slice(0, 60);
-      const scraped = await searchShopping(shortQuery);
+      const scraped = await withTimeoutReject(
+        searchShopping(shortQuery, { deadlineMs: DETAIL_SEARCH_DEADLINE_MS }),
+        DETAIL_SEARCH_DEADLINE_MS + 150,
+        'detail comparison timeout'
+      ).catch(() => ({ products: [] }));
       const candidates = filterRelevantProducts(scraped?.products || [], shortQuery);
       const seenStores = new Set(stores.map(s => String(s.store || '').toLowerCase()));
 

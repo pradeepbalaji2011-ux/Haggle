@@ -29,7 +29,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+// Use TRUST_PROXY_HOPS=2 when proxied through Cloudflare -> Render so req.ip reflects the real visitor IP.
+const trustProxyHops = Math.max(1, Math.min(4, Number.parseInt(process.env.TRUST_PROXY_HOPS || '1', 10) || 1));
+app.set('trust proxy', trustProxyHops);
 const jsonBodyParser = express.json({ limit: '256kb' });
 app.use((req, res, next) => {
   // /api/products/catalog/restore uses its own token-gated 4mb parser

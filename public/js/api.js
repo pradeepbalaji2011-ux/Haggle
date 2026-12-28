@@ -80,6 +80,10 @@ async function request(url, options = {}) {
   throw lastErr;
 }
 
+const CLIENT_CACHE_MAX = 120;
+const CLIENT_DATA_TTL_MS = 5 * 60 * 1000;
+let activePrefetchCount = 0;
+
 function cachedGet(url, ttlMs = 60000) {
   const now = Date.now();
   const hit = apiCache.get(url);
@@ -91,8 +95,8 @@ function cachedGet(url, ttlMs = 60000) {
 
   const p = request(url, { method: 'GET', retries: 1 })
     .then(data => {
-      // Bound client cache to 60 entries
-      if (apiCache.size >= 60) {
+      // Bound client cache to 120 entries
+      if (apiCache.size >= CLIENT_CACHE_MAX) {
         const oldest = apiCache.keys().next().value;
         if (oldest !== undefined) apiCache.delete(oldest);
       }
@@ -110,7 +114,7 @@ function cachedGet(url, ttlMs = 60000) {
  * Search products
  */
 export async function searchProducts(query) {
-  return cachedGet(`/api/products/search?q=${encodeURIComponent(query)}`, 60 * 1000);
+  return cachedGet(`/api/products/search?q=${encodeURIComponent(query)}`, CLIENT_DATA_TTL_MS);
 }
 
 /**
@@ -120,7 +124,7 @@ export async function fetchPlatformProducts(platformId, query = '') {
   const cleanId = encodeURIComponent(String(platformId || '').toLowerCase().trim());
   const cleanQ = String(query || '').trim();
   const suffix = cleanQ ? `?q=${encodeURIComponent(cleanQ)}` : '';
-  return cachedGet(`/api/products/platform/${cleanId}${suffix}`, 60 * 1000);
+  return cachedGet(`/api/products/platform/${cleanId}${suffix}`, CLIENT_DATA_TTL_MS);
 }
 
 /**
@@ -151,13 +155,10 @@ export async function fetchCatalogStats() {
  * Fetch real cross-store matched deals and observed price drops
  */
 export async function fetchCrossStoreDeals() {
-  return cachedGet('/api/products/deals', 60 * 1000);
+  return cachedGet('/api/products/deals', CLIENT_DATA_TTL_MS);
 }
 
-/**
- * Fetch product detail and comparison offers
- */
-export async function fetchProductDetail(productId, params = {}) {
+function buildProductDetailUrl(productId, params = {}) {
   const searchParams = new URLSearchParams({
     productId: productId || '',
     title: params.title || '',
@@ -170,8 +171,39 @@ export async function fetchProductDetail(productId, params = {}) {
     reviews: params.reviews != null ? String(params.reviews) : '',
     pageToken: params.pageToken || ''
   });
+  return `/api/products/detail?${searchParams.toString()}`;
+}
 
-  return cachedGet(`/api/products/detail?${searchParams.toString()}`, 60 * 1000);
+/**
+ * Fetch product detail and comparison offers
+ */
+export async function fetchProductDetail(productId, params = {}) {
+  return cachedGet(buildProductDetailUrl(productId, params), CLIENT_DATA_TTL_MS);
+}
+
+/**
+ * Check if a fresh client-cached product detail exists (avoids double-render flash)
+ */
+export function hasCachedProductDetail(productId, params = {}) {
+  if (!productId) return false;
+  const hit = apiCache.get(buildProductDetailUrl(productId, params));
+  return Boolean(hit && Date.now() - hit.time < CLIENT_DATA_TTL_MS);
+}
+
+/**
+ * Low-priority background prefetch on hover/touch of product cards (max 1 concurrent)
+ */
+export function prefetchProductDetail(productId, params = {}) {
+  if (!productId || activePrefetchCount >= 1) return;
+  const url = buildProductDetailUrl(productId, params);
+  const hit = apiCache.get(url);
+  if ((hit && Date.now() - hit.time < CLIENT_DATA_TTL_MS) || inFlightGets.has(url)) return;
+  activePrefetchCount++;
+  cachedGet(url, CLIENT_DATA_TTL_MS)
+    .catch(() => {})
+    .finally(() => {
+      activePrefetchCount = Math.max(0, activePrefetchCount - 1);
+    });
 }
 
 /**

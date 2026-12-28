@@ -13,7 +13,7 @@ import { getAllUsers, markWelcomeEmailSent } from './server/users.js';
 import { sendMail, getWelcomeEmailHtml } from './server/mailer.js';
 
 const isDryRun = process.argv.includes('--dry-run');
-const SITE_URL = process.env.SITE_URL || 'https://haggle-2mki.onrender.com';
+const SITE_URL = process.env.SITE_URL || 'https://www.haggledeals.in';
 const DELAY_MS = 2000;
 
 function sleep(ms) {

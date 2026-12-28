@@ -16,6 +16,7 @@ import { renderHomePage } from './pages/home.js';
 import { renderSearchPage } from './pages/search.js';
 import { renderProductPage } from './pages/product.js';
 import { renderProfilePage } from './pages/profile.js';
+import { prefetchProductDetail } from './api.js';
 
 const appRoot = document.getElementById('app-root');
 
@@ -407,6 +408,48 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Route current page
   router();
   updateCategoryStrip();
+
+  // Delegated product detail prefetch on hover/touch for instant navigation
+  let prefetchTimer = null;
+  const triggerPrefetchFromLink = (anchor) => {
+    const href = anchor?.getAttribute('href') || '';
+    if (!href.startsWith('#/product')) return;
+    const raw = href.slice(2);
+    let pid = '';
+    const q = Object.create(null);
+    const assign = (k, v) => {
+      if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype') q[k] = v;
+    };
+    if (raw.startsWith('product/')) {
+      const rest = raw.slice('product/'.length);
+      const qi = rest.indexOf('?');
+      pid = decodeURIComponent(qi !== -1 ? rest.slice(0, qi) : rest);
+      if (qi !== -1) new URLSearchParams(rest.slice(qi + 1)).forEach((v, k) => assign(k, v));
+    } else if (raw.includes('?')) {
+      new URLSearchParams(raw.slice(raw.indexOf('?') + 1)).forEach((v, k) => assign(k, v));
+      pid = q.id || q.productId || '';
+    }
+    if (pid) prefetchProductDetail(pid, q);
+  };
+
+  document.addEventListener('pointerover', (e) => {
+    const anchor = e.target?.closest?.('a[href^="#/product"]');
+    if (!anchor) return;
+    if (prefetchTimer) clearTimeout(prefetchTimer);
+    prefetchTimer = setTimeout(() => triggerPrefetchFromLink(anchor), 100);
+  }, { passive: true });
+
+  document.addEventListener('pointerout', (e) => {
+    if (e.target?.closest?.('a[href^="#/product"]') && prefetchTimer) {
+      clearTimeout(prefetchTimer);
+      prefetchTimer = null;
+    }
+  }, { passive: true });
+
+  document.addEventListener('touchstart', (e) => {
+    const anchor = e.target?.closest?.('a[href^="#/product"]');
+    if (anchor) triggerPrefetchFromLink(anchor);
+  }, { passive: true });
 });
 
 // Listen to URL hash change

@@ -12,7 +12,9 @@ services:
       - key: PORT
         value: 3000
       - key: SITE_URL
-        value: https://haggle-2mki.onrender.com
+        value: https://www.haggledeals.in
+      - key: TRUST_PROXY_HOPS
+        value: 2
       - key: DATA_DIR
         value: ./data
       - key: JWT_SECRET

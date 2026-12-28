@@ -42,7 +42,8 @@
     "https://*.indiamart.com/*",
     "http://localhost:3000/*",
     "https://*.run.app/*",
-    "https://*.onrender.com/*"
+    "https://*.onrender.com/*",
+    "https://*.haggledeals.in/*"
   ],
   "optional_host_permissions": [
     "https://*/*",

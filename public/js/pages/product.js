@@ -13,7 +13,7 @@
  * 9. Deduplicated Similar & Recommended products + Recently Viewed strip.
  */
 
-import { fetchProductDetail, searchProducts, buildAffiliateGoUrl } from '../api.js';
+import { fetchProductDetail, hasCachedProductDetail, searchProducts, buildAffiliateGoUrl } from '../api.js';
 import { Wishlist } from '../wishlist.js';
 import { PriceAlerts } from '../alerts.js';
 import { escapeHtml, decodeEntities, renderProductCard, initGlassDashboardGrid } from '../product-card.js';
@@ -33,6 +33,7 @@ let selectedDays = 90;
 let inlineChartInstance = null;
 let modalChartInstance = null;
 let activePhKeyDown = null;
+let activeProductRenderSeq = 0;
 
 // SVG Icons (currentColor, aria-hidden="true" for accessible themes)
 const ICONS = {
@@ -139,21 +140,103 @@ function normalizeRecKey(p) {
     .join(' ');
 }
 
+function buildSeedProductData(productId, queryParams = {}) {
+  const title = decodeEntities(String(queryParams.title || '').trim());
+  if (!title) return null;
+
+  const rawPrice = queryParams.price != null ? Number(String(queryParams.price).replace(/[^\d.]/g, '')) : NaN;
+  const price = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : null;
+  const rawRating = queryParams.rating != null ? Number(queryParams.rating) : NaN;
+  const rating = Number.isFinite(rawRating) && rawRating > 0 && rawRating <= 5 ? rawRating : null;
+  const rawReviews = queryParams.reviews != null ? Number(queryParams.reviews) : NaN;
+  const reviewsCount = Number.isFinite(rawReviews) && rawReviews > 0 ? Math.floor(rawReviews) : null;
+  const storeName = String(queryParams.store || '').trim();
+  const buyUrl = String(queryParams.buyUrl || '').trim();
+  const image = String(queryParams.image || '').trim();
+  const brand = String(queryParams.brand || '').trim();
+  const platformId = storeName
+    ? (TOP_12_PLATFORMS.find(p => storeName.toLowerCase().includes(p.id) || p.name.toLowerCase() === storeName.toLowerCase())?.id || '')
+    : '';
+
+  const stores = [];
+  if (storeName && (buyUrl || price != null)) {
+    stores.push({
+      id: `${productId}-seed`,
+      store: storeName,
+      platformId,
+      title,
+      price,
+      currency: 'INR',
+      buyUrl,
+      delivery: 'Official retailer dispatch',
+      rating,
+      reviews: reviewsCount,
+      inStock: true
+    });
+  }
+
+  return {
+    productId,
+    title,
+    brand,
+    description: '',
+    features: [],
+    specs: [],
+    thumbnails: (image && (isValidProductImageUrl(image) || image.startsWith('/'))) ? [image] : [],
+    lowestPrice: price,
+    highestPrice: price,
+    avgPrice: price,
+    savings: 0,
+    currency: 'INR',
+    rating,
+    reviewsCount,
+    stores,
+    priceHistory: { hasData: false, allPoints: [] }
+  };
+}
+
 export async function renderProductPage(container, productId, queryParams = {}) {
   if (!container) return;
+  const seq = ++activeProductRenderSeq;
+  const seedData = buildSeedProductData(productId, queryParams);
 
-  container.innerHTML = `
-    <div class="product-page-loading">
-      <div class="spinner"></div>
-      <p>Loading live price comparison across verified Indian stores...</p>
-    </div>
-  `;
+  // Instant paint (< 50ms) from real clicked-card metadata while live store offers hydrate
+  const alreadyCached = hasCachedProductDetail(productId, queryParams);
+  let seedShown = false;
+  if (seedData && !alreadyCached) {
+    seedShown = true;
+    renderProductContent(container, seedData, productId, { hydrating: true, seq });
+  } else if (!alreadyCached) {
+    container.innerHTML = `
+      <div class="product-page-loading">
+        <div class="spinner"></div>
+        <p>Loading live price comparison across verified Indian stores...</p>
+      </div>
+    `;
+  }
 
   try {
     const data = await fetchProductDetail(productId, queryParams);
-    renderProductContent(container, data, productId);
+    if (seq !== activeProductRenderSeq) return;
+    const prevScrollY = seedShown ? window.scrollY : 0;
+    await renderProductContent(container, data, productId, { hydrating: false, seq });
+    if (prevScrollY > 0 && seq === activeProductRenderSeq) {
+      window.scrollTo({ top: prevScrollY, behavior: 'instant' });
+    }
   } catch (err) {
+    if (seq !== activeProductRenderSeq) return;
     console.error('Failed to load product page:', err);
+    if (seedShown) {
+      const note = container.querySelector('#pdpHydrateStatus');
+      if (note) {
+        note.innerHTML = 'Live store check unavailable right now · <button type="button" id="productRetryBtn" class="pdp-inline-retry">Retry</button>';
+        note.classList.add('is-error');
+        note.querySelector('#productRetryBtn')?.addEventListener('click', () => {
+          renderProductPage(container, productId, queryParams);
+        });
+      }
+      return;
+    }
     container.innerHTML = `
       <div class="product-error-container">
         <span class="error-icon">${ICONS.warning}</span>
@@ -171,7 +254,9 @@ export async function renderProductPage(container, productId, queryParams = {}) 
   }
 }
 
-async function renderProductContent(container, data, productId) {
+async function renderProductContent(container, data, productId, opts = {}) {
+  const hydrating = opts.hydrating === true;
+  const seq = opts.seq ?? activeProductRenderSeq;
   const title = decodeEntities(data.title || 'Product Details');
   document.title = `${title} — Compare Prices & Specs | Haggle`;
   const rawBrand = decodeEntities(data.brand || '').trim();
@@ -284,8 +369,11 @@ async function renderProductContent(container, data, productId) {
     url: window.location.hash || `#/product/${encodeURIComponent(productId)}`
   });
 
-  const isSavedInWishlist = await Wishlist.has(productId);
-  const alertsList = await PriceAlerts.getAlerts();
+  const [isSavedInWishlist, alertsList] = await Promise.all([
+    Wishlist.has(productId),
+    PriceAlerts.getAlerts()
+  ]);
+  if (seq !== activeProductRenderSeq) return;
   const existingAlert = alertsList.find(a => String(a.productId || a.id) === String(productId));
 
   const lowestStoreObj = stores.find(s => Number(s.price) === Number(lowestPrice)) || stores[0] || null;
@@ -700,7 +788,11 @@ async function renderProductContent(container, data, productId) {
             <div class="section-title-bar pdp-section-head">
               <div>
                 <h2 class="pdp-section-title">Compare Prices</h2>
-                <p class="pdp-section-sub">${top12MatchedCount} of ${totalPlatforms} top Indian stores matched · one best offer per store</p>
+                <p id="pdpHydrateStatus" class="pdp-section-sub ${hydrating ? 'is-hydrating' : ''}">${
+                  hydrating
+                    ? 'Checking live prices across 12 Indian stores…'
+                    : `${top12MatchedCount} of ${totalPlatforms} top Indian stores matched · one best offer per store`
+                }</p>
               </div>
             </div>
             ${priceTableHtml}
@@ -1189,33 +1281,41 @@ async function renderProductContent(container, data, productId) {
     });
   });
 
-  // Deduplicated Similar Products (never repeats current item or duplicate cards)
+  // Defer Similar Products until after live details settle so it never competes for bandwidth
   const recSection = container.querySelector('#recommendedProductsSection');
   const recGrid = container.querySelector('#recommendedGrid');
-  if (recSection && recGrid) {
+  if (!hydrating && recSection && recGrid) {
     const recQuery = (brand && brand !== 'Other / Unknown' && brand.length >= 2)
       ? `${brand} ${title.split(/\s+/).slice(1, 3).join(' ')}`.trim()
       : title.split(/\s+/).slice(0, 3).join(' ');
     if (recQuery) {
-      searchProducts(recQuery).then(res => {
-        if (!document.body.contains(recGrid)) return;
-        const currentKey = normalizeRecKey({ name: title });
-        const seenKeys = new Set([currentKey]);
-        const recs = [];
-        for (const p of (res?.products || [])) {
-          const pid = String(p.productId || p.id || '');
-          const rKey = normalizeRecKey(p);
-          if (pid === String(productId) || !rKey || seenKeys.has(rKey)) continue;
-          seenKeys.add(rKey);
-          recs.push(p);
-          if (recs.length >= 4) break;
-        }
-        if (recs.length > 0) {
-          recGrid.innerHTML = recs.map(renderProductCard).join('');
-          initGlassDashboardGrid(recGrid, { products: recs });
-          recSection.style.display = 'block';
-        }
-      }).catch(() => {});
+      const loadSimilar = () => {
+        if (seq !== activeProductRenderSeq || !document.body.contains(recGrid)) return;
+        searchProducts(recQuery).then(res => {
+          if (seq !== activeProductRenderSeq || !document.body.contains(recGrid)) return;
+          const currentKey = normalizeRecKey({ name: title });
+          const seenKeys = new Set([currentKey]);
+          const recs = [];
+          for (const p of (res?.products || [])) {
+            const pid = String(p.productId || p.id || '');
+            const rKey = normalizeRecKey(p);
+            if (pid === String(productId) || !rKey || seenKeys.has(rKey)) continue;
+            seenKeys.add(rKey);
+            recs.push(p);
+            if (recs.length >= 4) break;
+          }
+          if (recs.length > 0) {
+            recGrid.innerHTML = recs.map(renderProductCard).join('');
+            initGlassDashboardGrid(recGrid, { products: recs });
+            recSection.style.display = 'block';
+          }
+        }).catch(() => {});
+      };
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(loadSimilar, { timeout: 500 });
+      } else {
+        setTimeout(loadSimilar, 220);
+      }
     }
   }
 }

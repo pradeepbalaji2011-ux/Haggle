@@ -10,7 +10,7 @@
 
 import nodemailer from 'nodemailer';
 
-const SITE_URL = process.env.SITE_URL || 'https://haggle-2mki.onrender.com';
+const SITE_URL = process.env.SITE_URL || 'https://www.haggledeals.in';
 
 function getWebhookUrl() {
   const url = process.env.GMAIL_WEBHOOK_URL ? process.env.GMAIL_WEBHOOK_URL.trim() : null;
