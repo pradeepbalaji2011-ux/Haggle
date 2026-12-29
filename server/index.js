@@ -364,6 +364,8 @@ app.get('*', (req, res) => {
       reqPath: cleanPath,
       isAlternateHost: isAlternateHostRequest(req),
       initialContentHtml,
+      initialDataJson: cleanPath === '/deals' && dealsPayload?.ok ? dealsPayload : null,
+      initialDataScriptId: 'haggleInitialDeals',
       platforms: TOP_PLATFORMS
     });
     res.send(html);

@@ -20,6 +20,9 @@ test('resolveSiteOrigin prefers SITE_URL / APP_URL and blocks malformed hosts', 
 test('buildRobotsTxt disallows private routes and links sitemap', () => {
   const txt = buildRobotsTxt('https://haggle.in');
   assert.match(txt, /User-agent:\s*\*/);
+  assert.match(txt, /Allow:\s*\/api\/products\/deals/);
+  assert.match(txt, /Allow:\s*\/api\/featured/);
+  assert.match(txt, /Allow:\s*\/api\/img\b/);
   assert.match(txt, /Disallow:\s*\/api\//);
   assert.match(txt, /Disallow:\s*\/data\//);
   assert.match(txt, /Disallow:\s*\/forgot-password\.html/);
@@ -99,11 +102,18 @@ test('getSeoRouteMeta and buildInitialRouteHtml emit unique non-empty HTML for /
   assert.ok(!ssrHtml.includes('<script>'));
 
   const doc = injectSeoHead(
-    '<title>Old</title><meta name="description" content="Old"><main id="app-root" class="app-root" role="main"></main>',
-    { origin: 'https://www.haggledeals.in', reqPath: '/deals', initialContentHtml: ssrHtml }
+    '<html><head><title>Old</title><meta name="description" content="Old"></head><body><main id="app-root" class="app-root" role="main"></main></body></html>',
+    {
+      origin: 'https://www.haggledeals.in',
+      reqPath: '/deals',
+      initialContentHtml: ssrHtml,
+      initialDataJson: { ok: true, allDeals: [{ name: '</script><script>alert(1)</script>', price: 999 }] }
+    }
   );
   assert.match(doc, /<title>Cross-Store Deals &amp; Price Drops \| Haggle<\/title>/);
   assert.match(doc, /<h1>Cross-Store Deals &amp; Price Drops<\/h1>/);
+  assert.match(doc, /id="haggleInitialDeals"/);
+  assert.ok(!doc.includes('</script><script>'));
 });
 
 

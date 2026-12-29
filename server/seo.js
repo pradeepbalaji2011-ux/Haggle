@@ -58,6 +58,13 @@ export function buildRobotsTxt(origin) {
   return [
     'User-agent: *',
     'Allow: /',
+    'Allow: /api/products/deals',
+    'Allow: /api/products/platform',
+    'Allow: /api/products/catalog/stats',
+    'Allow: /api/featured',
+    'Allow: /api/stats',
+    'Allow: /api/platforms',
+    'Allow: /api/img',
     'Disallow: /api/',
     'Disallow: /data/',
     'Disallow: /server/',
@@ -284,12 +291,22 @@ export function isAlternateHostRequest(req, env = process.env) {
   return reqApex !== canonicalHost;
 }
 
+function serializeSafeJsonForScript(obj) {
+  return JSON.stringify(obj)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 /**
  * Upgrades raw index.html with route-specific title, description, absolute canonical,
  * OpenGraph, Twitter, JSON-LD URLs, and semantic initial content inside #app-root.
+ * Optionally embeds read-only initial JSON data for instant client hydration without waiting on /api/.
  * Adds noindex,follow on alternate mirror hosts (e.g. *.onrender.com) to avoid duplicate indexing.
  */
-export function injectSeoHead(html, { origin, reqPath = '/', isAlternateHost = false, initialContentHtml = '', platforms = TOP_PLATFORMS } = {}) {
+export function injectSeoHead(html, { origin, reqPath = '/', isAlternateHost = false, initialContentHtml = '', initialDataJson = null, initialDataScriptId = 'haggleInitialDeals', platforms = TOP_PLATFORMS } = {}) {
   const safeOrigin = sanitizeOrigin(origin) || 'http://localhost:3000';
   const meta = getSeoRouteMeta(reqPath, platforms);
   const canonicalUrl = `${safeOrigin}${meta.path}`;
@@ -347,6 +364,13 @@ export function injectSeoHead(html, { origin, reqPath = '/', isAlternateHost = f
     out = out.replace(
       /<main\s+id="app-root"[^>]*>[\s\S]*?<\/main>/i,
       `<main id="app-root" class="app-root" role="main">\n${initialContentHtml}\n  </main>`
+    );
+  }
+  if (initialDataJson && typeof initialDataJson === 'object' && /^[a-z0-9-]+$/i.test(initialDataScriptId)) {
+    const safeJson = serializeSafeJsonForScript(initialDataJson);
+    out = out.replace(
+      /<\/body>/i,
+      `  <script type="application/json" id="${initialDataScriptId}">${safeJson}</script>\n</body>`
     );
   }
   return out;

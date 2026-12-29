@@ -17,6 +17,18 @@ let activeSort = 'diverse';
 let cachedPayload = null;
 let latestDealsReqId = 0;
 
+function readInitialDealsPayload() {
+  try {
+    const el = document.getElementById('haggleInitialDeals');
+    if (!el || !el.textContent) return null;
+    const parsed = JSON.parse(el.textContent);
+    if (parsed && parsed.ok && Array.isArray(parsed.allDeals) && parsed.allDeals.length > 0) {
+      return parsed;
+    }
+  } catch {}
+  return null;
+}
+
 function getItemsForTab(payload, tab) {
   if (!payload) return [];
   if (tab === 'multistore') return Array.isArray(payload.multiStoreDeals) ? payload.multiStoreDeals : [];
@@ -125,7 +137,7 @@ export async function renderDealsPage(container) {
   activeTab = 'all';
   activeStore = 'all';
   activeSort = 'diverse';
-  document.title = 'Cross-Store Deals & Drops | Haggle';
+  document.title = 'Cross-Store Deals & Price Drops | Haggle';
 
   container.innerHTML = `
     <div class="search-page-container deals-page">
@@ -203,11 +215,8 @@ export async function renderDealsPage(container) {
     renderDealsList(container);
   });
 
-  try {
-    const data = await fetchCrossStoreDeals();
-    if (reqId !== latestDealsReqId) return;
+  const applyDealsData = (data) => {
     cachedPayload = data;
-
     const kpiRow = container.querySelector('#dealsKpiRow');
     if (kpiRow && data?.stats) {
       kpiRow.innerHTML = `
@@ -216,11 +225,27 @@ export async function renderDealsPage(container) {
         <div class="deals-kpi"><span class="deals-kpi-val">${Number(data.stats.totalProducts || 0).toLocaleString('en-IN')}</span><span class="deals-kpi-lbl">Indexed products</span></div>
       `;
     }
-
-    // Default to Multi-store tab automatically when real multi-store matches exist? Keep 'all' so user sees full richness immediately
     renderDealsList(container);
+  };
+
+  // Paint immediately from server-embedded catalog snapshot (0ms + works even if crawlers block /api/)
+  const embedded = readInitialDealsPayload();
+  const hasInitialData = Boolean(embedded || (cachedPayload && Array.isArray(cachedPayload.allDeals) && cachedPayload.allDeals.length > 0));
+  if (embedded) {
+    applyDealsData(embedded);
+  } else if (cachedPayload && Array.isArray(cachedPayload.allDeals) && cachedPayload.allDeals.length > 0) {
+    applyDealsData(cachedPayload);
+  }
+
+  try {
+    const data = await fetchCrossStoreDeals();
+    if (reqId !== latestDealsReqId) return;
+    if (data && Array.isArray(data.allDeals)) {
+      applyDealsData(data);
+    }
   } catch {
     if (reqId !== latestDealsReqId) return;
+    if (hasInitialData) return; // Keep already-rendered real deals instead of showing an error box
     const gridEl = container.querySelector('#dealsGrid');
     if (gridEl) {
       gridEl.innerHTML = `
