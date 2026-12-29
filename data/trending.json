@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-29T09:55:44.541Z",
+  "updatedAt": "2026-12-29T10:21:34.762Z",
   "trending": [
     {
       "name": "iPhone 16"
@@ -36,14 +36,6 @@
       "store": "Flipkart"
     },
     {
-      "name": "nike boys girls slip walking shoes",
-      "price": 3495,
-      "oldPrice": 5595,
-      "drop": 2100,
-      "dropPercent": 38,
-      "store": "Shopsy"
-    },
-    {
       "name": "Men Lace-Up Running Shoes",
       "price": 800,
       "oldPrice": 1173,
@@ -52,7 +44,7 @@
       "store": "AJIO"
     },
     {
-      "name": "Samsung Galaxy S24 5G (Blue, Blue, 256 GB)",
+      "name": "Samsung Galaxy S24 5G (Orange, 256 GB)",
       "price": 55999,
       "oldPrice": 79999,
       "drop": 24000,
@@ -89,7 +81,7 @@
       "oldPrice": 4995,
       "drop": 999,
       "dropPercent": 20,
-      "store": "Flipkart"
+      "store": "Shopsy"
     },
     {
       "name": "MacBook Pro 14.2-inch Laptop with M6 chip, 1TB SSD; Silver",
@@ -105,6 +97,14 @@
       "oldPrice": 1299,
       "drop": 200,
       "dropPercent": 15,
+      "store": "Flipkart"
+    },
+    {
+      "name": "JBL Charge 6,Powerful Pro Sound with AI Sound Boost,28 Hrs Playtime,IP68 Waterproof 45 W Bluetooth Speaker",
+      "price": 19999,
+      "oldPrice": 22999,
+      "drop": 3000,
+      "dropPercent": 13,
       "store": "Shopsy"
     }
   ],

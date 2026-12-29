@@ -13,10 +13,6 @@ import {
   fetchGoogleAuthConfig,
   loginWithGoogle,
   updateProfile,
-  fetchWhatsAppStatus,
-  requestLinkWhatsApp,
-  verifyLinkWhatsApp,
-  unlinkWhatsApp,
   buildAffiliateGoUrl
 } from '../api.js';
 import { Wishlist } from '../wishlist.js';
@@ -31,7 +27,6 @@ const PROFILE_ICONS = {
   eyeOff: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>',
   lock: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
   key: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>',
-  message: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
   shield: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
   check: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
   googleG: '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>'
@@ -643,43 +638,6 @@ async function renderLoggedInProfile(container, user) {
           </div>
           `}
 
-          <!-- WhatsApp Sign-In & Recovery Card -->
-          <div class="whatsapp-link-block" style="margin-top:22px; padding-top:18px; border-top:1px solid var(--border);">
-            <h4 class="inline-heading">${PROFILE_ICONS.message}<span>WhatsApp Sign-In &amp; Recovery</span></h4>
-            <div id="waLinkAlert" class="settings-alert" style="display:none; margin-bottom:10px;" role="alert"></div>
-            ${user.phoneVerified && user.phoneMasked ? `
-              <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; border-radius:10px; border:1px solid rgba(16,185,129,0.4); background:rgba(16,185,129,0.08); margin-bottom:10px;">
-                <div>
-                  <div style="font-size:0.86rem; font-weight:700; color:#10b981;">✓ Verified: ${escapeHtml(user.phoneMasked)}</div>
-                  <div style="font-size:0.78rem; color:var(--text-muted); margin-top:2px;">Enabled for WhatsApp OTP sign-in and password reset.</div>
-                </div>
-              </div>
-              <button type="button" id="unlinkWaBtn" class="logout-btn" style="width:100%;">Unlink WhatsApp Number</button>
-            ` : `
-              <p style="margin:0 0 10px; font-size:0.8rem; color:var(--text-muted);">Link a verified WhatsApp number to sign in with a 6-digit code or reset your password.</p>
-              <div id="waLinkStatusNote" style="display:none; margin-bottom:10px; padding:9px 11px; border-radius:8px; border:1px solid rgba(245,158,11,0.4); background:rgba(245,158,11,0.1); color:#fbbf24; font-size:0.79rem; line-height:1.4;"></div>
-              <div id="waLinkPhoneStep" class="settings-form">
-                <div class="form-group">
-                  <label for="waLinkPhoneInput">WhatsApp Number (with country code)</label>
-                  <input type="tel" id="waLinkPhoneInput" inputmode="numeric" autocomplete="tel" placeholder="e.g. 919876543210" />
-                  <span class="field-hint">Digits only with country code (India starts with 91).</span>
-                </div>
-                <button type="button" id="waLinkSendBtn" class="save-settings-btn" style="background:#059669;">Send Verification Code</button>
-              </div>
-              <div id="waLinkVerifyStep" class="settings-form" style="display:none;">
-                <p id="waLinkSentText" style="margin:0 0 8px; font-size:0.8rem; color:#10b981; font-weight:600;"></p>
-                <div class="form-group">
-                  <label for="waLinkOtpInput">6-Digit WhatsApp Code</label>
-                  <input type="text" id="waLinkOtpInput" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="Enter 6-digit code" />
-                </div>
-                <div style="display:flex; gap:8px;">
-                  <button type="button" id="waLinkVerifyBtn" class="save-settings-btn" style="flex:1; background:#059669;">Verify &amp; Link</button>
-                  <button type="button" id="waLinkChangeBtn" class="logout-btn" style="padding:10px 12px;">Change</button>
-                </div>
-              </div>
-            `}
-          </div>
-
           <div class="security-card">
             <h4 class="inline-heading">${PROFILE_ICONS.shield}<span>Security &amp; Privacy</span></h4>
             <p>${isGoogleUser
@@ -811,114 +769,5 @@ async function renderLoggedInProfile(container, user) {
       }
     }
   });
-
-  // WhatsApp Linking / Verification / Unlink Handlers
-  const waLinkAlert = container.querySelector('#waLinkAlert');
-  const setWaLinkAlert = (msg, type = 'error') => {
-    if (!waLinkAlert) return;
-    waLinkAlert.textContent = msg;
-    waLinkAlert.className = `settings-alert ${type}`;
-    waLinkAlert.style.display = 'block';
-  };
-
-  const unlinkWaBtn = container.querySelector('#unlinkWaBtn');
-  if (unlinkWaBtn) {
-    unlinkWaBtn.addEventListener('click', async () => {
-      const token = AuthState.getToken();
-      if (!token) return;
-      unlinkWaBtn.disabled = true;
-      try {
-        await unlinkWhatsApp(token);
-        const refreshed = await AuthState.syncCurrentUser();
-        await renderLoggedInProfile(container, refreshed || { ...user, phoneVerified: false, phoneMasked: null });
-      } catch (err) {
-        setWaLinkAlert(err?.message || 'Could not unlink WhatsApp number.', 'error');
-        unlinkWaBtn.disabled = false;
-      }
-    });
-  } else {
-    const waLinkStatusNote = container.querySelector('#waLinkStatusNote');
-    const waLinkPhoneStep = container.querySelector('#waLinkPhoneStep');
-    const waLinkVerifyStep = container.querySelector('#waLinkVerifyStep');
-    const waLinkPhoneInput = container.querySelector('#waLinkPhoneInput');
-    const waLinkOtpInput = container.querySelector('#waLinkOtpInput');
-    const waLinkSentText = container.querySelector('#waLinkSentText');
-    const waLinkSendBtn = container.querySelector('#waLinkSendBtn');
-    const waLinkVerifyBtn = container.querySelector('#waLinkVerifyBtn');
-    const waLinkChangeBtn = container.querySelector('#waLinkChangeBtn');
-
-    let linkWaConfigured = true;
-    fetchWhatsAppStatus()
-      .then((status) => {
-        linkWaConfigured = Boolean(status && status.configured);
-        if (!linkWaConfigured && waLinkStatusNote) {
-          waLinkStatusNote.textContent = 'WhatsApp gateway is not configured on this server yet. Add WHATSAPP_TOKEN + WHATSAPP_PHONE_NUMBER_ID (or CALLMEBOT_APIKEY) on the server to enable linking.';
-          waLinkStatusNote.style.display = 'block';
-          if (waLinkSendBtn) waLinkSendBtn.disabled = true;
-        }
-      })
-      .catch(() => {
-        linkWaConfigured = false;
-        if (waLinkStatusNote) {
-          waLinkStatusNote.textContent = 'Could not check WhatsApp gateway status right now.';
-          waLinkStatusNote.style.display = 'block';
-        }
-      });
-
-    waLinkSendBtn?.addEventListener('click', async () => {
-      if (waLinkAlert) waLinkAlert.style.display = 'none';
-      const token = AuthState.getToken();
-      if (!token) return;
-      const digits = (waLinkPhoneInput?.value || '').replace(/\D/g, '');
-      if (digits.length < 10 || digits.length > 15) {
-        setWaLinkAlert('Please enter a valid WhatsApp number with country code (10–15 digits).', 'error');
-        return;
-      }
-      waLinkSendBtn.disabled = true;
-      waLinkSendBtn.textContent = 'Sending Code...';
-      try {
-        const res = await requestLinkWhatsApp(token, digits);
-        if (waLinkPhoneStep) waLinkPhoneStep.style.display = 'none';
-        if (waLinkVerifyStep) waLinkVerifyStep.style.display = 'flex';
-        if (waLinkSentText) waLinkSentText.textContent = res?.message || '6-digit verification code sent on WhatsApp.';
-        waLinkOtpInput?.focus();
-      } catch (err) {
-        setWaLinkAlert(err?.message || 'Could not send WhatsApp verification code.', 'error');
-      } finally {
-        waLinkSendBtn.disabled = !linkWaConfigured;
-        waLinkSendBtn.textContent = 'Send Verification Code';
-      }
-    });
-
-    waLinkChangeBtn?.addEventListener('click', () => {
-      if (waLinkAlert) waLinkAlert.style.display = 'none';
-      if (waLinkOtpInput) waLinkOtpInput.value = '';
-      if (waLinkVerifyStep) waLinkVerifyStep.style.display = 'none';
-      if (waLinkPhoneStep) waLinkPhoneStep.style.display = 'flex';
-      waLinkPhoneInput?.focus();
-    });
-
-    waLinkVerifyBtn?.addEventListener('click', async () => {
-      if (waLinkAlert) waLinkAlert.style.display = 'none';
-      const token = AuthState.getToken();
-      if (!token) return;
-      const otp = (waLinkOtpInput?.value || '').trim();
-      if (!/^\d{6}$/.test(otp)) {
-        setWaLinkAlert('Please enter the 6-digit verification code.', 'error');
-        return;
-      }
-      waLinkVerifyBtn.disabled = true;
-      waLinkVerifyBtn.textContent = 'Verifying...';
-      try {
-        await verifyLinkWhatsApp(token, otp);
-        const refreshed = await AuthState.syncCurrentUser();
-        await renderLoggedInProfile(container, refreshed || user);
-      } catch (err) {
-        setWaLinkAlert(err?.message || 'Could not verify WhatsApp code.', 'error');
-      } finally {
-        waLinkVerifyBtn.disabled = false;
-        waLinkVerifyBtn.textContent = 'Verify & Link';
-      }
-    });
-  }
 }
+
