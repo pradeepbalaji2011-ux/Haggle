@@ -10309,11 +10309,34 @@ h1, h2, h3, h4 {
   align-items: start;
 }
 
-.pdp-sticky-col {
+.pdp-sticky-col,
+.pdp-left-col {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 18px;
   min-width: 0;
+  align-self: start;
+}
+
+.pdp-left-col .pdp-spec-table {
+  grid-template-columns: 1fr;
+}
+
+.pdp-left-col .pdp-spec-row {
+  grid-template-columns: minmax(110px, 44%) minmax(0, 1fr);
+  padding: 9px 0;
+}
+
+.pdp-left-col .pdp-highlights-list {
+  grid-template-columns: 1fr;
+}
+
+.pdp-availability-card .top12-coverage-grid {
+  margin-top: 2px;
+}
+
+.pdp-below-grid {
+  margin-top: 28px;
 }
 
 @media (min-width: 961px) {

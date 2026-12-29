@@ -198,6 +198,28 @@ function buildSeedProductData(productId, queryParams = {}) {
 export async function renderProductPage(container, productId, queryParams = {}) {
   if (!container) return;
   const seq = ++activeProductRenderSeq;
+  let effectiveParams = { ...(queryParams || {}) };
+  try {
+    const ssrScript = document.getElementById('haggleInitialProduct');
+    if (ssrScript && !effectiveParams.title) {
+      const ssrProd = JSON.parse(ssrScript.textContent || 'null');
+      const ssrId = String(ssrProd?.id || ssrProd?.productId || '').toLowerCase();
+      if (ssrProd && ssrId && ssrId === String(productId || '').toLowerCase()) {
+        effectiveParams = {
+          ...effectiveParams,
+          title: effectiveParams.title || ssrProd.name || ssrProd.title || '',
+          price: effectiveParams.price || (ssrProd.lowestPrice ?? ssrProd.price ?? ''),
+          store: effectiveParams.store || ssrProd.store || '',
+          brand: effectiveParams.brand || (ssrProd.brand && ssrProd.brand !== 'Other / Unknown' ? ssrProd.brand : ''),
+          image: effectiveParams.image || ssrProd.image || '',
+          rating: effectiveParams.rating || ssrProd.rating || '',
+          buyUrl: effectiveParams.buyUrl || ssrProd.buyUrl || ''
+        };
+      }
+      ssrScript.remove();
+    }
+  } catch {}
+  queryParams = effectiveParams;
   const seedData = buildSeedProductData(productId, queryParams);
 
   // Instant paint (< 50ms) from real clicked-card metadata while live store offers hydrate
@@ -293,70 +315,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
   const realMrp = (Number.isFinite(rawMrp) && lowestPrice != null && rawMrp > lowestPrice) ? rawMrp : null;
   const mrpDiscountPct = realMrp ? Math.round(((realMrp - lowestPrice) / realMrp) * 100) : 0;
 
-  // Dynamic Product JSON-LD (strictly real verified offers & prices)
-  try {
-    const existingLd = document.getElementById('haggleProductJsonLd');
-    if (existingLd) existingLd.remove();
-    if (title && (lowestPrice != null || stores.length > 0)) {
-      const ld = {
-        '@context': 'https://schema.org',
-        '@type': 'Product',
-        name: title,
-        ...(brand && brand !== 'Other / Unknown' ? { brand: { '@type': 'Brand', name: brand } } : {}),
-        ...(activeImage ? { image: activeImage } : {}),
-        ...(data.description && !/with live multi-platform price comparison/i.test(data.description)
-          ? { description: data.description.slice(0, 300) }
-          : {}),
-        ...(data.rating != null && data.reviewsCount != null && Number(data.reviewsCount) > 0
-          ? {
-              aggregateRating: {
-                '@type': 'AggregateRating',
-                ratingValue: Number(Number(data.rating).toFixed(1)),
-                reviewCount: Math.floor(Number(data.reviewsCount))
-              }
-            }
-          : {})
-      };
-      const pricedStores = stores.filter(s => Number.isFinite(Number(s.price)) && Number(s.price) > 0);
-      if (pricedStores.length > 1) {
-        ld.offers = {
-          '@type': 'AggregateOffer',
-          priceCurrency: 'INR',
-          lowPrice: Number(lowestPrice),
-          highPrice: Number(highestPrice),
-          offerCount: pricedStores.length
-        };
-      } else if (pricedStores.length === 1) {
-        ld.offers = {
-          '@type': 'Offer',
-          priceCurrency: 'INR',
-          price: Number(pricedStores[0].price),
-          availability: pricedStores[0].inStock === false
-            ? 'https://schema.org/OutOfStock'
-            : 'https://schema.org/InStock',
-          ...(pricedStores[0].buyUrl ? { url: pricedStores[0].buyUrl } : {})
-        };
-      }
-      const script = document.createElement('script');
-      script.type = 'application/ld+json';
-      script.id = 'haggleProductJsonLd';
-      script.textContent = JSON.stringify(ld);
-      document.head.appendChild(script);
-    }
-  } catch {}
-
-  // Update dynamic meta description & OG tags with verified product info
-  try {
-    const desc = lowestPrice != null
-      ? `Compare live prices and specs for ${title} starting at ${formatPrice(lowestPrice)} across ${stores.length || 1} verified Indian store${stores.length === 1 ? '' : 's'} on Haggle.`
-      : `Compare live offers, specs, and observed price history for ${title} across 12 Indian stores on Haggle.`;
-    const setMeta = (sel, val) => { const el = document.querySelector(sel); if (el) el.setAttribute('content', val); };
-    setMeta('meta[name="description"]', desc);
-    setMeta('meta[property="og:title"]', `${title} — Compare Prices & Specs | Haggle`);
-    setMeta('meta[property="og:description"]', desc);
-    setMeta('meta[name="twitter:title"]', `${title} — Compare Prices & Specs | Haggle`);
-    setMeta('meta[name="twitter:description"]', desc);
-  } catch {}
+  // Full SEO tags & JSON-LD @graph are injected after real specs & FAQs are computed below.
 
   // Record in Recently Viewed (localStorage)
   recordRecentlyViewed({
@@ -424,6 +383,215 @@ async function renderProductContent(container, data, productId, opts = {}) {
     priceHistory: data.priceHistory
   });
 
+  // Complete per-product SEO tags & Schema.org JSON-LD @graph (strictly verified data)
+  try {
+    const cleanBrand = brand && brand !== 'Other / Unknown' ? brand : '';
+    const categoryLabel = String(data.categoryLabel || '').trim();
+    const primaryStoreName = String(lowestStoreObj?.store || stores[0]?.store || 'Indian Retailers').trim();
+    const primaryPlatformId = String(lowestStoreObj?.platformId || stores[0]?.platformId || '').toLowerCase().trim();
+    const canonicalProductUrl = `${window.location.origin}/product/${encodeURIComponent(productId)}`;
+    const productImageUrl = activeImage && /^https?:\/\//i.test(activeImage)
+      ? activeImage
+      : `${window.location.origin}/images/haggle-logo.jpg?v=2`;
+    const allProductImages = [...new Set(
+      [activeImage, ...(Array.isArray(data.images) ? data.images : [])]
+        .filter(u => typeof u === 'string' && /^https?:\/\//i.test(u))
+    )];
+    const shortTitle = title.length > 52 ? `${title.slice(0, 51).trim()}…` : title;
+    const seoTitle = lowestPrice != null
+      ? `${shortTitle} — ${formatPrice(lowestPrice)} | Haggle`
+      : `${shortTitle} — Compare Prices | Haggle`;
+    const seoDesc = lowestPrice != null
+      ? `Compare ${title}${cleanBrand ? ` by ${cleanBrand}` : ''} live prices starting at ${formatPrice(lowestPrice)} across ${stores.length || 1} verified Indian store${stores.length === 1 ? '' : 's'}. Track price history & set drop alerts on Haggle.`
+      : `Compare live offers, specs, and observed price history for ${title} across 12 Indian stores on Haggle.`;
+    const storeNames = [...new Set(stores.map(s => s?.store).filter(Boolean))];
+    const stopWords = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'your', 'pack', 'pcs', 'set', 'new', 'best', 'only', 'all']);
+    const titleTokens = title.replace(/[^\w\s+-]/g, ' ').split(/\s+/).filter(t => t.length >= 3 && !stopWords.has(t.toLowerCase())).slice(0, 8);
+    const seoKeywords = [...new Set([
+      title,
+      `${title} price in India`,
+      `${title} price history`,
+      `${title} lowest price`,
+      ...(cleanBrand ? [cleanBrand, `${cleanBrand} India price`] : []),
+      ...(categoryLabel ? [categoryLabel] : []),
+      ...storeNames.slice(0, 6).map(s => `${s} price`),
+      ...titleTokens,
+      'price comparison India',
+      'price drop alert',
+      'Haggle'
+    ].filter(Boolean))].slice(0, 24).join(', ');
+    const imageAlt = `${title}${lowestPrice != null ? ` — ${formatPrice(lowestPrice)} on ${primaryStoreName}` : ''}`.slice(0, 125);
+    const anyInStock = stores.length === 0 || stores.some(s => s.inStock !== false);
+
+    document.title = seoTitle;
+
+    const upsertMeta = (attrName, attrVal, content) => {
+      if (content === undefined || content === null || content === '') return;
+      let el = document.querySelector(`meta[${attrName}="${attrVal}"]`);
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attrName, attrVal);
+        if (attrVal.startsWith('product:') || attrVal.startsWith('twitter:label') || attrVal.startsWith('twitter:data') || attrVal === 'og:image:secure_url') {
+          el.setAttribute('data-haggle-product-meta', '1');
+        }
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', String(content));
+    };
+
+    document.querySelectorAll('meta[data-haggle-product-meta="1"]').forEach(el => el.remove());
+
+    upsertMeta('name', 'description', seoDesc.slice(0, 165));
+    upsertMeta('name', 'keywords', seoKeywords);
+    upsertMeta('name', 'robots', 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1');
+    upsertMeta('property', 'og:type', 'product');
+    upsertMeta('property', 'og:title', seoTitle);
+    upsertMeta('property', 'og:description', seoDesc.slice(0, 200));
+    upsertMeta('property', 'og:image', productImageUrl);
+    if (productImageUrl.startsWith('https://')) {
+      upsertMeta('property', 'og:image:secure_url', productImageUrl);
+    }
+    upsertMeta('property', 'og:image:alt', imageAlt);
+    upsertMeta('name', 'twitter:card', 'summary_large_image');
+    upsertMeta('name', 'twitter:title', seoTitle);
+    upsertMeta('name', 'twitter:description', seoDesc.slice(0, 200));
+    upsertMeta('name', 'twitter:image', productImageUrl);
+    upsertMeta('name', 'twitter:image:alt', imageAlt);
+    if (lowestPrice != null) {
+      upsertMeta('property', 'product:price:amount', String(lowestPrice));
+      upsertMeta('property', 'product:price:currency', 'INR');
+      upsertMeta('name', 'twitter:label1', 'Price');
+      upsertMeta('name', 'twitter:data1', formatPrice(lowestPrice));
+    }
+    if (primaryStoreName) {
+      upsertMeta('name', 'twitter:label2', 'Store');
+      upsertMeta('name', 'twitter:data2', primaryStoreName);
+    }
+    if (cleanBrand) upsertMeta('property', 'product:brand', cleanBrand);
+    upsertMeta('property', 'product:availability', anyInStock ? 'in stock' : 'out of stock');
+    upsertMeta('property', 'product:condition', 'new');
+    upsertMeta('property', 'product:retailer_item_id', String(productId));
+    if (categoryLabel) upsertMeta('property', 'product:category', categoryLabel);
+
+    const canonEl = document.getElementById('canonicalLink');
+    const ogUrlEl = document.getElementById('ogUrlMeta');
+    if (canonEl) canonEl.setAttribute('href', canonicalProductUrl);
+    if (ogUrlEl) ogUrlEl.setAttribute('content', canonicalProductUrl);
+
+    const existingLd = document.getElementById('haggleProductJsonLd');
+    if (existingLd) existingLd.remove();
+    if (title && (lowestPrice != null || stores.length > 0)) {
+      const priceValidUntil = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const pricedStores = stores.filter(s => Number.isFinite(Number(s.price)) && Number(s.price) > 0);
+      const offersList = pricedStores.map(s => ({
+        '@type': 'Offer',
+        priceCurrency: 'INR',
+        price: Number(s.price),
+        availability: s.inStock === false ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock',
+        itemCondition: 'https://schema.org/NewCondition',
+        priceValidUntil,
+        seller: { '@type': 'Organization', name: String(s.store || primaryStoreName) },
+        ...(s.buyUrl && /^https?:\/\//i.test(s.buyUrl) ? { url: s.buyUrl } : { url: canonicalProductUrl })
+      }));
+
+      const additionalProperty = (Array.isArray(listingInsights?.specs) ? listingInsights.specs : [])
+        .filter(sp => sp && sp.label && sp.value)
+        .slice(0, 20)
+        .map(sp => ({
+          '@type': 'PropertyValue',
+          name: String(sp.label).trim(),
+          value: String(sp.value).trim()
+        }));
+
+      const productNode = {
+        '@type': 'Product',
+        '@id': `${canonicalProductUrl}#product`,
+        name: title,
+        url: canonicalProductUrl,
+        sku: String(productId),
+        ...(cleanBrand ? { brand: { '@type': 'Brand', name: cleanBrand } } : {}),
+        ...(categoryLabel ? { category: categoryLabel } : {}),
+        image: allProductImages.length > 1 ? allProductImages : productImageUrl,
+        description: data.description && !/with live multi-platform price comparison/i.test(data.description)
+          ? String(data.description).slice(0, 400)
+          : seoDesc,
+        ...(additionalProperty.length > 0 ? { additionalProperty } : {}),
+        ...(data.rating != null && data.reviewsCount != null && Number(data.reviewsCount) > 0
+          ? {
+              aggregateRating: {
+                '@type': 'AggregateRating',
+                ratingValue: Number(Number(data.rating).toFixed(1)),
+                reviewCount: Math.floor(Number(data.reviewsCount)),
+                bestRating: 5,
+                worstRating: 1
+              }
+            }
+          : {})
+      };
+
+      if (offersList.length > 1) {
+        productNode.offers = {
+          '@type': 'AggregateOffer',
+          url: canonicalProductUrl,
+          priceCurrency: 'INR',
+          lowPrice: Number(lowestPrice),
+          highPrice: Number(highestPrice),
+          offerCount: offersList.length,
+          offers: offersList
+        };
+      } else if (offersList.length === 1) {
+        productNode.offers = offersList[0];
+      }
+
+      const breadcrumbItems = [
+        { '@type': 'ListItem', position: 1, name: 'Home', item: `${window.location.origin}/` }
+      ];
+      if (primaryPlatformId && /^[a-z0-9-]+$/i.test(primaryPlatformId)) {
+        breadcrumbItems.push({
+          '@type': 'ListItem',
+          position: 2,
+          name: primaryStoreName,
+          item: `${window.location.origin}/platform/${encodeURIComponent(primaryPlatformId)}`
+        });
+      }
+      breadcrumbItems.push({
+        '@type': 'ListItem',
+        position: breadcrumbItems.length + 1,
+        name: title.slice(0, 80),
+        item: canonicalProductUrl
+      });
+
+      const graph = [
+        productNode,
+        {
+          '@type': 'BreadcrumbList',
+          '@id': `${canonicalProductUrl}#breadcrumb`,
+          itemListElement: breadcrumbItems
+        }
+      ];
+      if (Array.isArray(faqs) && faqs.length > 0) {
+        graph.push({
+          '@type': 'FAQPage',
+          '@id': `${canonicalProductUrl}#faq`,
+          mainEntity: faqs.map(f => ({
+            '@type': 'Question',
+            name: String(f.question || f.q || '').trim(),
+            acceptedAnswer: {
+              '@type': 'Answer',
+              text: String(f.answer || f.a || '').trim()
+            }
+          })).filter(f => f.name && f.acceptedAnswer.text)
+        });
+      }
+
+      const script = document.createElement('script');
+      script.type = 'application/ld+json';
+      script.id = 'haggleProductJsonLd';
+      script.textContent = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph });
+      document.head.appendChild(script);
+    }
+  } catch {}
+
   // Build deduplicated price comparison table rows (with explicit "% cheaper" column/tag)
   const buildStoreRowsHtml = (list) => list.map(store => {
     const isLowest = Boolean(store.isBestPrice);
@@ -474,10 +642,12 @@ async function renderProductContent(container, data, productId, opts = {}) {
 
   const missingTop12Html = missingTop12Platforms.length > 0
     ? `
-      <div class="top12-coverage-box" aria-label="Check remaining Top 12 platforms">
-        <div class="top12-coverage-head">
-          <span class="top12-coverage-title">Check availability on other stores</span>
-          <span class="top12-coverage-meta">${top12MatchedCount} of ${totalPlatforms} matched live</span>
+      <section class="pdp-section-card pdp-availability-card" aria-label="Check remaining Top 12 platforms">
+        <div class="pdp-section-head">
+          <div>
+            <h2 class="pdp-section-title">Check availability on other stores</h2>
+            <p class="pdp-section-sub">${top12MatchedCount} of ${totalPlatforms} top Indian stores matched live · search remaining stores directly</p>
+          </div>
         </div>
         <div class="top12-coverage-grid">
           ${missingTop12Platforms.map(p => {
@@ -492,7 +662,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
             `;
           }).join('')}
         </div>
-      </div>
+      </section>
     `
     : '';
 
@@ -672,8 +842,8 @@ async function renderProductContent(container, data, productId, opts = {}) {
       </nav>
 
       <div class="product-main-grid pdp-main-grid">
-        <!-- Left Sticky Column: Photo Gallery + Quick Alert -->
-        <div class="product-gallery-panel pdp-sticky-col">
+        <!-- Left Column: Photo Gallery + Quick Alert + Product Details + Quick Answers -->
+        <div class="product-gallery-panel pdp-left-col">
           <div class="main-image-viewport pdp-image-frame">
             ${activeImage
               ? `<img id="mainProductPhoto" src="${escapeHtml(proxyImg(activeImage))}" alt="${escapeHtml(title)}" class="main-product-photo" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />`
@@ -723,6 +893,12 @@ async function renderProductContent(container, data, productId, opts = {}) {
               <div id="alertFeedbackMsg" class="alert-feedback-msg" style="display: none;"></div>
             </form>
           </div>
+
+          <!-- Real Product Details, Highlights & Specifications (Parallel to right column) -->
+          ${specsHtml}
+
+          <!-- Grounded Buying FAQs (Quick Answers) -->
+          ${faqsHtml}
         </div>
 
         <!-- Right Scrollable Column: Decision, Compare, Deal Score, Inline Chart, Specs, FAQs -->
@@ -796,8 +972,10 @@ async function renderProductContent(container, data, productId, opts = {}) {
               </div>
             </div>
             ${priceTableHtml}
-            ${missingTop12Html}
           </section>
+
+          <!-- Check Availability on Other Stores -->
+          ${missingTop12Html}
 
           <!-- Transparent Price Assessment & Breakup -->
           ${dealScoreHtml}
@@ -848,25 +1026,19 @@ async function renderProductContent(container, data, productId, opts = {}) {
             <div id="inlinePriceChartContainer" class="chart-svg-container pdp-inline-chart"></div>
           </section>
 
-          <!-- Real Product Details, Highlights & Specifications -->
-          ${specsHtml}
-
-          <!-- Grounded Buying FAQs -->
-          ${faqsHtml}
-
-          <!-- Similar & Recommended Products (Deduplicated) -->
-          <section id="recommendedProductsSection" class="recommended-section" style="display:none;" aria-label="Recommended similar products">
-            <div class="recommended-header">
-              <h2>Similar Products</h2>
-              <a href="#/search/${encodeURIComponent(brand && brand !== 'Other / Unknown' ? brand : title.split(/\s+/).slice(0, 2).join(' '))}" class="recommended-more-link">Explore more →</a>
-            </div>
-            <div id="recommendedGrid" class="search-results-grid recommended-grid"></div>
-          </section>
-
-          <!-- Recently Viewed Strip -->
-          <section id="productRecentlyViewed" class="rv-host" style="display:none;" aria-label="Recently viewed products"></section>
         </div>
       </div>
+
+      <!-- Full-Width Below Columns: Similar Products & Recently Viewed -->
+      <section id="recommendedProductsSection" class="recommended-section pdp-below-grid" style="display:none;" aria-label="Recommended similar products">
+        <div class="recommended-header">
+          <h2>Similar Products</h2>
+          <a href="#/search/${encodeURIComponent(brand && brand !== 'Other / Unknown' ? brand : title.split(/\s+/).slice(0, 2).join(' '))}" class="recommended-more-link">Explore more →</a>
+        </div>
+        <div id="recommendedGrid" class="search-results-grid recommended-grid"></div>
+      </section>
+
+      <section id="productRecentlyViewed" class="rv-host pdp-below-grid" style="display:none;" aria-label="Recently viewed products"></section>
     </div>
 
     <!-- Expanded Price History Dashboard Modal -->

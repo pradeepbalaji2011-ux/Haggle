@@ -125,7 +125,7 @@ export function isMailerConfigured() {
 /**
  * Sends email via Google Apps Script HTTPS Webhook (Port 443)
  */
-async function sendViaWebhook(to, subject, html, text) {
+async function sendViaWebhook(to, subject, html, text, options = {}) {
   const webhookUrl = getWebhookUrl();
   if (!webhookUrl) return false;
 
@@ -157,6 +157,7 @@ async function sendViaWebhook(to, subject, html, text) {
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 12000);
+  const safeReplyTo = options?.replyTo ? sanitizeEmailHeader(options.replyTo, 254) : '';
 
   try {
     const res = await fetch(webhookUrl, {
@@ -169,7 +170,8 @@ async function sendViaWebhook(to, subject, html, text) {
         subject,
         html,
         text: text || htmlToPlainText(html),
-        name: 'Haggle'
+        name: 'Haggle',
+        ...(safeReplyTo ? { replyTo: safeReplyTo } : {})
       }),
       signal: controller.signal
     });
@@ -232,10 +234,13 @@ async function sendViaSmtp(to, subject, html, text, options = {}) {
   for (const attempt of attempts) {
     const transporter = getTransporter(attempt.port, attempt.secure);
     try {
+      const safeReplyTo = options?.replyTo && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(options.replyTo).trim())
+        ? sanitizeEmailHeader(options.replyTo, 254)
+        : user;
       const info = await transporter.sendMail({
         // Use neutral transactional sender name (avoids "Deals" which triggers Spam/Promotions)
         from: `"Haggle" <${user}>`,
-        replyTo: user,
+        replyTo: safeReplyTo,
         to,
         subject,
         text: text || htmlToPlainText(html),
@@ -267,9 +272,12 @@ async function sendViaSmtp(to, subject, html, text, options = {}) {
 /**
  * Sends email via Resend HTTPS API (Port 443 — works reliably on Render Free tier)
  */
-async function sendViaResend(to, subject, html, text) {
+async function sendViaResend(to, subject, html, text, options = {}) {
   const { apiKey, from } = getResendConfig();
   if (!apiKey) return false;
+  const safeReplyTo = options?.replyTo && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(options.replyTo).trim())
+    ? sanitizeEmailHeader(options.replyTo, 254)
+    : '';
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 12000);
@@ -283,6 +291,7 @@ async function sendViaResend(to, subject, html, text) {
       body: JSON.stringify({
         from,
         to: [to],
+        ...(safeReplyTo ? { reply_to: safeReplyTo } : {}),
         subject,
         html,
         text: text || htmlToPlainText(html)
@@ -332,13 +341,13 @@ export async function sendMail(to, subject, html, text = '', options = {}) {
 
   // 1. Try Google Apps Script HTTPS Webhook (Port 443 — always open) if configured
   if (getWebhookUrl()) {
-    const webhookSuccess = await sendViaWebhook(safeTo, safeSubject, html, plainText);
+    const webhookSuccess = await sendViaWebhook(safeTo, safeSubject, html, plainText, options);
     if (webhookSuccess) return true;
   }
 
   // 2. Try Resend HTTPS API (Port 443 — always open) if configured
   if (getResendConfig().apiKey) {
-    const resendSuccess = await sendViaResend(safeTo, safeSubject, html, plainText);
+    const resendSuccess = await sendViaResend(safeTo, safeSubject, html, plainText, options);
     if (resendSuccess) return true;
   }
 
@@ -610,3 +619,46 @@ export function getPriceDropEmailHtml(productName, currentPrice, targetPrice, st
   `;
   return emailWrapper(content);
 }
+
+/**
+ * Contact Support / User Feedback email HTML sent to haggledeals26@gmail.com
+ */
+export function getSupportFeedbackEmailHtml({ name, email, categoryLabel, message, submittedAt }) {
+  const safeName = escapeEmailHtml(name || 'Shopper');
+  const safeEmail = escapeEmailHtml(email || '');
+  const safeCategory = escapeEmailHtml(categoryLabel || 'General Support');
+  const safeMessage = escapeEmailHtml(message || '').replace(/\r?\n/g, '<br/>');
+  const safeTime = escapeEmailHtml(submittedAt || new Date().toISOString());
+
+  const content = `
+    <h2 style="margin:0 0 8px; font-size:1.35rem; font-weight:800; color:#111827;">
+      New Support &amp; Feedback Message
+    </h2>
+    <p style="margin:0 0 18px; font-size:0.95rem; color:#4b5563;">
+      Submitted via the Haggle Contact Support page. Reply directly to respond to <strong>${safeName}</strong>.
+    </p>
+    <table cellpadding="0" cellspacing="0" style="width:100%; border-collapse:collapse; margin-bottom:20px; border:1px solid #e5e7eb; border-radius:10px; overflow:hidden;">
+      <tr>
+        <td style="padding:10px 14px; background:#f9fafb; font-weight:600; color:#374151; width:130px; border-bottom:1px solid #e5e7eb;">Name</td>
+        <td style="padding:10px 14px; color:#111827; border-bottom:1px solid #e5e7eb;">${safeName}</td>
+      </tr>
+      <tr>
+        <td style="padding:10px 14px; background:#f9fafb; font-weight:600; color:#374151; border-bottom:1px solid #e5e7eb;">Email</td>
+        <td style="padding:10px 14px; color:#111827; border-bottom:1px solid #e5e7eb;"><a href="mailto:${safeEmail}" style="color:#0F52BA; text-decoration:none;">${safeEmail}</a></td>
+      </tr>
+      <tr>
+        <td style="padding:10px 14px; background:#f9fafb; font-weight:600; color:#374151; border-bottom:1px solid #e5e7eb;">Category</td>
+        <td style="padding:10px 14px; color:#111827; border-bottom:1px solid #e5e7eb;">${safeCategory}</td>
+      </tr>
+      <tr>
+        <td style="padding:10px 14px; background:#f9fafb; font-weight:600; color:#374151;">Submitted At</td>
+        <td style="padding:10px 14px; color:#6b7280; font-size:0.88rem;">${safeTime}</td>
+      </tr>
+    </table>
+    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:16px 18px; color:#0f172a; font-size:0.95rem; line-height:1.6;">
+      ${safeMessage}
+    </div>
+  `;
+  return emailWrapper(content);
+}
+

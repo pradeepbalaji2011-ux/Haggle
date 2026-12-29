@@ -26,23 +26,32 @@ const DEFAULT_SEO = {
   path: '/'
 };
 
-export function updateSeoMeta({ title, description, path } = {}) {
+export function updateSeoMeta({ title, description, path, keywords, ogType = 'website', image = '', imageAlt = '' } = {}) {
   const safeTitle = String(title || DEFAULT_SEO.title).trim();
   const safeDesc = String(description || DEFAULT_SEO.description).trim();
   const safePath = String(path || DEFAULT_SEO.path).trim();
+  const defaultOgImg = `${window.location.origin}/images/haggle-logo.jpg?v=2`;
+  const safeImg = image || defaultOgImg;
+  const safeImgAlt = imageAlt || safeTitle;
 
   document.title = safeTitle;
 
   const setMeta = (selector, attr, val) => {
     const el = document.querySelector(selector);
-    if (el) el.setAttribute(attr, val);
+    if (el && val !== undefined && val !== null && val !== '') el.setAttribute(attr, val);
   };
 
   setMeta('meta[name="description"]', 'content', safeDesc);
+  if (keywords) setMeta('meta[name="keywords"]', 'content', keywords);
+  setMeta('meta[property="og:type"]', 'content', ogType);
   setMeta('meta[property="og:title"]', 'content', safeTitle);
   setMeta('meta[property="og:description"]', 'content', safeDesc);
+  setMeta('meta[property="og:image"]', 'content', safeImg);
+  setMeta('meta[property="og:image:alt"]', 'content', safeImgAlt);
   setMeta('meta[name="twitter:title"]', 'content', safeTitle);
   setMeta('meta[name="twitter:description"]', 'content', safeDesc);
+  setMeta('meta[name="twitter:image"]', 'content', safeImg);
+  setMeta('meta[name="twitter:image:alt"]', 'content', safeImgAlt);
 
   try {
     const canonicalUrl = safePath.startsWith('http')
@@ -58,6 +67,7 @@ export function updateSeoMeta({ title, description, path } = {}) {
 function clearProductJsonLd() {
   const el = document.getElementById('haggleProductJsonLd');
   if (el) el.remove();
+  document.querySelectorAll('meta[data-haggle-product-meta="1"]').forEach(node => node.remove());
 }
 
 /**
@@ -70,7 +80,15 @@ export async function router() {
   let cleanHash = rawHash.replace(/^#\/?/, ''); // strip leading # and /
   if (!cleanHash) {
     const p = window.location.pathname.replace(/\/+$/, '');
-    if (p === '/deals' || p === '/extension' || p === '/contact' || p === '/wishlist' || p === '/alerts' || /^\/platform\/[a-z0-9-]+$/i.test(p)) {
+    if (
+      p === '/deals' ||
+      p === '/extension' ||
+      p === '/contact' ||
+      p === '/wishlist' ||
+      p === '/alerts' ||
+      /^\/platform\/[a-z0-9-]+$/i.test(p) ||
+      /^\/product\/[^/]+(?:\/[^/]+)?$/i.test(p)
+    ) {
       cleanHash = p.slice(1);
     }
   }
@@ -175,7 +193,8 @@ export async function router() {
       description: queryParams.title
         ? `Compare live offers and observed price history for ${queryParams.title} across 12 Indian shopping platforms.`
         : DEFAULT_SEO.description,
-      path: '/'
+      path: productId ? `/product/${encodeURIComponent(productId)}` : '/',
+      ogType: 'product'
     });
     await renderProductPage(appRoot, productId, queryParams);
     return;

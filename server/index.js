@@ -11,6 +11,7 @@ import alertsRouter from './routes/alerts.js';
 import chatRouter from './routes/chat.js';
 import ttsRouter from './routes/tts.js';
 import imagesRouter from './routes/images.js';
+import contactRouter from './routes/contact.js';
 import { getFeaturedProducts, getCrossStoreDealsPayload } from './featured.js';
 import { getScrapersHealth } from './providers/html-scraper.js';
 import { getHybridProviderStatus, searchPlatformProducts } from './providers/hybrid.js';
@@ -20,9 +21,9 @@ import { startTrendingUpdater } from './chatbot/trending-updater.js';
 import { startPriceScheduler } from './chatbot/scheduler.js';
 import { isMailerConfigured, getMailerStatus } from './mailer.js';
 import { getPriceHistoryStats, hydratePriceHistoryFromRemote } from './db.js';
-import { getCatalogStats, upsertCatalogProducts, hydrateCatalogFromRemote } from './catalog.js';
+import { getCatalogStats, upsertCatalogProducts, hydrateCatalogFromRemote, exportCatalogEntries, findCatalogEntry, getCatalogByPlatform } from './catalog.js';
 import { startAutoRefreshScheduler, getRefreshStatus } from './refresh-queue.js';
-import { resolveSiteOrigin, buildRobotsTxt, buildSitemapXml, isAlternateHostRequest, buildInitialRouteHtml, injectSeoHead } from './seo.js';
+import { resolveSiteOrigin, buildRobotsTxt, buildSitemapXml, isAlternateHostRequest, buildInitialRouteHtml, injectSeoHead, parseProductPath } from './seo.js';
 import { applyAffiliateTag, resolveApprovedOutboundUrl, recordOutboundClick, getAffiliateStatus } from './affiliate.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -132,6 +133,7 @@ app.use('/api/wishlist', wishlistRouter);
 app.use('/api/alerts', alertsRouter);
 app.use('/api/chat', chatRouter);
 app.use('/api/tts', ttsRouter);
+app.use('/api/contact', contactRouter);
 
 // Fast image acceleration proxy (disk-cached, hotlink-protected sources bypassed)
 app.use('/api/img', imagesRouter);
@@ -310,7 +312,13 @@ app.get('/robots.txt', (req, res) => {
 app.get('/sitemap.xml', (req, res) => {
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600');
-  res.send(buildSitemapXml(resolveSiteOrigin(req), TOP_PLATFORMS));
+  let catalogProducts = [];
+  try {
+    catalogProducts = exportCatalogEntries();
+  } catch {
+    catalogProducts = [];
+  }
+  res.send(buildSitemapXml(resolveSiteOrigin(req), TOP_PLATFORMS, new Date().toISOString().slice(0, 10), catalogProducts));
 });
 
 // Static files & frontend SPA fallback (index: false so index.html gets absolute SEO tags)
@@ -364,27 +372,56 @@ app.get('*', (req, res) => {
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   try {
     const cleanPath = String(req.path || '/').replace(/\/+$/, '') || '/';
+    const origin = resolveSiteOrigin(req);
     let dealsPayload = null;
-    if (cleanPath === '/deals') {
+    let product = null;
+    let platformProducts = [];
+    let noindex = false;
+
+    const productIdFromPath = parseProductPath(cleanPath);
+    if (productIdFromPath) {
+      try {
+        product = findCatalogEntry({ productId: productIdFromPath });
+        if (!product) noindex = true;
+      } catch {
+        product = null;
+        noindex = true;
+      }
+    } else if (cleanPath === '/deals') {
       try {
         dealsPayload = getCrossStoreDealsPayload();
       } catch {
         dealsPayload = null;
       }
+    } else if (/^\/platform\/[a-z0-9-]+$/i.test(cleanPath)) {
+      const pid = cleanPath.slice('/platform/'.length).toLowerCase();
+      try {
+        platformProducts = getCatalogByPlatform(pid, '', 36).products || [];
+      } catch {
+        platformProducts = [];
+      }
     }
+
     const initialContentHtml = buildInitialRouteHtml({
       reqPath: cleanPath,
       dealsPayload,
-      platforms: TOP_PLATFORMS
+      platforms: TOP_PLATFORMS,
+      product,
+      platformProducts,
+      origin
     });
     const html = injectSeoHead(loadIndexHtml(), {
-      origin: resolveSiteOrigin(req),
+      origin,
       reqPath: cleanPath,
       isAlternateHost: isAlternateHostRequest(req),
+      noindex,
       initialContentHtml,
-      initialDataJson: cleanPath === '/deals' && dealsPayload?.ok ? dealsPayload : null,
-      initialDataScriptId: 'haggleInitialDeals',
-      platforms: TOP_PLATFORMS
+      initialDataJson: product || (cleanPath === '/deals' && dealsPayload?.ok ? dealsPayload : null),
+      initialDataScriptId: product ? 'haggleInitialProduct' : 'haggleInitialDeals',
+      platforms: TOP_PLATFORMS,
+      product,
+      platformProducts,
+      dealsPayload
     });
     res.send(html);
   } catch {

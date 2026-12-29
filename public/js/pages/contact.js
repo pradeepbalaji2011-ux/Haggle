@@ -100,6 +100,11 @@ export function renderContactPage(container) {
               <textarea id="contactMessage" rows="5" placeholder="Please describe how we can assist you..." required></textarea>
             </div>
 
+            <div style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;" aria-hidden="true">
+              <label for="contactWebsite">Website</label>
+              <input type="text" id="contactWebsite" name="website" tabindex="-1" autocomplete="off" />
+            </div>
+
             <button type="submit" id="contactSubmitBtn" class="contact-submit-btn">
               <span>Send Message</span>
               <span aria-hidden="true">→</span>
@@ -172,19 +177,64 @@ export function renderContactPage(container) {
   const alertBox = container.querySelector('#contactFormAlert');
   const submitBtn = container.querySelector('#contactSubmitBtn');
 
-  form?.addEventListener('submit', (e) => {
+  form?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (submitBtn) submitBtn.disabled = true;
+    const nameInput = container.querySelector('#contactName');
+    const emailInput = container.querySelector('#contactEmail');
+    const categoryInput = container.querySelector('#contactSubject');
+    const messageInput = container.querySelector('#contactMessage');
+    const honeypotInput = container.querySelector('#contactWebsite');
+    const submitLabel = submitBtn?.querySelector('span');
 
-    setTimeout(() => {
+    const payload = {
+      name: String(nameInput?.value || '').trim(),
+      email: String(emailInput?.value || '').trim(),
+      category: String(categoryInput?.value || 'general').trim(),
+      message: String(messageInput?.value || '').trim(),
+      website: String(honeypotInput?.value || '').trim()
+    };
+
+    if (alertBox) {
+      alertBox.style.display = 'none';
+      alertBox.textContent = '';
+    }
+    if (submitBtn) submitBtn.disabled = true;
+    if (submitLabel) submitLabel.textContent = 'Sending...';
+
+    try {
+      const res = await fetch('/api/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (res.ok && data?.ok) {
+        if (alertBox) {
+          alertBox.textContent = data.emailed
+            ? `✓ ${data.message || 'Thank you! Your message has been sent to haggledeals26@gmail.com.'}`
+            : `ℹ ${data.message || 'Your message was saved. You can also email haggledeals26@gmail.com directly.'}`;
+          alertBox.className = data.emailed ? 'contact-alert success' : 'contact-alert';
+          alertBox.style.display = 'block';
+        }
+        form.reset();
+      } else {
+        if (alertBox) {
+          alertBox.textContent = data?.error || 'Could not send your message right now. Please email haggledeals26@gmail.com directly.';
+          alertBox.className = 'contact-alert error';
+          alertBox.style.display = 'block';
+        }
+      }
+    } catch {
       if (alertBox) {
-        alertBox.textContent = '✓ Thank you for reaching out! We have received your message and will respond within 2 hours to your email.';
-        alertBox.className = 'contact-alert success';
+        alertBox.textContent = 'Network error while sending your message. Please try again or email haggledeals26@gmail.com directly.';
+        alertBox.className = 'contact-alert error';
         alertBox.style.display = 'block';
       }
-      form.reset();
+    } finally {
       if (submitBtn) submitBtn.disabled = false;
-    }, 350);
+      if (submitLabel) submitLabel.textContent = 'Send Message';
+    }
   });
 
   // Interactive FAQ Accordion Click Handler

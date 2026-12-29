@@ -123,7 +123,7 @@ describe('SEO robots.txt & sitemap.xml builders', () => {
     assert.match(robots, /Disallow:\s*\/api\//i);
 
     const sitemap = buildSitemapXml(origin, [{ id: 'amazon' }, { id: 'flipkart' }]);
-    assert.match(sitemap, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
+    assert.match(sitemap, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9"[^>]*>/);
     assert.match(sitemap, /https:\/\/haggle\.example\.in\/deals/);
     assert.match(sitemap, /https:\/\/haggle\.example\.in\/platform\/amazon/);
   });
