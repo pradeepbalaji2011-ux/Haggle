@@ -83,7 +83,9 @@ export function buildSitemapXml(origin, platforms = TOP_PLATFORMS, nowIso = new 
     { loc: '/', changefreq: 'daily', priority: '1.0' },
     { loc: '/deals', changefreq: 'hourly', priority: '0.9' },
     { loc: '/extension', changefreq: 'weekly', priority: '0.7' },
-    { loc: '/contact', changefreq: 'monthly', priority: '0.4' }
+    { loc: '/contact', changefreq: 'monthly', priority: '0.4' },
+    { loc: '/privacy', changefreq: 'yearly', priority: '0.3' },
+    { loc: '/terms', changefreq: 'yearly', priority: '0.3' }
   ];
 
   const platformEntries = (Array.isArray(platforms) ? platforms : [])

@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-29T09:00:26.450Z",
+  "updatedAt": "2026-12-29T09:55:44.541Z",
   "trending": [
     {
       "name": "iPhone 16"
@@ -52,6 +52,14 @@
       "store": "AJIO"
     },
     {
+      "name": "Samsung Galaxy S24 5G (Blue, Blue, 256 GB)",
+      "price": 55999,
+      "oldPrice": 79999,
+      "drop": 24000,
+      "dropPercent": 30,
+      "store": "Flipkart"
+    },
+    {
       "name": "nike sb heritage vulc skateboard shoes unisex",
       "price": 3297,
       "oldPrice": 4121,
@@ -98,14 +106,6 @@
       "drop": 200,
       "dropPercent": 15,
       "store": "Shopsy"
-    },
-    {
-      "name": "JBL Charge 6,Powerful Pro Sound with AI Sound Boost,28 Hrs Playtime,IP68 Waterproof 45 W Bluetooth Speaker",
-      "price": 19999,
-      "oldPrice": 22999,
-      "drop": 3000,
-      "dropPercent": 13,
-      "store": "Flipkart"
     }
   ],
   "mostWishlisted": [],
