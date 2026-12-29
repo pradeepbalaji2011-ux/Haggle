@@ -218,7 +218,7 @@ app.get('/api/affiliate/status', (_req, res) => {
 
 // Safe public status endpoint for the Haggle Companion download & sync page (#/extension)
 app.get('/api/extension/status', (_req, res) => {
-  let version = '1.2.2';
+  let version = '1.2.3';
   let zipSizeBytes = 0;
   try {
     const manifestPath = path.join(__dirname, '../extension/manifest.json');
