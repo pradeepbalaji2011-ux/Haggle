@@ -18,6 +18,7 @@ import { recordPrices } from '../db.js';
 import { checkObservedPricesAgainstAlerts, scheduleTrendingRefresh } from '../chatbot/scheduler.js';
 import {
   upsertCatalogProducts,
+  upsertCatalogProductsDetailed,
   getCatalogByPlatform,
   searchCatalog,
   findCatalogEntry,
@@ -541,7 +542,7 @@ router.get('/compare', detailRateLimiter, async (req, res) => {
 });
 
 function mergePlatformWithCatalog(platformId, q, liveProducts) {
-  const cat = getCatalogByPlatform(platformId, q, 40);
+  const cat = getCatalogByPlatform(platformId, q, 80);
   const catProducts = Array.isArray(cat.products) ? cat.products : [];
   if (catProducts.length === 0) {
     return { products: liveProducts, fromCatalog: false, catalogMergedCount: 0, lastUpdatedAt: null };
@@ -640,7 +641,7 @@ router.get('/platform/:platformId', searchRateLimiter, async (req, res) => {
     if (cached && Date.now() - cached.time < STALE_FALLBACK_MAX_MS) {
       return res.json({ ...cached.data, cached: true, stale: true, updatedAt: new Date(cached.time).toISOString() });
     }
-    const cat = getCatalogByPlatform(platform.id, q, 40);
+    const cat = getCatalogByPlatform(platform.id, q, 80);
     if (cat.products.length > 0) {
       return res.json({
         ok: true,
@@ -698,7 +699,8 @@ router.post('/catalog/ingest', ingestRateLimiter, async (req, res) => {
     return res.status(400).json({ ok: false, error: 'Provide a non-empty products array (max 100).' });
   }
   const source = String(req.body?.source || 'ingest').trim().slice(0, 40);
-  const accepted = upsertCatalogProducts(items, source);
+  const upsertResult = upsertCatalogProductsDetailed(items, source);
+  const accepted = upsertResult.accepted;
   const priced = items.filter(p => p && Number(p.lowestPrice ?? p.price) > 0 && (p.name || p.title) && p.store);
 
   let pricePointsRecorded = 0;
@@ -716,7 +718,16 @@ router.post('/catalog/ingest', ingestRateLimiter, async (req, res) => {
     } catch {}
   }
 
-  res.json({ ok: true, received: items.length, accepted, pricePointsRecorded, alertsTriggered });
+  res.json({
+    ok: true,
+    received: items.length,
+    accepted,
+    added: upsertResult.added,
+    updated: upsertResult.updated,
+    totalProducts: upsertResult.totalProducts,
+    pricePointsRecorded,
+    alertsTriggered
+  });
 });
 
 /**

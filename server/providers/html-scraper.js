@@ -651,57 +651,105 @@ export async function scrapeIndiaMART(query) {
     const cleanQ = String(query || '').trim();
     if (!cleanQ) return [];
 
-    // Attempt direct live fetch from IndiaMART directory
-    const url = `https://dir.indiamart.com/search.mp?ss=${encodeURIComponent(cleanQ)}`;
+    const slug = cleanQ
+      .toLowerCase()
+      .replace(/[^a-z0-9\s-]/g, ' ')
+      .trim()
+      .replace(/\s+/g, '-')
+      .replace(/-+/g, '-');
+    if (!slug) return [];
+
+    // Public category directory pages return full product cards with real INR prices & images
+    // (dir.indiamart.com/search.mp now redirects anonymous requests to member login)
+    const candidateUrls = [
+      `https://dir.indiamart.com/impcat/${encodeURIComponent(slug)}.html`,
+      `https://m.indiamart.com/impcat/${encodeURIComponent(slug)}.html`
+    ];
+
     let html = '';
-    try {
-      const res = await fetch(url, {
-        signal: AbortSignal.timeout(4000),
-        headers: {
-          'User-Agent': nextUserAgent(),
-          'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
-          'Referer': 'https://www.indiamart.com/'
+    for (const url of candidateUrls) {
+      try {
+        const res = await fetch(url, {
+          signal: AbortSignal.timeout(4500),
+          headers: {
+            'User-Agent': nextUserAgent(),
+            'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
+            'Accept-Language': 'en-IN,en;q=0.9',
+            'Referer': 'https://www.indiamart.com/'
+          }
+        });
+        if (res.ok) {
+          const text = await res.text();
+          if (text && (text.includes('template7-product-card') || text.includes('proddetail/'))) {
+            html = text;
+            break;
+          }
         }
-      });
-      if (res.ok) html = await res.text();
-    } catch {
-      html = '';
+      } catch {
+        // Try next public endpoint
+      }
     }
 
+    if (!html) return [];
+
     const products = [];
+    const seenUrls = new Set();
 
-    // Parse product listings if returned in HTML
-    if (html && html.includes('proddetail')) {
-      const matches = [...html.matchAll(/href="(\/[^"]*proddetail[^"]*)"/gi)];
-      for (const m of matches) {
-        if (products.length >= MAX_PER_STORE) break;
-        const rawUrl = `https://dir.indiamart.com${m[1]}`;
-        const linkCheck = validateAndCleanBuyUrl(rawUrl, 'IndiaMART');
-        if (!linkCheck.valid || !linkCheck.cleanUrl) continue;
+    // Primary parser: structured template7 product cards with real title, price, image & URL
+    const cards = html.split(/<article[^>]*class="[^"]*template7-product-card[^"]*"/i);
+    for (let i = 1; i < cards.length && products.length < MAX_PER_STORE; i++) {
+      const card = cards[i].split('</article>')[0] || '';
+      const linkMatch = card.match(/href="(https:\/\/www\.indiamart\.com\/proddetail\/[^"?#]+)"/i)
+        || card.match(/href="(\/proddetail\/[^"?#]+)"/i);
+      if (!linkMatch) continue;
+      const rawUrl = linkMatch[1].startsWith('http')
+        ? linkMatch[1]
+        : `https://www.indiamart.com${linkMatch[1]}`;
+      if (seenUrls.has(rawUrl)) continue;
 
-        products.push({
-          id: `im-${Math.random().toString(36).slice(2, 10)}`,
-          productId: cleanQ,
-          pageToken: null,
-          name: `${cleanQ} (Wholesale / B2B Listing)`,
-          brand: detectBrand(cleanQ),
-          image: null,
-          price: null,
-          currency: 'INR',
-          store: 'IndiaMART',
-          platformId: 'indiamart',
-          badgeColor: '#00A699',
-          buyUrl: linkCheck.cleanUrl,
-          rating: null,
-          reviews: null,
-          delivery: 'Verified Supplier / Direct Manufacturer Dispatch',
-          inStock: true,
-          lowestPrice: null,
-          highestPrice: null,
-          storeCount: 1,
-          stores: []
-        });
-      }
+      const linkCheck = validateAndCleanBuyUrl(rawUrl, 'IndiaMART');
+      if (!linkCheck.valid || !linkCheck.cleanUrl) continue;
+
+      const titleMatch = card.match(/template7-product-name"[^>]*>([^<]+)<\/a>/i)
+        || card.match(/aria-label="([^"]{4,160})"/i);
+      const title = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : '';
+      if (!title || title.length < 3) continue;
+
+      const priceMatch = card.match(/template7-product-price"[^>]*>\s*₹?\s*([\d,]+(?:\.\d+)?)/i)
+        || card.match(/₹\s*([\d,]+(?:\.\d+)?)/);
+      const price = priceMatch ? parseINR(priceMatch[1]) : null;
+      if (!price) continue;
+
+      const imgMatch = card.match(/<img[^>]*class="[^"]*product-image[^"]*"[^>]*src="(https:\/\/[^"]*imimg\.com\/[^"]+)"/i)
+        || card.match(/src="(https:\/\/\d\.imimg\.com\/data\d+\/[^"]+)"/i);
+      const image = imgMatch ? imgMatch[1] : null;
+
+      const idMatch = rawUrl.match(/-(\d{6,})\.html$/);
+      const pid = idMatch ? idMatch[1] : rawUrl.split('/').pop();
+
+      seenUrls.add(rawUrl);
+      products.push({
+        id: `im-${pid}`,
+        productId: pid,
+        pageToken: null,
+        name: title,
+        brand: detectBrand(title),
+        image,
+        price,
+        currency: 'INR',
+        store: 'IndiaMART',
+        platformId: 'indiamart',
+        badgeColor: '#00A699',
+        buyUrl: linkCheck.cleanUrl,
+        rating: null,
+        reviews: null,
+        delivery: 'Verified Supplier / Direct Manufacturer Dispatch',
+        inStock: true,
+        lowestPrice: price,
+        highestPrice: price,
+        storeCount: 1,
+        stores: []
+      });
     }
 
     return products;

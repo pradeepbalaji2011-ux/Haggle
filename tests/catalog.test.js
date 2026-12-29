@@ -8,6 +8,7 @@ import {
   setRemoteConfigForTests,
   normalizeCatalogEntry,
   upsertCatalogProducts,
+  upsertCatalogProductsDetailed,
   getCatalogByPlatform,
   searchCatalog,
   getCatalogStats,
@@ -297,6 +298,95 @@ test('Catalog: export omits internal keys and restore never downgrades newer pri
     assert.equal(getCatalogByPlatform('firstcry').products[0].highestPrice, 999);
     assert.equal(getCatalogByPlatform('snapdeal').products.length, 1);
   } finally {
+    setCatalogFileForTests(null);
+    rmSync(tmp.dir, { recursive: true, force: true });
+  }
+});
+
+test('Catalog: upsertCatalogProductsDetailed tracks added vs updated separately', () => {
+  const tmp = createTempCatalog();
+  try {
+    const r1 = upsertCatalogProductsDetailed([
+      {
+        name: 'Samsung Galaxy M35 5G 128GB',
+        price: 15999,
+        store: 'Amazon India',
+        buyUrl: 'https://www.amazon.in/dp/B0DETAIL01'
+      },
+      {
+        name: 'Samsung Galaxy M35 5G 128GB',
+        price: 14999,
+        store: 'Amazon India',
+        buyUrl: 'https://www.amazon.in/dp/B0DETAIL01'
+      }
+    ], 'test');
+    assert.equal(r1.accepted, 2);
+    assert.equal(r1.added, 1);
+    assert.equal(r1.updated, 1);
+    assert.equal(r1.totalProducts, 1);
+  } finally {
+    setCatalogFileForTests(null);
+    rmSync(tmp.dir, { recursive: true, force: true });
+  }
+});
+
+test('Catalog: compresses large Upstash snapshots with gzip and reports remote errors', async () => {
+  const tmp = createTempCatalog();
+  try {
+    const items = [];
+    for (let i = 0; i < 950; i++) {
+      items.push({
+        name: `Verified Product Listing Number ${i} Wireless Stereo Edition`,
+        price: 1000 + i,
+        store: 'Flipkart',
+        buyUrl: `https://www.flipkart.com/verified-product-${i}/p/itm${String(i).padStart(10, '0')}`,
+        description: `Genuine product listing ${i} with full verified warranty details and multi-seller metadata. `.repeat(6)
+      });
+    }
+    upsertCatalogProducts(items, 'test');
+
+    let stored = null;
+    setRemoteConfigForTests({
+      url: 'https://mock-upstash.example.com',
+      token: 'mock-token-123456',
+      key: 'haggle:test:gz',
+      fetchFn: async (_url, init) => {
+        const body = JSON.parse(init.body);
+        if (body[0] === 'SET') {
+          stored = body[2];
+          return { ok: true, json: async () => ({ result: 'OK' }) };
+        }
+        if (body[0] === 'GET') {
+          return { ok: true, json: async () => ({ result: stored }) };
+        }
+        return { ok: false, status: 400 };
+      }
+    });
+
+    const pushed = await pushCatalogToRemoteNow();
+    assert.equal(pushed.ok, true);
+    assert.ok(typeof stored === 'string' && stored.startsWith('gz:'), 'Large snapshot should be gzip-compressed');
+    assert.ok(pushed.bytes < 750 * 1024, 'Compressed payload should stay well under 750 KB');
+    assert.equal(getCatalogStats().persistence.remoteLastError, null);
+
+    // Reload from scratch and hydrate from gzipped remote snapshot
+    setCatalogFileForTests(tmp.file);
+    const hy = await hydrateCatalogFromRemote();
+    assert.equal(hy.ok, true);
+    assert.equal(hy.total, 950);
+
+    // Verify HTTP failure surfaces in persistence.remoteLastError
+    setRemoteConfigForTests({
+      url: 'https://mock-upstash.example.com',
+      token: 'mock-token-123456',
+      key: 'haggle:test:err',
+      fetchFn: async () => ({ ok: false, status: 413 })
+    });
+    const failed = await pushCatalogToRemoteNow();
+    assert.equal(failed.ok, false);
+    assert.equal(getCatalogStats().persistence.remoteLastError, 'HTTP 413');
+  } finally {
+    setRemoteConfigForTests(null);
     setCatalogFileForTests(null);
     rmSync(tmp.dir, { recursive: true, force: true });
   }

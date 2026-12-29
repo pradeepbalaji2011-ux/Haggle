@@ -17,6 +17,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, renameSync, unlinkSync } from 'node:fs';
 import { writeFile, copyFile, rename, unlink } from 'node:fs/promises';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { resolveDataDir } from './data-dir.js';
@@ -29,9 +30,11 @@ const REPO_SEED_FILE = path.join(__dirname, '../data/catalog.seed.json');
 const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 let catalogFilePath = path.join(DATA_DIR, 'catalog.json');
 let seedFilePathOverride = undefined; // undefined = auto (local dir seed or REPO_SEED_FILE), null = disabled
-const MAX_CATALOG_ENTRIES = 3000;
+const MAX_CATALOG_ENTRIES = Math.max(3000, Math.min(25000, Number.parseInt(process.env.MAX_CATALOG_ENTRIES || '10000', 10) || 10000));
 const FLUSH_DEBOUNCE_MS = 1200;
 const REMOTE_PUSH_MIN_INTERVAL_MS = 5000;
+const REMOTE_PLAIN_LIMIT_BYTES = 750 * 1024;
+const REMOTE_CHUNK_CHAR_LIMIT = 650 * 1024;
 
 const PLATFORM_BY_ID = new Map(TOP_PLATFORMS.map(p => [p.id, p]));
 
@@ -44,6 +47,8 @@ let loadedSeedCount = 0;
 // Optional remote persistence (Upstash Redis REST API)
 let remoteConfigOverride = null; // used in unit tests
 let remoteLastSyncedAt = null;
+let remoteLastError = null;
+let remoteLastPushBytes = 0;
 let remoteLastPushMs = 0;
 let remotePushTimer = null;
 let remotePushQueue = Promise.resolve();
@@ -62,6 +67,8 @@ export function setCatalogFileForTests(customPath, seedPath = null) {
   catalogMap = null;
   loadedSeedCount = 0;
   remoteLastSyncedAt = null;
+  remoteLastError = null;
+  remoteLastPushBytes = 0;
   remoteLastPushMs = 0;
   remoteWarned = false;
   catalogFilePath = customPath || path.join(DATA_DIR, 'catalog.json');
@@ -71,6 +78,8 @@ export function setCatalogFileForTests(customPath, seedPath = null) {
 export function setRemoteConfigForTests(cfg) {
   remoteConfigOverride = cfg || null;
   remoteLastSyncedAt = null;
+  remoteLastError = null;
+  remoteLastPushBytes = 0;
   remoteLastPushMs = 0;
   remoteWarned = false;
 }
@@ -393,36 +402,109 @@ function pruneIfNeeded(map) {
   }
 }
 
+async function redisCmd(remote, cmdArray) {
+  return remote.fetchFn(remote.url, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${remote.token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(cmdArray),
+    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined
+  });
+}
+
+function encodeRemoteSnapshot(snapshotJson) {
+  if (Buffer.byteLength(snapshotJson, 'utf8') <= REMOTE_PLAIN_LIMIT_BYTES) {
+    return { mode: 'plain', payload: snapshotJson };
+  }
+  const gzBase64 = zlib.gzipSync(Buffer.from(snapshotJson, 'utf8'), { level: 6 }).toString('base64');
+  const encoded = `gz:${gzBase64}`;
+  if (encoded.length <= REMOTE_PLAIN_LIMIT_BYTES) {
+    return { mode: 'gzip', payload: encoded };
+  }
+  const chunks = [];
+  for (let i = 0; i < encoded.length; i += REMOTE_CHUNK_CHAR_LIMIT) {
+    chunks.push(encoded.slice(i, i + REMOTE_CHUNK_CHAR_LIMIT));
+  }
+  return { mode: 'chunked', chunks };
+}
+
+function decodeRemoteSnapshotValue(rawStr) {
+  if (!rawStr || typeof rawStr !== 'string') return null;
+  if (rawStr.startsWith('gz:')) {
+    const buf = zlib.gunzipSync(Buffer.from(rawStr.slice(3), 'base64'));
+    return JSON.parse(buf.toString('utf8'));
+  }
+  return JSON.parse(rawStr);
+}
+
 async function pushSnapshotToRemote(snapshotJson) {
   const remote = getRemoteConfig();
   if (!remote) return false;
 
   remotePushQueue = remotePushQueue.then(async () => {
     try {
-      const res = await remote.fetchFn(remote.url, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${remote.token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(['SET', remote.key, snapshotJson]),
-        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined
-      });
-      if (!res.ok) {
-        if (!remoteWarned) {
-          remoteWarned = true;
-          console.warn(`[catalog.js] Remote snapshot push returned HTTP ${res.status}.`);
+      const encoded = encodeRemoteSnapshot(snapshotJson);
+      let pushedBytes = 0;
+
+      if (encoded.mode === 'chunked') {
+        const version = String(Date.now());
+        for (let i = 0; i < encoded.chunks.length; i++) {
+          const chunkKey = `${remote.key}:chunk:${i}`;
+          const cRes = await redisCmd(remote, ['SET', chunkKey, encoded.chunks[i]]);
+          if (!cRes.ok) {
+            const msg = `HTTP ${cRes.status} (chunk ${i + 1}/${encoded.chunks.length})`;
+            remoteLastError = msg;
+            if (!remoteWarned) {
+              remoteWarned = true;
+              console.warn(`[catalog.js] Remote snapshot chunk push returned ${msg}.`);
+            }
+            return false;
+          }
+          pushedBytes += encoded.chunks[i].length;
         }
-        return false;
+        const meta = JSON.stringify({
+          __haggleChunks: true,
+          format: 'gz',
+          count: encoded.chunks.length,
+          version
+        });
+        const mRes = await redisCmd(remote, ['SET', remote.key, meta]);
+        if (!mRes.ok) {
+          const msg = `HTTP ${mRes.status} (manifest)`;
+          remoteLastError = msg;
+          if (!remoteWarned) {
+            remoteWarned = true;
+            console.warn(`[catalog.js] Remote snapshot manifest push returned ${msg}.`);
+          }
+          return false;
+        }
+      } else {
+        pushedBytes = Buffer.byteLength(encoded.payload, 'utf8');
+        const res = await redisCmd(remote, ['SET', remote.key, encoded.payload]);
+        if (!res.ok) {
+          const msg = `HTTP ${res.status}`;
+          remoteLastError = msg;
+          if (!remoteWarned) {
+            remoteWarned = true;
+            console.warn(`[catalog.js] Remote snapshot push returned ${msg}.`);
+          }
+          return false;
+        }
       }
+
       remoteLastPushMs = Date.now();
       remoteLastSyncedAt = new Date(remoteLastPushMs).toISOString();
+      remoteLastPushBytes = pushedBytes;
+      remoteLastError = null;
       remoteWarned = false;
       return true;
     } catch (err) {
+      remoteLastError = String(err?.message || 'network_error').slice(0, 120);
       if (!remoteWarned) {
         remoteWarned = true;
-        console.warn('[catalog.js] Remote snapshot push failed:', err?.message || err);
+        console.warn('[catalog.js] Remote snapshot push failed:', remoteLastError);
       }
       return false;
     }
@@ -473,11 +555,12 @@ export async function pushCatalogToRemoteNow() {
   pruneIfNeeded(map);
   const snapshot = JSON.stringify(Array.from(map.values()).map(stripInternalKey));
   const ok = await pushSnapshotToRemote(snapshot);
-  return { ok, count: map.size, syncedAt: remoteLastSyncedAt };
+  return { ok, count: map.size, syncedAt: remoteLastSyncedAt, bytes: remoteLastPushBytes, error: remoteLastError };
 }
 
 /**
  * Hydrates catalog from Upstash Redis REST snapshot on server startup.
+ * Supports plain JSON arrays, gzip-compressed base64 ("gz:..."), and chunked manifests.
  * Merges non-destructively (keeps newer prices/timestamps from either source).
  */
 export async function hydrateCatalogFromRemote() {
@@ -486,18 +569,12 @@ export async function hydrateCatalogFromRemote() {
 
   const map = loadCatalog();
   try {
-    const res = await remote.fetchFn(remote.url, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${remote.token}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(['GET', remote.key]),
-      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined
-    });
+    const res = await redisCmd(remote, ['GET', remote.key]);
     if (!res.ok) {
-      console.warn(`[catalog.js] Remote snapshot hydrate returned HTTP ${res.status}.`);
-      return { ok: false, configured: true, error: `HTTP ${res.status}`, merged: 0 };
+      const msg = `HTTP ${res.status}`;
+      remoteLastError = msg;
+      console.warn(`[catalog.js] Remote snapshot hydrate returned ${msg}.`);
+      return { ok: false, configured: true, error: msg, merged: 0 };
     }
     const payload = await res.json().catch(() => null);
     const rawStr = payload && typeof payload.result === 'string' ? payload.result : null;
@@ -511,9 +588,36 @@ export async function hydrateCatalogFromRemote() {
       return { ok: true, configured: true, merged: 0, seededRemote: map.size > 0 };
     }
 
-    const remoteRows = JSON.parse(rawStr);
+    let remoteRows = null;
+    if (rawStr.startsWith('gz:')) {
+      remoteRows = decodeRemoteSnapshotValue(rawStr);
+    } else {
+      const parsed = JSON.parse(rawStr);
+      if (parsed && !Array.isArray(parsed) && parsed.__haggleChunks && Number.isInteger(parsed.count) && parsed.count > 0) {
+        const parts = [];
+        for (let i = 0; i < parsed.count; i++) {
+          const cRes = await redisCmd(remote, ['GET', `${remote.key}:chunk:${i}`]);
+          if (!cRes.ok) {
+            const msg = `HTTP ${cRes.status} (chunk ${i + 1}/${parsed.count})`;
+            remoteLastError = msg;
+            return { ok: false, configured: true, error: msg, merged: 0 };
+          }
+          const cPayload = await cRes.json().catch(() => null);
+          if (!cPayload || typeof cPayload.result !== 'string') {
+            remoteLastError = `missing_chunk_${i}`;
+            return { ok: false, configured: true, error: remoteLastError, merged: 0 };
+          }
+          parts.push(cPayload.result);
+        }
+        remoteRows = decodeRemoteSnapshotValue(parts.join(''));
+      } else {
+        remoteRows = parsed;
+      }
+    }
+
     if (!Array.isArray(remoteRows)) {
-      return { ok: false, configured: true, error: 'Remote snapshot is not an array', merged: 0 };
+      remoteLastError = 'Remote snapshot is not an array';
+      return { ok: false, configured: true, error: remoteLastError, merged: 0 };
     }
 
     let added = 0;
@@ -526,6 +630,7 @@ export async function hydrateCatalogFromRemote() {
 
     remoteLastSyncedAt = new Date().toISOString();
     remoteLastPushMs = Date.now();
+    remoteLastError = null;
     if (added > 0 || updated > 0) {
       scheduleFlush();
       console.info(`[catalog.js] Hydrated ${added} new and ${updated} updated listing(s) from remote store.`);
@@ -537,8 +642,9 @@ export async function hydrateCatalogFromRemote() {
     }
     return { ok: true, configured: true, added, updated, total: map.size };
   } catch (err) {
-    console.warn('[catalog.js] Remote snapshot hydrate failed:', err?.message || err);
-    return { ok: false, configured: true, error: err?.message || 'network_error', merged: 0 };
+    remoteLastError = String(err?.message || 'network_error').slice(0, 120);
+    console.warn('[catalog.js] Remote snapshot hydrate failed:', remoteLastError);
+    return { ok: false, configured: true, error: remoteLastError, merged: 0 };
   }
 }
 
@@ -959,12 +1065,15 @@ export function normalizeCatalogEntry(raw, source = 'live') {
 
 /**
  * Inserts or updates real verified product listings in the persistent catalog.
- * Returns the count of accepted entries.
+ * Returns detailed breakdown { accepted, added, updated, totalProducts }.
  */
-export function upsertCatalogProducts(items, source = 'live') {
-  if (!Array.isArray(items) || items.length === 0) return 0;
+export function upsertCatalogProductsDetailed(items, source = 'live') {
   const map = loadCatalog();
-  let accepted = 0;
+  if (!Array.isArray(items) || items.length === 0) {
+    return { accepted: 0, added: 0, updated: 0, totalProducts: map.size };
+  }
+  let added = 0;
+  let updated = 0;
 
   for (const raw of items) {
     const entry = normalizeCatalogEntry(raw, source);
@@ -973,7 +1082,7 @@ export function upsertCatalogProducts(items, source = 'live') {
     const existing = map.get(entry._key);
     if (!existing) {
       map.set(entry._key, entry);
-      accepted++;
+      added++;
       continue;
     }
 
@@ -1007,13 +1116,22 @@ export function upsertCatalogProducts(items, source = 'live') {
       firstSeenAt: existing.firstSeenAt || entry.firstSeenAt,
       lastUpdatedAt: entry.lastUpdatedAt
     });
-    accepted++;
+    updated++;
   }
 
+  const accepted = added + updated;
   if (accepted > 0) {
     scheduleFlush();
   }
-  return accepted;
+  return { accepted, added, updated, totalProducts: map.size };
+}
+
+/**
+ * Inserts or updates real verified product listings in the persistent catalog.
+ * Returns the count of accepted entries.
+ */
+export function upsertCatalogProducts(items, source = 'live') {
+  return upsertCatalogProductsDetailed(items, source).accepted;
 }
 
 function stripInternalKey(entry) {
@@ -1177,12 +1295,15 @@ export function getCatalogStats() {
   return {
     totalProducts: map.size,
     pricedProducts: pricedCount,
+    maxCapacity: MAX_CATALOG_ENTRIES,
     byPlatform,
     lastUpdatedAt: newestUpdatedAt,
     persistence: {
       mode: remoteConfigured ? 'remote-redis' : 'local-file',
       remoteConfigured,
       remoteLastSyncedAt,
+      remoteLastPushBytes,
+      remoteLastError,
       seedCount: loadedSeedCount
     }
   };

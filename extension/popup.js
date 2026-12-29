@@ -92,11 +92,16 @@ function startLiveTelemetry() {
     } catch {}
   }
   if (statusPollTimer) return;
+  let pollTick = 0;
   statusPollTimer = setInterval(async () => {
     try {
       const st = await chrome.runtime.sendMessage({ type: 'HAGGLE_GET_TAB_STATE', tabId: activeTabId });
       if (st?.config || st?.refreshState) renderRefreshUi(st.config, st.refreshState);
       if (st?.local) totalSyncedVal.textContent = String(st.local.totalSynced || 0);
+      pollTick++;
+      if (pollTick % 10 === 0 && currentServerUrl) {
+        refreshServerStats(currentServerUrl, ingestTokenInput.value.trim()).catch(() => {});
+      }
     } catch {}
   }, 1000);
 }

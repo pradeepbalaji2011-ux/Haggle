@@ -168,17 +168,28 @@ export async function renderPlatformPage(container, platformId, query = '') {
     if (!gridContainer) return;
 
     if (products.length === 0) {
-      if (statusText) statusText.textContent = `0 verified listings returned from ${meta.name}`;
+      if (statusText) statusText.textContent = `0 cached listings for ${meta.name} right now`;
+      const chipsHtml = (meta.chips || []).map(chip =>
+        `<a href="#/search/${encodeURIComponent(chip)}" class="platform-chip">${escapeHtml(chip)}</a>`
+      ).join('');
       gridContainer.innerHTML = `
         <div class="search-empty-box" style="grid-column: 1 / -1;">
-          <h3>No live listings available from ${escapeHtml(meta.name)} right now</h3>
+          <h3>${escapeHtml(meta.name)} restricts direct server lookups right now</h3>
           <p>${cleanQuery
-            ? `We could not retrieve verified matches for “${escapeHtml(cleanQuery)}” on ${escapeHtml(meta.name)}.`
-            : `Live listings for ${escapeHtml(meta.name)} are temporarily unavailable or restricted.`} Try a specific product search above or check the official store directly.</p>
+            ? `We could not fetch live matches for “${escapeHtml(cleanQuery)}” from ${escapeHtml(meta.name)}.`
+            : `${escapeHtml(meta.name)} blocks automated server requests (CAPTCHA/bot protection), so there are no cached listings stored yet.`} You can compare the same categories across other connected stores right now, visit ${escapeHtml(meta.name)} directly, or browse it with the Haggle Extension to sync real prices from your browser.</p>
           <div class="platform-empty-actions">
-            ${cleanQuery ? `<a href="#/search/${encodeURIComponent(cleanQuery)}" class="back-home-btn">Compare across all 12 stores</a>` : ''}
+            ${cleanQuery
+              ? `<a href="#/search/${encodeURIComponent(cleanQuery)}" class="back-home-btn">Compare “${escapeHtml(cleanQuery)}” across all stores</a>`
+              : `<a href="#/extension" class="back-home-btn">Sync ${escapeHtml(meta.name)} via Extension</a>`}
             <a href="${escapeHtml(officialUrl)}" target="_blank" rel="noopener noreferrer" class="platform-official-link">Visit ${escapeHtml(meta.name)} ↗</a>
           </div>
+          ${chipsHtml ? `
+            <div style="margin-top: 18px;">
+              <div style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 8px;">Compare popular ${escapeHtml(meta.name)} categories across other stores:</div>
+              <div class="platform-chips-row" style="justify-content: center;">${chipsHtml}</div>
+            </div>
+          ` : ''}
         </div>
       `;
       return;

@@ -317,7 +317,11 @@ app.get('/sitemap.xml', (req, res) => {
 app.use(express.static(path.join(__dirname, '../public'), {
   index: false,
   setHeaders: (res, filePath) => {
-    if (/\.m?js$/i.test(filePath)) {
+    if (/sw\.js$/i.test(filePath)) {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Service-Worker-Allowed', '/');
+    } else if (/\.m?js$/i.test(filePath)) {
       res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache'); // always revalidate (etag keeps it cheap) so updates appear instantly
     } else if (/\.css$/i.test(filePath)) {
@@ -326,6 +330,9 @@ app.use(express.static(path.join(__dirname, '../public'), {
     } else if (/\.html$/i.test(filePath)) {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache'); // always fresh entry HTML
+    } else if (/\.webmanifest$/i.test(filePath)) {
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
     } else if (/\.json$/i.test(filePath)) {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
     } else if (/\.(png|jpe?g|gif|svg|webp|ico|woff2?)$/i.test(filePath)) {
@@ -400,7 +407,7 @@ app.use((err, _req, res, _next) => {
 
 const port = Number(process.env.PORT || 3000);
 
-const LIVE_WARMUP_PLATFORMS = ['amazon', 'flipkart', 'ajio', 'shopsy', 'firstcry'];
+const LIVE_WARMUP_PLATFORMS = ['amazon', 'flipkart', 'ajio', 'shopsy', 'firstcry', 'indiamart', 'myntra', 'tatacliq'];
 
 function sleep(ms) {
   return new Promise(resolve => {
@@ -423,8 +430,7 @@ function scheduleCatalogWarmup() {
           const result = await searchPlatformProducts(platformId, '');
           const products = Array.isArray(result?.products) ? result.products : [];
           if (products.length > 0) {
-            const added = upsertCatalogProducts(products, 'warmup');
-            warmed += added.added || 0;
+            warmed += upsertCatalogProducts(products, 'warmup');
           }
         } catch {
           // Non-fatal: continue warming remaining platforms
