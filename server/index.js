@@ -54,7 +54,7 @@ app.use((_req, res, next) => {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: http: data: blob:; connect-src 'self' https://cdn.jsdelivr.net; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: http: data: blob:; connect-src 'self' https://cdn.jsdelivr.net https://accounts.google.com; frame-src https://accounts.google.com; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
   );
   next();
 });
@@ -344,6 +344,7 @@ function loadIndexHtml() {
 app.get('*', (req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   try {
     const cleanPath = String(req.path || '/').replace(/\/+$/, '') || '/';
     let dealsPayload = null;

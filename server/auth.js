@@ -23,6 +23,7 @@ import {
   getUserByEmail,
   getUserById,
   createNewUser,
+  upsertGoogleUser,
   updateProfile,
   getWishlist,
   addWishlistItem,
@@ -72,6 +73,152 @@ export const JWT_SECRET = (rawJwtSecret.length >= 32)
   : crypto.randomBytes(32).toString('hex');
 
 const TOKEN_EXPIRY = '7d';
+
+// ─── Google OAuth (Google Identity Services ID Token Verification) ────────────
+
+let googleClientIdOverride = null;
+let googleTokenVerifierOverride = null;
+let googleCertsCache = { keysByKid: new Map(), expiresAt: 0 };
+
+function stripQuotes(val) {
+  const s = String(val || '').trim();
+  if (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+export function getGoogleClientId() {
+  if (googleClientIdOverride !== null) return googleClientIdOverride;
+  return stripQuotes(process.env.GOOGLE_CLIENT_ID || '');
+}
+
+export function setGoogleClientIdForTests(value) {
+  googleClientIdOverride = value === undefined ? null : stripQuotes(value);
+}
+
+export function setGoogleTokenVerifierForTests(fn) {
+  googleTokenVerifierOverride = typeof fn === 'function' ? fn : null;
+}
+
+async function fetchGooglePublicKeys(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && googleCertsCache.keysByKid.size > 0 && now < googleCertsCache.expiresAt) {
+    return googleCertsCache.keysByKid;
+  }
+
+  const res = await fetch('https://www.googleapis.com/oauth2/v3/certs', {
+    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch Google signing keys (HTTP ${res.status})`);
+  }
+  const body = await res.json();
+  const keys = Array.isArray(body?.keys) ? body.keys : [];
+  const nextMap = new Map();
+  for (const jwk of keys) {
+    if (jwk && typeof jwk.kid === 'string' && jwk.kty === 'RSA') {
+      const pubKey = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+      nextMap.set(jwk.kid, pubKey);
+    }
+  }
+  if (nextMap.size === 0) {
+    throw new Error('Google signing keys response contained no usable RSA keys');
+  }
+
+  const cacheControl = String(res.headers.get('cache-control') || '');
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const ttlSec = maxAgeMatch ? Math.min(24 * 3600, Math.max(60, Number(maxAgeMatch[1]))) : 3600;
+  googleCertsCache = { keysByKid: nextMap, expiresAt: now + ttlSec * 1000 };
+  return nextMap;
+}
+
+export async function verifyGoogleIdToken(credential, clientId) {
+  if (!credential || typeof credential !== 'string' || credential.length > 4096) {
+    throw new Error('Invalid Google credential');
+  }
+  if (!clientId) {
+    throw new Error('Google OAuth is not configured');
+  }
+
+  if (googleTokenVerifierOverride) {
+    const payload = await googleTokenVerifierOverride(credential, clientId);
+    if (!payload || typeof payload !== 'object') throw new Error('Invalid Google token payload');
+    if (payload.aud !== clientId) throw new Error('Token audience mismatch');
+    if (payload.iss !== 'https://accounts.google.com' && payload.iss !== 'accounts.google.com') {
+      throw new Error('Token issuer mismatch');
+    }
+    if (payload.email_verified !== true) throw new Error('Google email is not verified');
+    if (!payload.sub || typeof payload.sub !== 'string') throw new Error('Missing Google account ID');
+    const email = normalizeEmail(payload.email);
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new Error('Invalid Google email');
+    return {
+      googleSub: payload.sub,
+      email,
+      name: typeof payload.name === 'string' ? payload.name.trim() : '',
+      avatarUrl: typeof payload.picture === 'string' ? payload.picture.trim() : ''
+    };
+  }
+
+  const decodedHeader = jwt.decode(credential, { complete: true });
+  const kid = decodedHeader?.header?.kid;
+  const alg = decodedHeader?.header?.alg;
+  if (!kid || typeof kid !== 'string' || alg !== 'RS256') {
+    throw new Error('Invalid Google ID token header');
+  }
+
+  let keysByKid = await fetchGooglePublicKeys(false);
+  let pubKey = keysByKid.get(kid);
+  if (!pubKey) {
+    keysByKid = await fetchGooglePublicKeys(true);
+    pubKey = keysByKid.get(kid);
+  }
+  if (!pubKey) {
+    throw new Error('Unknown Google signing key');
+  }
+
+  const payload = jwt.verify(credential, pubKey, {
+    algorithms: ['RS256'],
+    audience: clientId,
+    issuer: ['https://accounts.google.com', 'accounts.google.com'],
+    clockTolerance: 60
+  });
+
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('Invalid Google token payload');
+  }
+  if (payload.email_verified !== true) {
+    throw new Error('Google email address is not verified');
+  }
+  if (!payload.sub || typeof payload.sub !== 'string') {
+    throw new Error('Missing Google account identifier');
+  }
+  const email = normalizeEmail(payload.email);
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    throw new Error('Invalid Google email address');
+  }
+
+  return {
+    googleSub: payload.sub,
+    email,
+    name: typeof payload.name === 'string' ? payload.name.trim() : '',
+    avatarUrl: typeof payload.picture === 'string' ? payload.picture.trim() : ''
+  };
+}
+
+function serializeUserResponse(user) {
+  const isGoogle = user.authProvider === 'google' || (Boolean(user.googleSub) && !String(user.passwordHash || '').startsWith('$2'));
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    authProvider: isGoogle ? 'google' : 'password',
+    avatarUrl: typeof user.avatarUrl === 'string' && /^https:\/\//i.test(user.avatarUrl) ? user.avatarUrl : '',
+    phoneVerified: Boolean(user.phoneVerified && user.phone),
+    phoneMasked: user.phoneVerified && user.phone ? maskPhoneNumber(user.phone) : null,
+    createdAt: user.createdAt
+  };
+}
 
 function sanitizeSubjectName(value, fallback = 'Shopper') {
   const clean = String(value || '')
@@ -200,6 +347,15 @@ const profilePasswordRateLimiter = rateLimit({
   message: { error: 'Too many profile update attempts. Please wait 15 minutes and try again.' }
 });
 
+// Google OAuth sign-in rate limiter: 30 requests per 15 minutes per IP
+const googleAuthRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many Google sign-in attempts. Please wait a few minutes and try again.' }
+});
+
 // ─── Session Helpers & Token Revocation ────────────────────────────────────────
 
 const revokedTokenJtis = new Map(); // jti -> expMs
@@ -317,6 +473,78 @@ export async function requireAuth(req, res, next) {
 // ─── Auth Routes ───────────────────────────────────────────────────────────────
 
 /**
+ * GET /api/auth/google-config
+ * Returns non-secret Google OAuth client ID configuration for the Sign-In UI.
+ */
+router.get('/google-config', (_req, res) => {
+  const clientId = getGoogleClientId();
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    enabled: Boolean(clientId),
+    clientId: clientId || null
+  });
+});
+
+/**
+ * POST /api/auth/google
+ * Verifies a Google Identity Services ID token, creates/matches the account by email,
+ * preserves existing wishlists & price alerts, persists to Upstash Redis, and issues a JWT session.
+ */
+router.post('/google', googleAuthRateLimiter, async (req, res) => {
+  try {
+    const clientId = getGoogleClientId();
+    if (!clientId) {
+      return res.status(503).json({
+        success: false,
+        configured: false,
+        error: 'Google sign-in is not configured on the server yet. Add GOOGLE_CLIENT_ID in Render Environment to enable it.'
+      });
+    }
+
+    const { credential } = req.body || {};
+    if (!credential || typeof credential !== 'string' || credential.length > 4096) {
+      return res.status(400).json({ error: 'Missing or invalid Google sign-in credential.' });
+    }
+
+    let googleProfile;
+    try {
+      googleProfile = await verifyGoogleIdToken(credential, clientId);
+    } catch (verifyErr) {
+      console.warn('[auth] Google ID token rejected:', verifyErr?.message || 'invalid_token');
+      return res.status(401).json({ error: 'Could not verify your Google account. Please try signing in again.' });
+    }
+
+    await ensureUsersHydrated().catch(() => {});
+    const { user, isNew } = await upsertGoogleUser(googleProfile);
+    await flushUsersRemotePush().catch(() => {});
+
+    const token = signSessionToken(user);
+    const wishlist = await getWishlist(user.id);
+
+    res.json({
+      success: true,
+      isNew,
+      token,
+      user: serializeUserResponse(user),
+      wishlist
+    });
+
+    if (!user.welcomeEmailSent) {
+      const userName = sanitizeSubjectName(user.name || user.email.split('@')[0], 'Shopper');
+      sendMail(user.email, `Welcome to Haggle, ${userName}!`, getWelcomeEmailHtml(userName, SITE_URL))
+        .then(sent => { if (sent) markWelcomeEmailSent(user.email); })
+        .catch(() => {});
+    }
+  } catch (err) {
+    if (err && err.code === 'GOOGLE_SUB_CONFLICT') {
+      return res.status(409).json({ error: err.message });
+    }
+    console.error('Google auth error:', err);
+    return res.status(500).json({ error: 'Network problem, try again' });
+  }
+});
+
+/**
  * POST /api/auth/register
  */
 router.post('/register', registerRateLimiter, async (req, res) => {
@@ -423,12 +651,14 @@ router.post('/login', async (req, res) => {
     await ensureUsersHydrated().catch(() => {});
     const user = await getUserByEmail(cleanEmail);
 
-    // 3. Constant-time password check (uses dummy hash if user does not exist to prevent timing attacks)
+    // 3. Constant-time password check (uses dummy hash for missing or Google-only accounts)
     const DUMMY_HASH = '$2a$10$7EqJtq98hPqEX7fNZaFWoOhiMbxC2/gIer3i2.f4Lh5gQ.Pquf6uG';
-    const hashToCompare = user?.passwordHash || user?.password || DUMMY_HASH;
+    const rawStoredHash = user?.passwordHash || user?.password || '';
+    const isBcryptHash = typeof rawStoredHash === 'string' && rawStoredHash.startsWith('$2');
+    const hashToCompare = isBcryptHash ? rawStoredHash : DUMMY_HASH;
     const passwordMatch = await bcrypt.compare(password, hashToCompare);
 
-    if (!user || !passwordMatch) {
+    if (!user || !isBcryptHash || !passwordMatch) {
       recordFailedLogin(rateLimitKey);
       recordFailedLogin(emailRateKey);
       return res.status(401).json({ error: 'Invalid email or password' });
@@ -444,14 +674,7 @@ router.post('/login', async (req, res) => {
     res.json({
       success: true,
       token,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        phoneVerified: Boolean(user.phoneVerified && user.phone),
-        phoneMasked: user.phoneVerified && user.phone ? maskPhoneNumber(user.phone) : null,
-        createdAt: user.createdAt
-      },
+      user: serializeUserResponse(user),
       wishlist
     });
 
@@ -498,14 +721,7 @@ export async function handleMeEndpoint(req, res) {
     const wishlist = await getWishlist(user.id);
 
     res.json({
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        phoneVerified: Boolean(user.phoneVerified && user.phone),
-        phoneMasked: user.phoneVerified && user.phone ? maskPhoneNumber(user.phone) : null,
-        createdAt: user.createdAt
-      },
+      user: serializeUserResponse(user),
       wishlistCount: wishlist.length,
       wishlist
     });
@@ -538,6 +754,10 @@ router.put('/profile', requireAuth, profilePasswordRateLimiter, async (req, res)
     }
 
     if (newPassword !== undefined && newPassword !== '') {
+      const storedHash = user.passwordHash || user.password || '';
+      if (!String(storedHash).startsWith('$2')) {
+        return res.status(400).json({ error: 'This account uses Google Sign-In. Manage your password in your Google account.' });
+      }
       const pwdCheckKey = `pwdchg|${user.id}`;
       const rateCheck = checkLoginRateLimit(pwdCheckKey);
       if (!rateCheck.allowed) {
@@ -550,7 +770,7 @@ router.put('/profile', requireAuth, profilePasswordRateLimiter, async (req, res)
         recordFailedLogin(pwdCheckKey);
         return res.status(400).json({ error: 'Wrong password' });
       }
-      const match = await bcrypt.compare(currentPassword, user.passwordHash || user.password || '');
+      const match = await bcrypt.compare(currentPassword, storedHash);
       if (!match) {
         recordFailedLogin(pwdCheckKey);
         return res.status(400).json({ error: 'Wrong password' });
@@ -581,12 +801,7 @@ router.put('/profile', requireAuth, profilePasswordRateLimiter, async (req, res)
       success: true,
       message: 'Profile updated successfully',
       ...(refreshedToken ? { token: refreshedToken } : {}),
-      user: {
-        id: updatedUser.id,
-        name: updatedUser.name,
-        email: updatedUser.email,
-        createdAt: updatedUser.createdAt
-      }
+      user: serializeUserResponse({ ...user, ...updatedUser })
     });
 
     if (passwordChanged) {

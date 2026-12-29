@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-28T08:14:05.481Z",
+  "updatedAt": "2026-12-29T09:00:26.450Z",
   "trending": [
     {
       "name": "iPhone 16"
@@ -28,20 +28,20 @@
   ],
   "biggestDrops": [
     {
-      "name": "Running Shoes for Man Comfortable Sports Shoes for Men Running Lightweight Gym Shoe for Men Workout Soft Cushioned Walking Shoe for Man Anti Slip Gym Footwear",
-      "price": 899,
-      "oldPrice": 1999,
-      "drop": 1100,
-      "dropPercent": 55,
-      "store": "Amazon India"
+      "name": "Redmi Note 13 5G (Stealth Black, 6GB RAM, 128GB Storage) Without Offer",
+      "price": 14729,
+      "oldPrice": 27590,
+      "drop": 12861,
+      "dropPercent": 47,
+      "store": "Flipkart"
     },
     {
-      "name": "Printed Apple iPhone 16 Plus Back Cover",
-      "price": 299,
-      "oldPrice": 449,
-      "drop": 150,
-      "dropPercent": 33,
-      "store": "AJIO"
+      "name": "nike boys girls slip walking shoes",
+      "price": 3495,
+      "oldPrice": 5595,
+      "drop": 2100,
+      "dropPercent": 38,
+      "store": "Shopsy"
     },
     {
       "name": "Men Lace-Up Running Shoes",
@@ -52,20 +52,28 @@
       "store": "AJIO"
     },
     {
-      "name": "bruton 740 eva men s sport running shoes men",
-      "price": 425,
-      "oldPrice": 534,
-      "drop": 109,
-      "dropPercent": 20,
-      "store": "Flipkart"
-    },
-    {
       "name": "nike sb heritage vulc skateboard shoes unisex",
       "price": 3297,
       "oldPrice": 4121,
       "drop": 824,
       "dropPercent": 20,
+      "store": "Shopsy"
+    },
+    {
+      "name": "nike downshifter 14 running shoes men",
+      "price": 3916,
+      "oldPrice": 4895,
+      "drop": 979,
+      "dropPercent": 20,
       "store": "Flipkart"
+    },
+    {
+      "name": "Men Downshifter 14 Running Shoes",
+      "price": 3916,
+      "oldPrice": 4895,
+      "drop": 979,
+      "dropPercent": 20,
+      "store": "AJIO"
     },
     {
       "name": "nike promina walking shoes men",
@@ -73,15 +81,15 @@
       "oldPrice": 4995,
       "drop": 999,
       "dropPercent": 20,
-      "store": "Shopsy"
+      "store": "Flipkart"
     },
     {
-      "name": "boAt Airdopes Supreme w/ 4 Mics AI ENx Tech, 50 HRS Playback,Multi Point Connectivity Bluetooth",
-      "price": 1199,
-      "oldPrice": 1499,
-      "drop": 300,
-      "dropPercent": 20,
-      "store": "Flipkart"
+      "name": "MacBook Pro 14.2-inch Laptop with M6 chip, 1TB SSD; Silver",
+      "price": 217990,
+      "oldPrice": 263900,
+      "drop": 45910,
+      "dropPercent": 17,
+      "store": "Amazon India"
     },
     {
       "name": "boAt Airdopes 141 Gen 2, 4 Mics ENx Tech,48H Battery,ASAP Charge,Low Latency,BT v5.4 Bluetooth",
@@ -92,20 +100,12 @@
       "store": "Shopsy"
     },
     {
-      "name": "boAt Airdopes 219, 40 Hours Battery, Best in Segment for Calling Bluetooth",
-      "price": 999,
-      "oldPrice": 1159,
-      "drop": 160,
-      "dropPercent": 14,
-      "store": "Shopsy"
-    },
-    {
-      "name": "Ai+ Pulse 2 (Green, 128 GB)",
-      "price": 11499,
-      "oldPrice": 12999,
-      "drop": 1500,
-      "dropPercent": 12,
-      "store": "Shopsy"
+      "name": "JBL Charge 6,Powerful Pro Sound with AI Sound Boost,28 Hrs Playtime,IP68 Waterproof 45 W Bluetooth Speaker",
+      "price": 19999,
+      "oldPrice": 22999,
+      "drop": 3000,
+      "dropPercent": 13,
+      "store": "Flipkart"
     }
   ],
   "mostWishlisted": [],

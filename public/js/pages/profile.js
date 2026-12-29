@@ -3,20 +3,17 @@
  *
  * Implements:
  * 1. Single source of truth: Always queries /api/me.
- * 2. If logged out: Displays a clean Sign In / Register form with specific error messages:
- *    "Email not registered", "Wrong password", "Network problem, try again".
- * 3. If logged in: Shows user details (name, email), editable name, logout button,
- *    and saved wishlist with direct Buy buttons and remove option.
+ * 2. If logged out: Clean Google-only Sign-In / Sign-Up card powered by Google Identity Services (GIS).
+ * 3. If logged in: Shows user details (avatar, name, email), editable display name, logout button,
+ *    saved wishlist, and active price alerts.
  */
 
 import { AuthState } from '../auth.js';
 import {
-  loginUser,
-  registerUser,
+  fetchGoogleAuthConfig,
+  loginWithGoogle,
   updateProfile,
   fetchWhatsAppStatus,
-  requestWhatsAppLoginOtp,
-  verifyWhatsAppLoginOtp,
   requestLinkWhatsApp,
   verifyLinkWhatsApp,
   unlinkWhatsApp,
@@ -35,8 +32,47 @@ const PROFILE_ICONS = {
   lock: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
   key: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>',
   message: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
-  shield: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>'
+  shield: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+  check: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
+  googleG: '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>'
 };
+
+let gisScriptPromise = null;
+function loadGoogleIdentityScript() {
+  if (window.google?.accounts?.id) return Promise.resolve();
+  if (gisScriptPromise) return gisScriptPromise;
+  gisScriptPromise = new Promise((resolve, reject) => {
+    const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+    if (existing) {
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener('error', () => reject(new Error('Failed to load Google Sign-In')), { once: true });
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      gisScriptPromise = null;
+      reject(new Error('Failed to load Google Sign-In'));
+    };
+    document.head.appendChild(script);
+  });
+  return gisScriptPromise;
+}
+
+function safeAvatarUrl(url) {
+  if (typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
 
 export async function renderProfilePage(container) {
   if (!container) return;
@@ -128,554 +164,189 @@ export async function renderWishlistPage(container, focusSection = 'wishlist') {
 }
 
 /**
- * Renders the Login / Registration prompt when logged out
+ * Renders the Google-only Sign-In / Sign-Up card when logged out
  */
 function renderAuthForm(container) {
-  let isSignUp = false;
-
   container.innerHTML = `
-    <div class="auth-card-wrapper">
-      <div class="auth-card">
-        <div class="auth-tabs">
-          <button type="button" id="tabSignIn" class="auth-tab active">Sign In</button>
-          <button type="button" id="tabSignUp" class="auth-tab">Create Account</button>
-        </div>
-
-        <div class="auth-card-body">
-          <div class="auth-header-copy">
-            <h2 id="authHeading">Welcome Back to Haggle</h2>
-            <p id="authSubtitle">Sign in to access your profile, saved wishlist, and price tracking alerts.</p>
+    <div class="auth-card-wrapper google-auth-wrapper">
+      <div class="auth-card google-auth-card">
+        <div class="auth-card-body google-auth-body">
+          <div class="google-auth-brand">
+            <img src="/images/haggle-icon.png?v=2" alt="Haggle" width="44" height="44" class="google-auth-logo" />
+            <div class="google-auth-heading-group">
+              <h1 id="authHeading">Sign in to Haggle</h1>
+              <p id="authSubtitle">Continue with your Google account to sign in or create your account in one click.</p>
+            </div>
           </div>
 
-          <!-- Alert box for specific error messages -->
+          <ul class="google-auth-benefits" aria-label="Account benefits">
+            <li>
+              <span class="google-benefit-icon" aria-hidden="true">${PROFILE_ICONS.heart}</span>
+              <span>Sync your saved wishlist across every device</span>
+            </li>
+            <li>
+              <span class="google-benefit-icon" aria-hidden="true">${PROFILE_ICONS.bell}</span>
+              <span>Track target prices and get instant drop alerts</span>
+            </li>
+            <li>
+              <span class="google-benefit-icon" aria-hidden="true">${PROFILE_ICONS.shield}</span>
+              <span>No passwords to forget — existing wishlists carry over by email</span>
+            </li>
+          </ul>
+
           <div id="authAlertBox" class="auth-alert" style="display: none;" role="alert"></div>
 
-          <form id="authMainForm" class="auth-form" novalidate>
-            <div id="authNameGroup" class="form-group" style="display: none;">
-              <label for="authName">Full Name</label>
-              <input
-                type="text"
-                id="authName"
-                placeholder="e.g. Rahul Sharma"
-                autocomplete="name"
-              />
+          <div id="googleAuthActionArea" class="google-auth-action-area">
+            <div id="googleLoadingState" class="google-loading-row">
+              <div class="spinner google-spinner" aria-hidden="true"></div>
+              <span id="googleLoadingText">Loading Google Sign-In...</span>
             </div>
 
-            <div class="form-group">
-              <label for="authEmail">Email Address</label>
-              <input
-                type="email"
-                id="authEmail"
-                placeholder="name@example.com"
-                autocomplete="email"
-                required
-              />
-              <span class="field-hint">We handle mobile autofill and spaces automatically.</span>
+            <div id="googleBtnWrap" class="google-btn-wrap" style="display: none;">
+              <div id="googleButtonHost" class="google-btn-host"></div>
             </div>
 
-            <div class="form-group">
-              <label for="authPassword">Password</label>
-              <div class="password-input-wrap">
-                <input
-                  type="password"
-                  id="authPassword"
-                  placeholder="Enter your password"
-                  autocomplete="current-password"
-                  required
-                />
-                <button type="button" id="togglePasswordVisibility" class="password-toggle-btn" aria-label="Show password" title="Show or hide password">${PROFILE_ICONS.eye}</button>
+            <div id="googleSetupNotice" class="google-setup-notice" style="display: none;" role="status">
+              <div class="google-setup-header">
+                ${PROFILE_ICONS.googleG}
+                <strong>Google Sign-In setup needed</strong>
               </div>
-              <span id="passwordCapsHint" class="field-hint" style="display:none; color:#d97706; font-weight:600;">Caps Lock is on.</span>
-              <span id="passwordSpaceHint" class="field-hint" style="display:none; color:#d97706;">Note: Your password starts or ends with a space.</span>
-              <div id="signupPasswordHint" style="display:none; margin-top:6px;">
-                <div style="height:4px; border-radius:4px; background:var(--border, #e2e8f0); overflow:hidden;">
-                  <div id="signupStrengthFill" style="height:100%; width:0%; transition:width 0.25s, background 0.25s;"></div>
-                </div>
-                <span id="signupStrengthText" class="field-hint" style="display:block; margin-top:4px;">Use at least 8 characters with a letter and a number.</span>
-              </div>
-              <div id="forgotPasswordRow" style="text-align:right; margin-top:4px;">
-                <a id="forgotPasswordLink" href="/forgot-password.html" style="font-size:0.8rem; color:var(--hg-accent, #0F52BA); text-decoration:none; font-weight:600;">Forgot password?</a>
-              </div>
-            </div>
-
-            <div id="authConfirmPasswordGroup" class="form-group" style="display: none;">
-              <label for="authConfirmPassword">Confirm Password</label>
-              <div class="password-input-wrap">
-                <input
-                  type="password"
-                  id="authConfirmPassword"
-                  placeholder="Re-enter your password"
-                  autocomplete="new-password"
-                />
-                <button type="button" id="toggleConfirmPasswordVisibility" class="password-toggle-btn" aria-label="Show confirm password" title="Show or hide password">${PROFILE_ICONS.eye}</button>
-              </div>
-            </div>
-
-            <button type="submit" id="authSubmitBtn" class="auth-submit-btn">
-              <span>Sign In</span>
-              <span aria-hidden="true">→</span>
-            </button>
-          </form>
-
-          <!-- Other ways to sign in (Sign In mode only) -->
-          <div id="otherWaysSection" style="margin-top:16px;">
-            <div style="display:flex; align-items:center; gap:10px; margin-bottom:12px; color:var(--text-muted, #8e929c); font-size:0.78rem; text-transform:uppercase; letter-spacing:0.05em;">
-              <span style="flex:1; height:1px; background:var(--border-graphite, #26262E);"></span>
-              <span>Or sign in another way</span>
-              <span style="flex:1; height:1px; background:var(--border-graphite, #26262E);"></span>
-            </div>
-
-            <button
-              type="button"
-              id="toggleWaLoginBtn"
-              aria-expanded="false"
-              style="width:100%; display:flex; align-items:center; justify-content:center; gap:8px; padding:10px 14px; border-radius:10px; border:1px solid rgba(5,150,105,0.45); background:rgba(5,150,105,0.08); color:#10b981; font-weight:600; font-size:0.9rem; cursor:pointer;"
-            >
-              ${PROFILE_ICONS.message}
-              <span>Sign in with WhatsApp OTP</span>
-            </button>
-
-            <div id="waLoginPanel" style="display:none; margin-top:12px; padding:14px; border-radius:12px; border:1px solid var(--border-graphite, #26262E); background:rgba(255,255,255,0.02);">
-              <p style="margin:0 0 10px; font-size:0.82rem; color:var(--text-muted, #9ca3af);">
-                Enter a WhatsApp number already linked to your Haggle account to receive a 6-digit sign-in code.
-              </p>
-
-              <div id="waLoginStatusNote" style="display:none; margin-bottom:10px; padding:9px 11px; border-radius:8px; border:1px solid rgba(245,158,11,0.4); background:rgba(245,158,11,0.1); color:#fbbf24; font-size:0.8rem; line-height:1.4;"></div>
-              <div id="waLoginAlert" class="auth-alert" style="display:none; margin-bottom:10px;" role="alert"></div>
-
-              <div id="waLoginPhoneStep">
-                <div class="form-group" style="margin-bottom:10px;">
-                  <label for="waLoginPhone">WhatsApp Number (with country code)</label>
-                  <input
-                    type="tel"
-                    id="waLoginPhone"
-                    inputmode="numeric"
-                    autocomplete="tel"
-                    placeholder="e.g. 919876543210"
-                  />
-                  <span class="field-hint">Digits only with country code (India starts with 91).</span>
-                </div>
-                <button type="button" id="waLoginSendBtn" class="auth-submit-btn" style="background:#059669;">
-                  <span>Send Sign-In Code</span>
-                </button>
-              </div>
-
-              <div id="waLoginVerifyStep" style="display:none;">
-                <p id="waLoginSentInfo" style="margin:0 0 10px; font-size:0.8rem; color:#10b981; font-weight:600;"></p>
-                <div class="form-group" style="margin-bottom:10px;">
-                  <label for="waLoginOtp">6-Digit WhatsApp Code</label>
-                  <input
-                    type="text"
-                    id="waLoginOtp"
-                    inputmode="numeric"
-                    maxlength="6"
-                    autocomplete="one-time-code"
-                    placeholder="Enter 6-digit code"
-                  />
-                </div>
-                <div style="display:flex; gap:8px;">
-                  <button type="button" id="waLoginVerifyBtn" class="auth-submit-btn" style="flex:1; background:#059669;">
-                    <span>Verify &amp; Sign In</span>
-                  </button>
-                  <button
-                    type="button"
-                    id="waLoginChangePhoneBtn"
-                    style="padding:10px 12px; border-radius:10px; border:1px solid var(--border-graphite, #26262E); background:transparent; color:var(--text-main, #e5e7eb); font-size:0.82rem; font-weight:600; cursor:pointer;"
-                  >
-                    Change
-                  </button>
-                </div>
-              </div>
+              <p id="googleSetupMessage">Google Sign-In is not connected to this server yet. Add your public <code>GOOGLE_CLIENT_ID</code> in Render &rarr; Environment and redeploy to activate one-click sign-in.</p>
             </div>
           </div>
 
-          <div style="text-align:center; margin-top:16px; padding-top:14px; border-top:1px solid var(--border-graphite, #26262E);">
-            <a href="#/wishlist" style="font-size:0.85rem; color:var(--cerulean-light, #2BB8EA); text-decoration:none; font-weight:600;">View saved Wishlist &amp; Alerts without signing in →</a>
+          <p class="google-auth-footnote">
+            We only receive your name, email address, and profile picture from Google. We never post or read your Gmail.
+          </p>
+
+          <div class="google-auth-guest-row">
+            <a href="#/wishlist" class="google-guest-link">View saved Wishlist &amp; Alerts without signing in &rarr;</a>
           </div>
         </div>
       </div>
     </div>
   `;
 
-  const tabSignIn = container.querySelector('#tabSignIn');
-  const tabSignUp = container.querySelector('#tabSignUp');
-  const nameGroup = container.querySelector('#authNameGroup');
-  const heading = container.querySelector('#authHeading');
-  const subtitle = container.querySelector('#authSubtitle');
-  const submitBtn = container.querySelector('#authSubmitBtn');
   const alertBox = container.querySelector('#authAlertBox');
-  const form = container.querySelector('#authMainForm');
+  const loadingState = container.querySelector('#googleLoadingState');
+  const loadingText = container.querySelector('#googleLoadingText');
+  const btnWrap = container.querySelector('#googleBtnWrap');
+  const buttonHost = container.querySelector('#googleButtonHost');
+  const setupNotice = container.querySelector('#googleSetupNotice');
+  const setupMsg = container.querySelector('#googleSetupMessage');
 
-  const setMode = (signUp) => {
-    isSignUp = signUp;
-    if (alertBox) alertBox.style.display = 'none';
+  let activeClientId = null;
+  let themeObserver = null;
 
-    const forgotRow = container.querySelector('#forgotPasswordRow');
-    const confirmGroup = container.querySelector('#authConfirmPasswordGroup');
-    const confirmInput = container.querySelector('#authConfirmPassword');
-    const otherWays = container.querySelector('#otherWaysSection');
-    const waPanel = container.querySelector('#waLoginPanel');
-    const waToggleBtn = container.querySelector('#toggleWaLoginBtn');
+  const isDarkTheme = () => document.documentElement.getAttribute('data-theme') === 'dark';
 
-    if (isSignUp) {
-      tabSignUp?.classList.add('active');
-      tabSignIn?.classList.remove('active');
-      if (nameGroup) nameGroup.style.display = 'flex';
-      if (confirmGroup) confirmGroup.style.display = 'flex';
-      if (heading) heading.textContent = 'Create a Haggle Account';
-      if (subtitle) subtitle.textContent = 'Sign up to sync your wishlist across devices and track lowest prices.';
-      if (submitBtn) submitBtn.querySelector('span').textContent = 'Create Account';
-      if (forgotRow) forgotRow.style.display = 'none';
-      if (otherWays) otherWays.style.display = 'none';
-      if (waPanel) waPanel.style.display = 'none';
-      if (waToggleBtn) waToggleBtn.setAttribute('aria-expanded', 'false');
-      const pwdInput = container.querySelector('#authPassword');
-      if (pwdInput) {
-        pwdInput.setAttribute('autocomplete', 'new-password');
-        pwdInput.type = 'password';
-      }
-      if (confirmInput) confirmInput.type = 'password';
-      const hint = container.querySelector('#signupPasswordHint');
-      if (hint) hint.style.display = 'block';
-    } else {
-      tabSignIn?.classList.add('active');
-      tabSignUp?.classList.remove('active');
-      if (nameGroup) nameGroup.style.display = 'none';
-      if (confirmGroup) confirmGroup.style.display = 'none';
-      if (confirmInput) {
-        confirmInput.value = '';
-        confirmInput.type = 'password';
-      }
-      if (heading) heading.textContent = 'Welcome Back to Haggle';
-      if (subtitle) subtitle.textContent = 'Sign in to access your profile, saved wishlist, and price tracking alerts.';
-      if (submitBtn) submitBtn.querySelector('span').textContent = 'Sign In';
-      if (forgotRow) forgotRow.style.display = 'block';
-      if (otherWays) otherWays.style.display = 'block';
-      const pwdInput = container.querySelector('#authPassword');
-      if (pwdInput) {
-        pwdInput.setAttribute('autocomplete', 'current-password');
-        pwdInput.type = 'password';
-      }
-      const hint = container.querySelector('#signupPasswordHint');
-      if (hint) hint.style.display = 'none';
-    }
-    container.querySelectorAll('[aria-invalid]').forEach(el => el.removeAttribute('aria-invalid'));
-    const eyeBtn = container.querySelector('#togglePasswordVisibility');
-    if (eyeBtn) {
-      eyeBtn.innerHTML = PROFILE_ICONS.eye;
-      eyeBtn.setAttribute('aria-label', 'Show password');
-    }
-    const eyeConfirmBtn = container.querySelector('#toggleConfirmPasswordVisibility');
-    if (eyeConfirmBtn) {
-      eyeConfirmBtn.innerHTML = PROFILE_ICONS.eye;
-      eyeConfirmBtn.setAttribute('aria-label', 'Show confirm password');
+  const cleanupObserver = () => {
+    if (themeObserver) {
+      themeObserver.disconnect();
+      themeObserver = null;
     }
   };
 
-  tabSignIn?.addEventListener('click', () => setMode(false));
-  tabSignUp?.addEventListener('click', () => setMode(true));
-
-  const emailInput = container.querySelector('#authEmail');
-  const pwdInputEl = container.querySelector('#authPassword');
-  const confirmInputEl = container.querySelector('#authConfirmPassword');
-  const forgotLink = container.querySelector('#forgotPasswordLink');
-  const capsHint = container.querySelector('#passwordCapsHint');
-  const spaceHint = container.querySelector('#passwordSpaceHint');
-
-  const syncForgotHref = () => {
-    if (!forgotLink) return;
-    const typed = (emailInput?.value || '').trim();
-    forgotLink.href = typed && typed.includes('@')
-      ? `/forgot-password.html?email=${encodeURIComponent(typed)}`
-      : '/forgot-password.html';
-  };
-  emailInput?.addEventListener('input', () => {
-    emailInput.removeAttribute('aria-invalid');
-    syncForgotHref();
-  });
-
-  // Caps Lock & accidental leading/trailing space hints (never mutates password)
-  const handleCapsLock = (ev) => {
-    if (!capsHint) return;
-    const isOn = typeof ev.getModifierState === 'function' && ev.getModifierState('CapsLock');
-    capsHint.style.display = isOn ? 'block' : 'none';
-  };
-  pwdInputEl?.addEventListener('keydown', handleCapsLock);
-  pwdInputEl?.addEventListener('keyup', handleCapsLock);
-  pwdInputEl?.addEventListener('blur', () => { if (capsHint) capsHint.style.display = 'none'; });
-  confirmInputEl?.addEventListener('keydown', handleCapsLock);
-  confirmInputEl?.addEventListener('keyup', handleCapsLock);
-
-  pwdInputEl?.addEventListener('input', () => {
-    pwdInputEl.removeAttribute('aria-invalid');
-    const val = pwdInputEl.value || '';
-    if (spaceHint) {
-      spaceHint.style.display = (val.length > 0 && (val.startsWith(' ') || val.endsWith(' '))) ? 'block' : 'none';
-    }
-    const fill = container.querySelector('#signupStrengthFill');
-    const text = container.querySelector('#signupStrengthText');
-    if (fill && text) {
-      let score = 0;
-      if (val.length >= 8) score++;
-      if (/[a-zA-Z]/.test(val)) score++;
-      if (/[0-9]/.test(val)) score++;
-      if (/[^a-zA-Z0-9]/.test(val)) score++;
-      if (val.length >= 12) score++;
-      const levels = [
-        { pct: 0, color: 'transparent', label: 'Use at least 8 characters with a letter and a number.' },
-        { pct: 25, color: '#ef4444', label: 'Weak — add more characters, a letter, and a number.' },
-        { pct: 45, color: '#f97316', label: 'Fair — keep going (8+ chars, letter & number).' },
-        { pct: 65, color: '#eab308', label: 'Good — meets requirements.' },
-        { pct: 85, color: '#22c55e', label: 'Strong password.' },
-        { pct: 100, color: '#059669', label: 'Very strong password.' }
-      ];
-      const lvl = levels[val ? Math.min(score, 5) : 0];
-      fill.style.width = `${lvl.pct}%`;
-      fill.style.background = lvl.color;
-      text.textContent = lvl.label;
-      text.style.color = val ? lvl.color : '';
-    }
-  });
-  confirmInputEl?.addEventListener('input', () => confirmInputEl.removeAttribute('aria-invalid'));
-
-  // Password visibility toggles
-  const wirePasswordToggle = (btnId, inputId, labelWord) => {
-    container.querySelector(btnId)?.addEventListener('click', (e) => {
-      e.preventDefault();
-      const input = container.querySelector(inputId);
-      const btn = container.querySelector(btnId);
-      if (!input || !btn) return;
-      const show = input.type === 'password';
-      input.type = show ? 'text' : 'password';
-      btn.innerHTML = show ? PROFILE_ICONS.eyeOff : PROFILE_ICONS.eye;
-      btn.setAttribute('aria-label', `${show ? 'Hide' : 'Show'} ${labelWord}`);
+  const renderGoogleButton = () => {
+    if (!buttonHost || !window.google?.accounts?.id || !activeClientId) return;
+    buttonHost.innerHTML = '';
+    const availableWidth = Math.max(240, Math.min(360, (btnWrap?.clientWidth || 340)));
+    window.google.accounts.id.renderButton(buttonHost, {
+      type: 'standard',
+      theme: isDarkTheme() ? 'filled_black' : 'outline',
+      size: 'large',
+      text: 'continue_with',
+      shape: 'rectangular',
+      logo_alignment: 'left',
+      width: availableWidth
     });
   };
-  wirePasswordToggle('#togglePasswordVisibility', '#authPassword', 'password');
-  wirePasswordToggle('#toggleConfirmPasswordVisibility', '#authConfirmPassword', 'confirm password');
 
-  form?.addEventListener('submit', async (e) => {
-    e.preventDefault();
+  const handleGoogleCredential = async (response) => {
+    const credential = response?.credential;
+    if (!credential) {
+      showAlert(alertBox, 'Google did not return a sign-in credential. Please try again.');
+      return;
+    }
+
     if (alertBox) alertBox.style.display = 'none';
-
-    const email = (container.querySelector('#authEmail')?.value || '').trim();
-    const password = container.querySelector('#authPassword')?.value || '';
-    const confirmPassword = container.querySelector('#authConfirmPassword')?.value || '';
-    const name = (container.querySelector('#authName')?.value || '').trim();
-
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-      emailInput?.setAttribute('aria-invalid', 'true');
-      emailInput?.focus();
-      showAlert(alertBox, 'Please enter a valid email address.');
-      return;
-    }
-    if (!password) {
-      pwdInputEl?.setAttribute('aria-invalid', 'true');
-      pwdInputEl?.focus();
-      showAlert(alertBox, 'Please enter your password.');
-      return;
-    }
-    if (isSignUp) {
-      if (password.length < 8) {
-        pwdInputEl?.setAttribute('aria-invalid', 'true');
-        pwdInputEl?.focus();
-        showAlert(alertBox, 'Password must be at least 8 characters long.');
-        return;
-      }
-      if (!/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
-        pwdInputEl?.setAttribute('aria-invalid', 'true');
-        pwdInputEl?.focus();
-        showAlert(alertBox, 'Password must contain at least one letter and one number.');
-        return;
-      }
-      if (password !== confirmPassword) {
-        confirmInputEl?.setAttribute('aria-invalid', 'true');
-        confirmInputEl?.focus();
-        showAlert(alertBox, 'Passwords do not match.');
-        return;
-      }
-    }
-
-    const submitLabel = submitBtn?.querySelector('span');
-    const originalLabel = submitLabel ? submitLabel.textContent : (isSignUp ? 'Create Account' : 'Sign In');
-    if (submitBtn) submitBtn.disabled = true;
-    if (submitLabel) submitLabel.textContent = isSignUp ? 'Creating Account...' : 'Signing In...';
+    if (btnWrap) btnWrap.style.display = 'none';
+    if (loadingText) loadingText.textContent = 'Signing you in with Google...';
+    if (loadingState) loadingState.style.display = 'flex';
 
     try {
-      let res;
-      if (isSignUp) {
-        res = await registerUser(name, email, password);
-      } else {
-        res = await loginUser(email, password);
-      }
-
-      if (res && res.token) {
-        AuthState.setToken(res.token);
-        // Merge any guest wishlist items & price alerts into the user's account
-        await Promise.all([
-          Wishlist.syncGuestToServer(),
-          PriceAlerts.syncGuestToServer()
-        ]);
-        // Sync once and render profile directly without a duplicate /api/me request
-        const syncedUser = await AuthState.syncCurrentUser();
-        if (syncedUser) {
-          await renderLoggedInProfile(container, syncedUser);
-        } else {
-          renderAuthForm(container);
-        }
-      } else {
+      const res = await loginWithGoogle(credential);
+      if (!res || !res.token) {
         throw new Error('Authentication response missing token');
       }
-    } catch (err) {
-      console.warn('Auth error:', err.message);
-      const rawMsg = err.message || 'Network problem, try again';
-      if (!isSignUp && /invalid email or password/i.test(rawMsg) && alertBox) {
-        const safeFpUrl = `/forgot-password.html?email=${encodeURIComponent(email)}`;
-        alertBox.innerHTML = '';
-        const txt = document.createElement('span');
-        txt.textContent = 'Incorrect email or password. Double-check Caps Lock and spaces, or ';
-        const fpLink = document.createElement('a');
-        fpLink.href = safeFpUrl;
-        fpLink.textContent = 'reset your password';
-        fpLink.style.cssText = 'color:inherit; font-weight:700; text-decoration:underline;';
-        const mid = document.createElement('span');
-        mid.textContent = ' / ';
-        const suBtn = document.createElement('button');
-        suBtn.type = 'button';
-        suBtn.textContent = 'create a new account';
-        suBtn.style.cssText = 'background:none; border:none; padding:0; color:inherit; font:inherit; font-weight:700; text-decoration:underline; cursor:pointer;';
-        suBtn.addEventListener('click', () => setMode(true));
-        const end = document.createElement('span');
-        end.textContent = '.';
-        alertBox.append(txt, fpLink, mid, suBtn, end);
-        alertBox.style.display = 'block';
+      cleanupObserver();
+      AuthState.setToken(res.token);
+      await Promise.all([
+        Wishlist.syncGuestToServer(),
+        PriceAlerts.syncGuestToServer()
+      ]);
+      const syncedUser = await AuthState.syncCurrentUser();
+      if (syncedUser) {
+        await renderLoggedInProfile(container, syncedUser);
       } else {
-        showAlert(alertBox, rawMsg);
+        renderAuthForm(container);
       }
-    } finally {
-      if (submitBtn) submitBtn.disabled = false;
-      if (submitLabel) submitLabel.textContent = originalLabel;
+    } catch (err) {
+      if (loadingState) loadingState.style.display = 'none';
+      if (btnWrap) btnWrap.style.display = 'flex';
+      showAlert(alertBox, err?.message || 'Could not sign in with Google. Please try again.');
     }
-  });
-
-  // WhatsApp OTP Sign-In Drawer Handlers
-  const waToggleBtn = container.querySelector('#toggleWaLoginBtn');
-  const waPanel = container.querySelector('#waLoginPanel');
-  const waStatusNote = container.querySelector('#waLoginStatusNote');
-  const waAlert = container.querySelector('#waLoginAlert');
-  const waPhoneStep = container.querySelector('#waLoginPhoneStep');
-  const waVerifyStep = container.querySelector('#waLoginVerifyStep');
-  const waPhoneInput = container.querySelector('#waLoginPhone');
-  const waOtpInput = container.querySelector('#waLoginOtp');
-  const waSentInfo = container.querySelector('#waLoginSentInfo');
-  const waSendBtn = container.querySelector('#waLoginSendBtn');
-  const waVerifyBtn = container.querySelector('#waLoginVerifyBtn');
-  const waChangeBtn = container.querySelector('#waLoginChangePhoneBtn');
-
-  let waStatusChecked = false;
-  let waConfigured = true;
-  let waLoginPhone = '';
-
-  const showWaAlert = (msg, isSuccess = false) => {
-    if (!waAlert) return;
-    waAlert.textContent = msg;
-    waAlert.style.display = 'block';
-    waAlert.style.background = isSuccess ? 'rgba(16,185,129,0.12)' : '';
-    waAlert.style.borderColor = isSuccess ? 'rgba(16,185,129,0.4)' : '';
-    waAlert.style.color = isSuccess ? '#10b981' : '';
   };
 
-  waToggleBtn?.addEventListener('click', async () => {
-    if (!waPanel) return;
-    const opening = waPanel.style.display === 'none';
-    waPanel.style.display = opening ? 'block' : 'none';
-    waToggleBtn.setAttribute('aria-expanded', opening ? 'true' : 'false');
-    if (opening && !waStatusChecked) {
-      waStatusChecked = true;
-      try {
-        const status = await fetchWhatsAppStatus();
-        waConfigured = Boolean(status && status.configured);
-      } catch {
-        waConfigured = false;
-      }
-      if (!waConfigured && waStatusNote) {
-        waStatusNote.textContent = 'WhatsApp sign-in is not configured on this server yet. Add WHATSAPP_TOKEN + WHATSAPP_PHONE_NUMBER_ID (or CALLMEBOT_APIKEY) in your server environment to enable live codes.';
-        waStatusNote.style.display = 'block';
-        if (waSendBtn) waSendBtn.disabled = true;
-      }
-    }
-  });
-
-  waSendBtn?.addEventListener('click', async () => {
-    if (waAlert) waAlert.style.display = 'none';
-    const rawPhone = (waPhoneInput?.value || '').trim();
-    const digits = rawPhone.replace(/\D/g, '');
-    if (digits.length < 10 || digits.length > 15) {
-      showWaAlert('Please enter a valid WhatsApp number with country code (10–15 digits, e.g. 919876543210).');
-      return;
-    }
-
-    const labelSpan = waSendBtn.querySelector('span');
-    waSendBtn.disabled = true;
-    if (labelSpan) labelSpan.textContent = 'Sending Code...';
+  const initGoogleSignIn = async () => {
     try {
-      const res = await requestWhatsAppLoginOtp(digits);
-      waLoginPhone = digits;
-      if (waPhoneStep) waPhoneStep.style.display = 'none';
-      if (waVerifyStep) waVerifyStep.style.display = 'block';
-      if (waSentInfo) waSentInfo.textContent = res?.message || 'If this WhatsApp number is linked to an account, a 6-digit sign-in code has been sent.';
-      waOtpInput?.focus();
-    } catch (err) {
-      showWaAlert(err?.message || 'Could not send WhatsApp sign-in code.');
-    } finally {
-      waSendBtn.disabled = !waConfigured;
-      if (labelSpan) labelSpan.textContent = 'Send Sign-In Code';
-    }
-  });
+      const config = await fetchGoogleAuthConfig();
+      if (!container.isConnected || !buttonHost) return;
 
-  waChangeBtn?.addEventListener('click', () => {
-    if (waAlert) waAlert.style.display = 'none';
-    if (waOtpInput) waOtpInput.value = '';
-    if (waVerifyStep) waVerifyStep.style.display = 'none';
-    if (waPhoneStep) waPhoneStep.style.display = 'block';
-    waPhoneInput?.focus();
-  });
+      if (!config || !config.enabled || !config.clientId) {
+        if (loadingState) loadingState.style.display = 'none';
+        if (setupNotice) setupNotice.style.display = 'block';
+        return;
+      }
 
-  waVerifyBtn?.addEventListener('click', async () => {
-    if (waAlert) waAlert.style.display = 'none';
-    const otp = (waOtpInput?.value || '').trim();
-    if (!/^\d{6}$/.test(otp)) {
-      showWaAlert('Please enter the 6-digit sign-in code from WhatsApp.');
-      return;
-    }
+      activeClientId = config.clientId;
+      await loadGoogleIdentityScript();
+      if (!container.isConnected || !window.google?.accounts?.id) return;
 
-    const labelSpan = waVerifyBtn.querySelector('span');
-    waVerifyBtn.disabled = true;
-    if (labelSpan) labelSpan.textContent = 'Verifying...';
-    try {
-      const res = await verifyWhatsAppLoginOtp(waLoginPhone, otp);
-      if (res && res.token) {
-        AuthState.setToken(res.token);
-        await Promise.all([
-          Wishlist.syncGuestToServer(),
-          PriceAlerts.syncGuestToServer()
-        ]);
-        const syncedUser = await AuthState.syncCurrentUser();
-        if (syncedUser) {
-          await renderLoggedInProfile(container, syncedUser);
-        } else {
-          renderAuthForm(container);
+      window.google.accounts.id.initialize({
+        client_id: activeClientId,
+        callback: handleGoogleCredential,
+        auto_select: false,
+        cancel_on_tap_outside: true,
+        context: 'signin',
+        ux_mode: 'popup'
+      });
+
+      if (loadingState) loadingState.style.display = 'none';
+      if (btnWrap) btnWrap.style.display = 'flex';
+      renderGoogleButton();
+
+      themeObserver = new MutationObserver(() => {
+        if (!container.isConnected) {
+          cleanupObserver();
+          return;
         }
-      } else {
-        throw new Error('Authentication response missing token');
-      }
+        renderGoogleButton();
+      });
+      themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     } catch (err) {
-      showWaAlert(err?.message || 'Invalid or expired sign-in code.');
-    } finally {
-      waVerifyBtn.disabled = false;
-      if (labelSpan) labelSpan.textContent = 'Verify & Sign In';
+      if (!container.isConnected) return;
+      if (loadingState) loadingState.style.display = 'none';
+      if (setupMsg) {
+        setupMsg.textContent = err?.message === 'Failed to load Google Sign-In'
+          ? 'Could not load Google Sign-In right now. Check your internet connection or ad-blocker and refresh the page.'
+          : 'Could not check Google Sign-In configuration right now. Please refresh and try again.';
+      }
+      if (setupNotice) setupNotice.style.display = 'block';
     }
-  });
+  };
+
+  initGoogleSignIn();
 }
 
 function showAlert(box, msg) {
@@ -852,6 +523,8 @@ async function renderLoggedInProfile(container, user) {
     : 'Member';
 
   const initial = ((user.name || user.email || 'U')[0] || 'U').toUpperCase();
+  const isGoogleUser = user.authProvider === 'google';
+  const avatarUrl = safeAvatarUrl(user.avatarUrl);
 
   // Load user wishlist and active alerts
   const wishlist = await Wishlist.getItems();
@@ -865,11 +538,13 @@ async function renderLoggedInProfile(container, user) {
       <!-- Profile Header Banner -->
       <div class="profile-header-card">
         <div class="profile-avatar-area">
-          <div class="profile-avatar-large">${escapeHtml(initial)}</div>
+          <div class="profile-avatar-large" id="profileAvatarLarge">${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(user.name || 'Account avatar')}" class="auth-avatar-img" referrerpolicy="no-referrer" />` : escapeHtml(initial)}</div>
           <div class="profile-user-copy">
             <div class="profile-name-row">
               <h1 id="userHeadingName">${escapeHtml(user.name || 'Shopper')}</h1>
-              <span class="verified-pill">✓ Verified Account</span>
+              ${isGoogleUser
+                ? `<span class="google-provider-badge">${PROFILE_ICONS.googleG}<span>Google Account</span></span>`
+                : `<span class="verified-pill">✓ Verified Account</span>`}
             </div>
             <p class="profile-email-text">${escapeHtml(user.email)}</p>
             <span class="profile-meta-text">Member since ${escapeHtml(memberSince)}</span>
@@ -931,6 +606,12 @@ async function renderLoggedInProfile(container, user) {
             </button>
           </form>
 
+          ${isGoogleUser ? `
+          <div class="password-change-block google-managed-card" style="margin-top:22px; padding-top:18px; border-top:1px solid var(--border);">
+            <h4 class="inline-heading">${PROFILE_ICONS.googleG}<span>Signed in with Google</span></h4>
+            <p style="margin:6px 0 0; font-size:0.82rem; color:var(--text-muted); line-height:1.5;">Your login is protected by your Google account. There is no separate Haggle password to manage or reset.</p>
+          </div>
+          ` : `
           <!-- Change Password Form -->
           <div class="password-change-block" style="margin-top:22px; padding-top:18px; border-top:1px solid var(--border);">
             <h4 class="inline-heading">${PROFILE_ICONS.key}<span>Change Password</span></h4>
@@ -960,6 +641,7 @@ async function renderLoggedInProfile(container, user) {
               <button type="submit" id="changePasswordBtn" class="save-settings-btn">Update Password</button>
             </form>
           </div>
+          `}
 
           <!-- WhatsApp Sign-In & Recovery Card -->
           <div class="whatsapp-link-block" style="margin-top:22px; padding-top:18px; border-top:1px solid var(--border);">
@@ -1000,12 +682,22 @@ async function renderLoggedInProfile(container, user) {
 
           <div class="security-card">
             <h4 class="inline-heading">${PROFILE_ICONS.shield}<span>Security &amp; Privacy</span></h4>
-            <p>Your password is cryptographically hashed with bcrypt. We never share your data with advertisers.</p>
+            <p>${isGoogleUser
+              ? 'Your sign-in token is verified directly with Google. We never receive your Google password or share your data with advertisers.'
+              : 'Your password is cryptographically hashed with bcrypt. We never share your data with advertisers.'}</p>
           </div>
         </div>
       </div>
     </div>
   `;
+
+  const avatarImg = container.querySelector('#profileAvatarLarge .auth-avatar-img');
+  if (avatarImg) {
+    avatarImg.addEventListener('error', () => {
+      const parent = avatarImg.parentElement;
+      if (parent) parent.textContent = initial;
+    }, { once: true });
+  }
 
   // Logout Handler
   container.querySelector('#profileLogoutBtn')?.addEventListener('click', async () => {

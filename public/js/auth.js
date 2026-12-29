@@ -141,6 +141,18 @@ function updateMobileNavAuthUI(user) {
   }
 }
 
+function safeAvatarUrl(url) {
+  if (typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Updates the topbar profile/login & logout buttons and mobile menu auth controls based on synced AuthState
  */
@@ -156,11 +168,12 @@ export function updateHeaderAuthUI() {
     const displayName = escapeAuthHtml((user.name || 'User').split(' ')[0]);
     const initial = escapeAuthHtml(((user.name || 'User')[0] || 'U').toUpperCase());
     const safeEmail = escapeAuthHtml(user.email || '');
+    const avatarUrl = safeAvatarUrl(user.avatarUrl);
 
     container.innerHTML = `
       <div class="header-auth-group">
         <a href="#/profile" class="header-profile-link" title="Open your profile &amp; wishlist (${safeEmail})">
-          <span class="user-avatar-circle" aria-hidden="true">${initial}</span>
+          <span class="user-avatar-circle" aria-hidden="true">${avatarUrl ? `<img src="${escapeAuthHtml(avatarUrl)}" alt="" class="header-avatar-img" referrerpolicy="no-referrer" />` : initial}</span>
           <span class="user-display-name">${displayName}</span>
         </a>
         <button type="button" class="header-logout-btn" data-header-logout aria-label="Log out" title="Log out">
@@ -169,6 +182,14 @@ export function updateHeaderAuthUI() {
         </button>
       </div>
     `;
+
+    const avatarImg = container.querySelector('.header-avatar-img');
+    if (avatarImg) {
+      avatarImg.addEventListener('error', () => {
+        const parent = avatarImg.parentElement;
+        if (parent) parent.textContent = (user.name || 'U')[0].toUpperCase();
+      }, { once: true });
+    }
 
     container.querySelector('[data-header-logout]')?.addEventListener('click', async () => {
       await AuthState.logout();

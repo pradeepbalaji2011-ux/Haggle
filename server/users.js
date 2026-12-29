@@ -137,13 +137,31 @@ function parseIsoMs(val) {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+function sanitizeGoogleAvatarUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return '';
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
 function sanitizeUserRecord(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const id = clampString(String(raw.id || ''), 120);
   const email = normalizeEmail(raw.email);
-  const passwordHash = typeof raw.passwordHash === 'string' && raw.passwordHash.trim()
+  const googleSub = clampString(String(raw.googleSub || ''), 128) || null;
+  const authProvider = raw.authProvider === 'google' || (googleSub && !String(raw.passwordHash || '').startsWith('$2'))
+    ? 'google'
+    : 'password';
+  const rawHash = typeof raw.passwordHash === 'string' && raw.passwordHash.trim()
     ? raw.passwordHash.trim()
     : '';
+  const passwordHash = rawHash || (authProvider === 'google' && googleSub ? `!google-oauth-only!:${crypto.randomBytes(16).toString('hex')}` : '');
   if (!id || !email || !passwordHash) return null;
 
   const wishlist = Array.isArray(raw.wishlist)
@@ -214,6 +232,9 @@ function sanitizeUserRecord(raw) {
     name: clampString(raw.name, 100, email.split('@')[0]),
     email,
     passwordHash,
+    authProvider,
+    googleSub,
+    avatarUrl: sanitizeGoogleAvatarUrl(raw.avatarUrl),
     tokenVersion: Number.isInteger(raw.tokenVersion) && raw.tokenVersion >= 0 ? raw.tokenVersion : 0,
     phone,
     phoneVerified,
@@ -637,8 +658,90 @@ export async function createNewUser({ name, email, passwordHash }) {
     id: newUser.id,
     name: newUser.name,
     email: newUser.email,
+    authProvider: 'password',
+    avatarUrl: '',
     tokenVersion: newUser.tokenVersion,
     createdAt: newUser.createdAt
+  };
+}
+
+/**
+ * Finds or creates a user authenticated via Google OAuth (ID token).
+ * Matches by googleSub first, then normalized email so existing wishlists and alerts carry over seamlessly.
+ */
+export async function upsertGoogleUser({ googleSub, email, name, avatarUrl }) {
+  const cleanSub = clampString(String(googleSub || ''), 128);
+  const cleanEmail = normalizeEmail(email);
+  if (!cleanSub || !cleanEmail) {
+    throw new Error('Invalid Google account details');
+  }
+
+  const cleanName = clampString(name, 100, cleanEmail.split('@')[0]);
+  const safeAvatar = sanitizeGoogleAvatarUrl(avatarUrl);
+  const nowIso = new Date().toISOString();
+  const users = getAllUsers();
+
+  let idx = users.findIndex(u => u && u.googleSub && String(u.googleSub) === cleanSub);
+  if (idx === -1) {
+    idx = users.findIndex(u => normalizeEmail(u.email) === cleanEmail);
+  }
+
+  let isNew = false;
+  let user;
+
+  if (idx !== -1) {
+    const existing = users[idx];
+    if (existing.googleSub && String(existing.googleSub) !== cleanSub) {
+      const err = new Error('This email is already linked to a different Google account.');
+      err.code = 'GOOGLE_SUB_CONFLICT';
+      throw err;
+    }
+    const updated = {
+      ...existing,
+      googleSub: cleanSub,
+      authProvider: 'google',
+      avatarUrl: safeAvatar || sanitizeGoogleAvatarUrl(existing.avatarUrl),
+      name: existing.name && existing.name.trim() ? existing.name : cleanName,
+      updatedAt: nowIso
+    };
+    users[idx] = updated;
+    user = updated;
+  } else {
+    isNew = true;
+    const newUser = {
+      id: `u_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+      name: cleanName,
+      email: cleanEmail,
+      passwordHash: `!google-oauth-only!:${crypto.randomBytes(24).toString('hex')}`,
+      authProvider: 'google',
+      googleSub: cleanSub,
+      avatarUrl: safeAvatar,
+      tokenVersion: 0,
+      wishlist: [],
+      priceAlerts: [],
+      welcomeEmailSent: false,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+    users.push(newUser);
+    user = newUser;
+  }
+
+  saveAllUsers(users);
+  return {
+    isNew,
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      authProvider: 'google',
+      avatarUrl: sanitizeGoogleAvatarUrl(user.avatarUrl),
+      phoneVerified: Boolean(user.phoneVerified && user.phone),
+      phoneMasked: user.phoneVerified && user.phone ? maskPhoneNumber(user.phone) : null,
+      tokenVersion: user.tokenVersion || 0,
+      welcomeEmailSent: Boolean(user.welcomeEmailSent),
+      createdAt: user.createdAt
+    }
   };
 }
 

@@ -217,6 +217,26 @@ export async function fetchMe(token) {
 }
 
 /**
+ * Fetch safe public Google OAuth config ({ enabled, clientId })
+ */
+export async function fetchGoogleAuthConfig() {
+  return request('/api/auth/google-config', {
+    method: 'GET',
+    cache: 'no-store'
+  });
+}
+
+/**
+ * Authenticate / sign up with a verified Google Identity Services ID token
+ */
+export async function loginWithGoogle(credential) {
+  return request('/api/auth/google', {
+    method: 'POST',
+    body: { credential }
+  });
+}
+
+/**
  * User Login
  */
 export async function loginUser(email, password) {
