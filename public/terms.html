@@ -6,6 +6,7 @@
   <title>Terms of Service | Haggle</title>
   <meta name="description" content="Terms of Service for using Haggle (haggledeals.in), a cross-store price comparison and drop tracking tool." />
   <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#071E19" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Haggle" />
   <meta property="og:locale" content="en_IN" />
@@ -21,68 +22,188 @@
   <link rel="icon" type="image/png" href="/images/haggle-icon.png?v=2" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Playfair+Display:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
   <script>
     (function () {
       try {
         var theme = localStorage.getItem('haggle-theme') === 'dark' ? 'dark' : 'light';
         document.documentElement.dataset.theme = theme;
         document.documentElement.setAttribute('data-theme', theme);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', theme === 'dark' ? '#0B1513' : '#071E19');
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="stylesheet" href="/css/styles.css?v=7" />
 </head>
-<body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a href="/" class="logo" aria-label="Haggle homepage">
-        <img src="/images/haggle-icon.png?v=2" alt="Haggle logo" class="logo-badge logo-badge-img" width="32" height="32" />
-        <span class="logo-text v4-logo-text">Haggle</span>
+<body class="hg-legal-body">
+  <header class="hg-legal-topbar">
+    <div class="hg-legal-topbar-inner">
+      <a href="/" class="hg-legal-brand" aria-label="Haggle homepage">
+        <img src="/images/haggle-icon.png?v=2" alt="Haggle logo" width="32" height="32" />
+        <span class="hg-legal-brand-stack">
+          <span class="hg-legal-wordmark">Haggle</span>
+          <span class="hg-legal-subbrand">COMPARE SMARTER</span>
+        </span>
       </a>
-      <nav class="topbar-actions" aria-label="Main Navigation">
-        <a href="/" class="top-action-link">Home</a>
-        <a href="/deals" class="top-action-link">Deals</a>
-        <a href="/#/profile" class="header-login-btn">Account</a>
+
+      <nav class="hg-legal-nav" aria-label="Primary navigation">
+        <a href="/">Home</a>
+        <a href="/deals">Deals</a>
+        <a href="/#/alerts">Alerts</a>
+        <a href="/#/wishlist">Wishlist</a>
+        <a href="/contact">Support</a>
       </nav>
+
+      <div class="hg-legal-topbar-right">
+        <button type="button" id="legalThemeToggle" class="hg-legal-theme-btn" aria-label="Toggle color theme" title="Toggle color theme">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <a href="/deals" class="hg-legal-cta">
+          <span class="hg-legal-cta-arrow" aria-hidden="true">&rarr;</span>
+          <span>Explore Deals</span>
+        </a>
+      </div>
     </div>
   </header>
 
-  <main class="legal-page-main">
-    <article class="legal-card">
-      <a href="/" class="legal-back-link">&larr; Back to Haggle</a>
-      <h1>Terms of Service</h1>
-      <p class="legal-updated">Last updated: December 29, 2026</p>
+  <main class="hg-legal-main">
+    <article class="hg-legal-sheet">
+      <header class="hg-legal-doc-head">
+        <h1>Terms of Service</h1>
+        <p class="hg-legal-meta">Last updated December 29, 2026 &middot; <a href="/privacy">Privacy Policy</a></p>
+      </header>
 
-      <p>By accessing or using Haggle (<strong>haggledeals.in</strong>), you agree to these Terms of Service. If you do not agree, please do not use the service.</p>
+      <section class="hg-legal-intro">
+        <p>Welcome to Haggle, operated at <strong>haggledeals.in</strong>. By accessing, browsing, or using our website, progressive web app, or Chrome companion extension, you agree to be bound by these Terms of Service. If you do not agree with any part of these terms, please discontinue use of the Service.</p>
+        <p>These terms work alongside our <a href="/privacy">Privacy Policy</a>, which describes how we collect, handle, and protect your account details and preferences.</p>
+      </section>
 
-      <h2>1. Service Description</h2>
-      <p>Haggle is a free price comparison and price-tracking web application that aggregates public product listings, offers, and observed price history from major Indian e-commerce platforms. Haggle does not sell products directly, process payments, or handle shipping or returns.</p>
+      <section class="hg-legal-section">
+        <h2>Service Description</h2>
+        <p>Haggle is a free price comparison and price-tracking web application that aggregates public product listings, live offers, specifications, and observed price history across 12 major Indian e-commerce platforms. Haggle does not sell products directly, hold inventory, process customer payments, or manage shipping, warranties, or returns.</p>
+      </section>
 
-      <h2>2. Price Accuracy &amp; Third-Party Stores</h2>
-      <p>Prices, discounts, coupons, and stock availability change frequently on retailer websites. Always verify the final price, seller details, delivery terms, and return policy directly on the retailer's store page before purchasing.</p>
+      <section class="hg-legal-section">
+        <h2>Price Accuracy and Third-Party Stores</h2>
+        <p>Product prices, bank discounts, coupon offers, delivery estimates, and stock availability change frequently on retailer websites. While we refresh listings and record real observed prices, discrepancies can occasionally occur between search time and checkout.</p>
+        <p>Always verify the final payable price, seller authenticity, warranty coverage, delivery terms, and return policy directly on the retailer's store page before completing any purchase.</p>
+      </section>
 
-      <h2>3. Accounts &amp; Acceptable Use</h2>
-      <ul>
-        <li>Accounts are created and accessed using Google Sign-In. You are responsible for keeping your Google account secure.</li>
-        <li>You agree not to abuse, disrupt, reverse-engineer, overload, or attempt unauthorized access to Haggle's servers, APIs, or other users' accounts.</li>
-      </ul>
+      <section class="hg-legal-section">
+        <h2>Accounts and Acceptable Use</h2>
+        <p>Haggle accounts are optional and provided through Google Sign-In so you can sync your wishlist and price-drop alerts across devices. When using the Service, you agree to the following:</p>
+        <ul>
+          <li>To keep your Google account credentials secure and notify us promptly if you suspect unauthorized access;</li>
+          <li>Not to abuse, disrupt, overload, or run automated scraping against Haggle's servers or APIs;</li>
+          <li>Not to reverse-engineer, bypass security protections, or attempt unauthorized access to other users' data; and</li>
+          <li>To use Haggle solely for lawful personal shopping and comparison purposes.</li>
+        </ul>
+      </section>
 
-      <h2>4. Affiliate Disclosure</h2>
-      <p>Some outbound retailer links on Haggle may include affiliate tracking parameters. We may earn a commission on qualifying purchases at no additional cost to you. Affiliate relationships do not alter observed prices or comparisons.</p>
+      <section class="hg-legal-section">
+        <h2>Affiliate Disclosure</h2>
+        <p>Some outbound retailer links on Haggle may contain affiliate tracking parameters. When you click a link and complete a qualifying purchase, Haggle may earn a small commission at no additional cost to you. Affiliate relationships never alter observed prices, rankings, or price-history comparisons.</p>
+      </section>
 
-      <h2>5. Limitation of Liability</h2>
-      <p>Haggle is provided &ldquo;as is&rdquo; without warranties of uninterrupted availability or error-free pricing data. To the maximum extent permitted by law, Haggle is not liable for purchasing decisions, retailer errors, delivery issues, or losses arising from use of the service.</p>
+      <section class="hg-legal-section">
+        <h2>Limitation of Liability</h2>
+        <p>Haggle is provided &ldquo;as is&rdquo; and &ldquo;as available&rdquo; without warranties of uninterrupted uptime, absolute completeness, or error-free retailer pricing. To the maximum extent permitted by applicable law, Haggle shall not be liable for purchasing decisions, retailer pricing errors, stock shortages, order cancellations, delivery delays, or any indirect losses arising from use of the Service.</p>
+      </section>
 
-      <h2>6. Changes &amp; Contact</h2>
-      <p>We may update these Terms occasionally and will revise the date above when we do. For questions or support, email <a href="mailto:haggledeals26@gmail.com">haggledeals26@gmail.com</a>.</p>
+      <section class="hg-legal-section">
+        <h2>Changes to These Terms and Contact</h2>
+        <p>We may revise these Terms of Service occasionally as Haggle introduces new features or updates supported retailers. Any updates will be reflected by the revision date at the top of this page. Continued use of Haggle after changes are posted constitutes acceptance of the updated terms.</p>
+        <p>For questions about these Terms of Service, feedback, or support requests, email us at <a href="mailto:haggledeals26@gmail.com">haggledeals26@gmail.com</a>.</p>
+      </section>
     </article>
   </main>
 
-  <footer class="site-footer v4-footer">
-    <div class="v4-footer-bottom">
-      <p class="v4-footer-copy">&copy; 2026 Haggle &middot; <a href="/privacy">Privacy Policy</a> &middot; <a href="/terms">Terms of Service</a> &middot; <a href="/contact">Contact &amp; Support</a></p>
+  <footer class="site-footer hg-ed-footer">
+    <div class="hg-ed-footer-inner">
+      <div class="hg-ed-footer-brand">
+        <a href="/" class="logo footer-logo hg-ed-footer-logo">
+          <img src="/images/haggle-icon.png?v=2" alt="Haggle logo" class="logo-badge logo-badge-img" width="36" height="36" />
+          <span class="hg-ed-logo-stack">
+            <span class="logo-text v4-logo-text hg-ed-wordmark">Haggle</span>
+            <span class="hg-ed-tagline">COMPARE SMARTER</span>
+          </span>
+        </a>
+        <p class="hg-ed-footer-tagline">One honest search across 12 major Indian stores. Compare live offers, track real price history, and buy at the right moment.</p>
+        <a href="mailto:haggledeals26@gmail.com" class="hg-ed-footer-email">haggledeals26@gmail.com</a>
+      </div>
+
+      <div class="hg-ed-footer-col">
+        <h4>Explore</h4>
+        <a href="/">Home</a>
+        <a href="/deals">Live Deals</a>
+        <a href="/#/alerts">Price Drop Alerts</a>
+        <a href="/#/wishlist">Saved Wishlist</a>
+        <a href="/#/profile">Account</a>
+      </div>
+
+      <div class="hg-ed-footer-col">
+        <h4>Top Stores</h4>
+        <a href="/platform/amazon">Amazon India</a>
+        <a href="/platform/flipkart">Flipkart</a>
+        <a href="/platform/myntra">Myntra</a>
+        <a href="/platform/ajio">AJIO</a>
+        <a href="/platform/tatacliq">Tata CLiQ</a>
+        <a href="/platform/nykaa">Nykaa</a>
+      </div>
+
+      <div class="hg-ed-footer-col">
+        <h4>More Stores</h4>
+        <a href="/platform/jiomart">JioMart</a>
+        <a href="/platform/meesho">Meesho</a>
+        <a href="/platform/shopsy">Shopsy</a>
+        <a href="/platform/snapdeal">Snapdeal</a>
+        <a href="/platform/firstcry">FirstCry</a>
+        <a href="/platform/indiamart">IndiaMART</a>
+      </div>
+
+      <div class="hg-ed-footer-col hg-ed-footer-apps">
+        <h4>Legal &amp; Support</h4>
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+        <a href="/contact">Contact Support</a>
+        <a href="/extension">Chrome Companion v1.2.3</a>
+      </div>
+    </div>
+
+    <div class="hg-ed-footer-bottom">
+      <span>&copy; 2026 Haggle &middot; All rights reserved.</span>
+      <div class="hg-ed-legal-links">
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+        <a href="/contact">Contact Support</a>
+      </div>
+      <span class="hg-ed-region-tag">India &middot; INR (&#8377;)</span>
     </div>
   </footer>
+
+  <script>
+    (function () {
+      var btn = document.getElementById('legalThemeToggle');
+      var sun = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+      var moon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+      function syncIcon(theme) {
+        if (!btn) return;
+        btn.innerHTML = theme === 'dark' ? sun : moon;
+        btn.setAttribute('aria-label', theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
+      }
+      var cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+      syncIcon(cur);
+      btn && btn.addEventListener('click', function () {
+        cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = cur;
+        document.documentElement.setAttribute('data-theme', cur);
+        try { localStorage.setItem('haggle-theme', cur); } catch (e) {}
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', cur === 'dark' ? '#0B1513' : '#071E19');
+        syncIcon(cur);
+      });
+    })();
+  </script>
 </body>
 </html>

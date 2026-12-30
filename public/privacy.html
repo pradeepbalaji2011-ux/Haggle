@@ -6,6 +6,7 @@
   <title>Privacy Policy | Haggle</title>
   <meta name="description" content="How Haggle handles your Google Sign-In details, saved wishlists, price alerts, and browsing privacy." />
   <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#071E19" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Haggle" />
   <meta property="og:locale" content="en_IN" />
@@ -21,75 +22,195 @@
   <link rel="icon" type="image/png" href="/images/haggle-icon.png?v=2" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Playfair+Display:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
   <script>
     (function () {
       try {
         var theme = localStorage.getItem('haggle-theme') === 'dark' ? 'dark' : 'light';
         document.documentElement.dataset.theme = theme;
         document.documentElement.setAttribute('data-theme', theme);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', theme === 'dark' ? '#0B1513' : '#071E19');
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="stylesheet" href="/css/styles.css?v=7" />
 </head>
-<body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a href="/" class="logo" aria-label="Haggle homepage">
-        <img src="/images/haggle-icon.png?v=2" alt="Haggle logo" class="logo-badge logo-badge-img" width="32" height="32" />
-        <span class="logo-text v4-logo-text">Haggle</span>
+<body class="hg-legal-body">
+  <header class="hg-legal-topbar">
+    <div class="hg-legal-topbar-inner">
+      <a href="/" class="hg-legal-brand" aria-label="Haggle homepage">
+        <img src="/images/haggle-icon.png?v=2" alt="Haggle logo" width="32" height="32" />
+        <span class="hg-legal-brand-stack">
+          <span class="hg-legal-wordmark">Haggle</span>
+          <span class="hg-legal-subbrand">COMPARE SMARTER</span>
+        </span>
       </a>
-      <nav class="topbar-actions" aria-label="Main Navigation">
-        <a href="/" class="top-action-link">Home</a>
-        <a href="/deals" class="top-action-link">Deals</a>
-        <a href="/#/profile" class="header-login-btn">Account</a>
+
+      <nav class="hg-legal-nav" aria-label="Primary navigation">
+        <a href="/">Home</a>
+        <a href="/deals">Deals</a>
+        <a href="/#/alerts">Alerts</a>
+        <a href="/#/wishlist">Wishlist</a>
+        <a href="/contact">Support</a>
       </nav>
+
+      <div class="hg-legal-topbar-right">
+        <button type="button" id="legalThemeToggle" class="hg-legal-theme-btn" aria-label="Toggle color theme" title="Toggle color theme">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <a href="/deals" class="hg-legal-cta">
+          <span class="hg-legal-cta-arrow" aria-hidden="true">&rarr;</span>
+          <span>Explore Deals</span>
+        </a>
+      </div>
     </div>
   </header>
 
-  <main class="legal-page-main">
-    <article class="legal-card">
-      <a href="/" class="legal-back-link">&larr; Back to Haggle</a>
-      <h1>Privacy Policy</h1>
-      <p class="legal-updated">Last updated: December 29, 2026</p>
+  <main class="hg-legal-main">
+    <article class="hg-legal-sheet">
+      <header class="hg-legal-doc-head">
+        <h1>Privacy Policy</h1>
+        <p class="hg-legal-meta">Last updated December 29, 2026 &middot; <a href="/terms">Terms of Service</a></p>
+      </header>
 
-      <p>Haggle (<strong>haggledeals.in</strong>) helps shoppers compare live prices across major Indian online stores, track price history, save wishlists, and set price-drop alerts. This Privacy Policy explains what information we collect, how we use it, and your choices.</p>
+      <section class="hg-legal-intro">
+        <p>Haggle operates <strong>haggledeals.in</strong>, a free price comparison service built to help shoppers compare live offers across major Indian online stores, review real price history, save wishlists, and set price-drop alerts. This page informs visitors about our policies regarding the collection, use, and disclosure of information for anyone who chooses to use our Service.</p>
+        <p>By using Haggle, you agree to the collection and use of information in accordance with this policy. We use the limited information we collect solely to operate, protect, and improve Haggle. We never sell or rent your personal information to advertisers or data brokers.</p>
+        <p>Terms used in this Privacy Policy carry the same meanings as in our <a href="/terms">Terms of Service</a>, accessible on our website unless otherwise defined here.</p>
+      </section>
 
-      <h2>1. Information We Collect</h2>
-      <ul>
-        <li><strong>Google Sign-In details:</strong> When you sign in with Google, we receive only your basic profile information: your <strong>name</strong>, verified <strong>email address</strong>, Google account ID, and <strong>profile picture URL</strong>. We never receive your Google password, and we do not request access to your Gmail, Drive, Calendar, or Contacts.</li>
-        <li><strong>Wishlist and price alerts:</strong> Products you save to your wishlist and target prices you configure for alerts. When browsing signed out, these are stored locally in your browser.</li>
-        <li><strong>Optional contact details:</strong> If you submit a support message, we store the information you provide so we can respond to your request.</li>
-        <li><strong>Basic technical logs:</strong> Standard request logs (such as IP address for rate limiting and security) and anonymized outbound click metrics when you click through to a retailer.</li>
-      </ul>
+      <section class="hg-legal-section">
+        <h2>Information Collection and Use</h2>
+        <p>To deliver signed-in features and respond to your inquiries, we may receive or store limited information that helps us provide the Service reliably:</p>
+        <ul>
+          <li>When you sign in with Google, we receive only your basic profile information: your name, verified email address, Google account identifier, and profile picture URL. We never receive your Google password, and we never request access to your Gmail, Drive, Calendar, or Contacts.</li>
+          <li>When you save products to your wishlist or configure target prices for drop alerts, we store those selections so they stay available across devices. When browsing signed out, wishlists and alerts remain locally in your browser.</li>
+          <li>If you submit a message through Contact &amp; Support, we retain the details you share so we can investigate price mismatches or reply directly to your request.</li>
+        </ul>
+      </section>
 
-      <h2>2. How We Use Your Information</h2>
-      <ul>
-        <li>To authenticate you securely and keep your account signed in across sessions.</li>
-        <li>To sync your saved wishlist and active price alerts across devices.</li>
-        <li>To send account welcome emails, requested price-drop alerts, and support replies.</li>
-        <li>To protect the service from abuse, automated scraping, and unauthorized access.</li>
-      </ul>
+      <section class="hg-legal-section">
+        <h2>Log Data</h2>
+        <p>When you access Haggle, our servers automatically record standard technical information referred to as Log Data. This may include details such as your Internet Protocol (IP) address for rate limiting and abuse prevention, browser type and version, pages requested, the date and time of access, and anonymized outbound click metrics when you open a retailer listing. Log Data helps us diagnose issues, reduce excess bandwidth, and maintain the reliability and security of the Service.</p>
+      </section>
 
-      <h2>3. Data Storage &amp; Security</h2>
-      <p>Account records, wishlists, and price alerts are stored securely with HTTPS transport encryption. Google ID tokens are verified cryptographically on our servers against Google's public signing keys before creating a session. We never sell or rent your personal information to advertisers or data brokers.</p>
+      <section class="hg-legal-section">
+        <h2>Cookies and Local Storage</h2>
+        <p>Cookies and browser local storage are small pieces of data stored by your browser on your device. Haggle uses local storage to remember your preferred color theme (light or dark mode), guest wishlist items, guest price alerts, and your active session token when signed in.</p>
+        <p>You can clear stored items or sign out at any time from your browser settings or account menu. Disabling cookies or local storage may affect certain personalized features such as staying signed in or keeping guest alerts across visits.</p>
+      </section>
 
-      <h2>4. Third-Party Services &amp; Affiliate Links</h2>
-      <p>Haggle displays links to third-party retailers including Amazon, Flipkart, Myntra, AJIO, Meesho, Tata CLiQ, JioMart, Nykaa, Shopsy, Snapdeal, FirstCry, and IndiaMART. Clicking an outbound link takes you to that retailer's website, which has its own privacy policy. We may earn a commission on qualifying purchases at no extra cost to you.</p>
+      <section class="hg-legal-section">
+        <h2>Service Providers and Security</h2>
+        <p>We rely on trusted infrastructure providers strictly to perform the following functions on our behalf:</p>
+        <ul>
+          <li>To host and operate the Haggle web application and APIs;</li>
+          <li>To store encrypted account records, wishlists, price alerts, and observed price history;</li>
+          <li>To verify Google Sign-In tokens cryptographically against Google's public signing keys; and</li>
+          <li>To deliver account welcome emails, requested price-drop alerts, and support replies.</li>
+        </ul>
+        <p>All account records, wishlists, and alerts are transmitted over HTTPS encryption. Service providers receive only the minimum access needed to perform their assigned responsibilities and are prohibited from using your information for unrelated purposes.</p>
+      </section>
 
-      <h2>5. Cookies &amp; Local Storage</h2>
-      <p>We use browser local storage to remember your theme preference (light/dark mode), guest wishlist items, guest price alerts, and your active session token when signed in. You can clear these anytime in your browser settings or by signing out.</p>
+      <section class="hg-legal-section">
+        <h2>Links to Other Sites</h2>
+        <p>Haggle displays outbound links to third-party Indian retailers including Amazon India, Flipkart, Myntra, AJIO, Tata CLiQ, JioMart, Nykaa, Meesho, Shopsy, Snapdeal, FirstCry, and IndiaMART. Clicking an outbound link directs you to an external retailer website that operates under its own privacy policy and terms.</p>
+        <p>We strongly encourage you to review the privacy policy of every retailer you visit. Haggle may earn a commission on qualifying purchases made through affiliate links at no extra cost to you, and we do not control the content, checkout practices, or privacy policies of third-party stores.</p>
+      </section>
 
-      <h2>6. Deleting Your Data &amp; Contact</h2>
-      <p>You can remove saved wishlist items and price alerts directly from your account page at any time. To request deletion of your Haggle account and all associated data, or if you have any privacy questions, email us at <a href="mailto:haggledeals26@gmail.com">haggledeals26@gmail.com</a>.</p>
+      <section class="hg-legal-section">
+        <h2>Deleting Your Data and Contact</h2>
+        <p>You can remove individual wishlist items and price alerts directly from your account page at any time. To request deletion of your Haggle account and all associated data, or if you have questions or suggestions about this Privacy Policy, please contact us at <a href="mailto:haggledeals26@gmail.com">haggledeals26@gmail.com</a>.</p>
+      </section>
     </article>
   </main>
 
-  <footer class="site-footer v4-footer">
-    <div class="v4-footer-bottom">
-      <p class="v4-footer-copy">&copy; 2026 Haggle &middot; <a href="/privacy">Privacy Policy</a> &middot; <a href="/terms">Terms of Service</a> &middot; <a href="/contact">Contact &amp; Support</a></p>
+  <footer class="site-footer hg-ed-footer">
+    <div class="hg-ed-footer-inner">
+      <div class="hg-ed-footer-brand">
+        <a href="/" class="logo footer-logo hg-ed-footer-logo">
+          <img src="/images/haggle-icon.png?v=2" alt="Haggle logo" class="logo-badge logo-badge-img" width="36" height="36" />
+          <span class="hg-ed-logo-stack">
+            <span class="logo-text v4-logo-text hg-ed-wordmark">Haggle</span>
+            <span class="hg-ed-tagline">COMPARE SMARTER</span>
+          </span>
+        </a>
+        <p class="hg-ed-footer-tagline">One honest search across 12 major Indian stores. Compare live offers, track real price history, and buy at the right moment.</p>
+        <a href="mailto:haggledeals26@gmail.com" class="hg-ed-footer-email">haggledeals26@gmail.com</a>
+      </div>
+
+      <div class="hg-ed-footer-col">
+        <h4>Explore</h4>
+        <a href="/">Home</a>
+        <a href="/deals">Live Deals</a>
+        <a href="/#/alerts">Price Drop Alerts</a>
+        <a href="/#/wishlist">Saved Wishlist</a>
+        <a href="/#/profile">Account</a>
+      </div>
+
+      <div class="hg-ed-footer-col">
+        <h4>Top Stores</h4>
+        <a href="/platform/amazon">Amazon India</a>
+        <a href="/platform/flipkart">Flipkart</a>
+        <a href="/platform/myntra">Myntra</a>
+        <a href="/platform/ajio">AJIO</a>
+        <a href="/platform/tatacliq">Tata CLiQ</a>
+        <a href="/platform/nykaa">Nykaa</a>
+      </div>
+
+      <div class="hg-ed-footer-col">
+        <h4>More Stores</h4>
+        <a href="/platform/jiomart">JioMart</a>
+        <a href="/platform/meesho">Meesho</a>
+        <a href="/platform/shopsy">Shopsy</a>
+        <a href="/platform/snapdeal">Snapdeal</a>
+        <a href="/platform/firstcry">FirstCry</a>
+        <a href="/platform/indiamart">IndiaMART</a>
+      </div>
+
+      <div class="hg-ed-footer-col hg-ed-footer-apps">
+        <h4>Legal &amp; Support</h4>
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+        <a href="/contact">Contact Support</a>
+        <a href="/extension">Chrome Companion v1.2.3</a>
+      </div>
+    </div>
+
+    <div class="hg-ed-footer-bottom">
+      <span>&copy; 2026 Haggle &middot; All rights reserved.</span>
+      <div class="hg-ed-legal-links">
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+        <a href="/contact">Contact Support</a>
+      </div>
+      <span class="hg-ed-region-tag">India &middot; INR (&#8377;)</span>
     </div>
   </footer>
+
+  <script>
+    (function () {
+      var btn = document.getElementById('legalThemeToggle');
+      var sun = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+      var moon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+      function syncIcon(theme) {
+        if (!btn) return;
+        btn.innerHTML = theme === 'dark' ? sun : moon;
+        btn.setAttribute('aria-label', theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
+      }
+      var cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+      syncIcon(cur);
+      btn && btn.addEventListener('click', function () {
+        cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = cur;
+        document.documentElement.setAttribute('data-theme', cur);
+        try { localStorage.setItem('haggle-theme', cur); } catch (e) {}
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', cur === 'dark' ? '#0B1513' : '#071E19');
+        syncIcon(cur);
+      });
+    })();
+  </script>
 </body>
 </html>

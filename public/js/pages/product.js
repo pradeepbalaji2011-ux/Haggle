@@ -994,7 +994,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
                   `).join('')}
                 </div>
                 <button type="button" id="openPriceHistoryBtn" class="pdp-expand-btn" aria-haspopup="dialog" aria-controls="priceHistoryModalBackdrop">
-                  Expand ↗
+                  Expand <span aria-hidden="true">&#8599;</span>
                 </button>
               </div>
             </div>
@@ -1007,19 +1007,38 @@ async function renderProductContent(container, data, productId, opts = {}) {
               const hLow = allObs.length > 0 ? Math.min(...allObs) : lowestPrice;
               const hHigh = allObs.length > 0 ? Math.max(...allObs) : highestPrice;
               const hAvg = allObs.length > 0 ? Math.round(allObs.reduce((a, b) => a + b, 0) / allObs.length) : avgPrice;
+              const hCur = lowestPrice != null ? lowestPrice : (histVals.length > 0 ? histVals[histVals.length - 1] : null);
+              const diffPct = (hCur != null && hAvg != null && hAvg > 0)
+                ? Math.round(((hCur - hAvg) / hAvg) * 100)
+                : 0;
+              const curNote = (hCur != null && hLow != null && hCur <= hLow && allObs.length > 1 && hHigh > hLow)
+                ? '<span class="pdp-hmetric-delta is-low">At lowest</span>'
+                : diffPct < 0
+                  ? `<span class="pdp-hmetric-delta is-low">${Math.abs(diffPct)}% below avg</span>`
+                  : diffPct > 0
+                    ? `<span class="pdp-hmetric-delta is-high">${diffPct}% above avg</span>`
+                    : '';
               return `
-            <div class="pdp-history-metrics">
+            <div class="pdp-history-metrics pdp-history-metrics-4">
+              <div class="pdp-hmetric">
+                <span class="pdp-hmetric-lbl">Current</span>
+                <span class="pdp-hmetric-val is-current">${hCur != null ? formatPrice(hCur) : '—'}</span>
+                ${curNote}
+              </div>
               <div class="pdp-hmetric">
                 <span class="pdp-hmetric-lbl">Lowest</span>
                 <span class="pdp-hmetric-val is-low">${hLow != null ? formatPrice(hLow) : '—'}</span>
+                <span class="pdp-hmetric-sub">Observed floor</span>
               </div>
               <div class="pdp-hmetric">
                 <span class="pdp-hmetric-lbl">Average</span>
                 <span class="pdp-hmetric-val">${hAvg != null ? formatPrice(hAvg) : '—'}</span>
+                <span class="pdp-hmetric-sub">${rawPts.length > 0 ? `${rawPts.length} check${rawPts.length === 1 ? '' : 's'}` : `${stores.length} store${stores.length === 1 ? '' : 's'}`}</span>
               </div>
               <div class="pdp-hmetric">
                 <span class="pdp-hmetric-lbl">Highest</span>
                 <span class="pdp-hmetric-val is-high">${hHigh != null ? formatPrice(hHigh) : '—'}</span>
+                <span class="pdp-hmetric-sub">Observed peak</span>
               </div>
             </div>`;
             })()}
@@ -1071,7 +1090,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
             <div class="ph-bar-footer">
               ${stores.slice(0, 3).map(s => `
                 <div class="ph-legend-row">
-                  <span class="ph-legend-sq" style="background:${escapeHtml(s.badgeColor || '#0F52BA')};"></span>
+                  <span class="ph-legend-sq" style="background:${escapeHtml(s.badgeColor || '#0D3028')};"></span>
                   <span class="ph-legend-name">${escapeHtml(s.store)}</span>
                   <span class="ph-legend-price">${s.price != null ? formatPrice(s.price) : 'Check'}</span>
                 </div>
@@ -1100,7 +1119,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
               <div class="ph-mini-list">
                 ${stores.slice(0, 3).map(s => `
                   <div class="ph-mini-row">
-                    <span class="ph-mini-sq" style="background:${escapeHtml(s.badgeColor || '#0F52BA')};"></span>
+                    <span class="ph-mini-sq" style="background:${escapeHtml(s.badgeColor || '#0D3028')};"></span>
                     <span class="ph-mini-name">${escapeHtml(s.store)}</span>
                     <span class="ph-mini-val">${s.price != null ? formatPrice(s.price) : 'Check'}</span>
                   </div>
@@ -1492,80 +1511,409 @@ async function renderProductContent(container, data, productId, opts = {}) {
   }
 }
 
-function generateStorePriceChartSvg(priceHistory = [], daysLimit = 90) {
-  const width = 800;
-  const height = 240;
-  const paddingX = 64;
-  const paddingY = 32;
+function formatAxisInr(value) {
+  const n = Math.round(Number(value) || 0);
+  if (n >= 100000) return `₹${(n / 100000).toFixed(n % 100000 === 0 ? 0 : 1)}L`;
+  if (n >= 10000) return `₹${(n / 1000).toFixed(n % 1000 === 0 ? 0 : 1)}k`;
+  return `₹${n.toLocaleString('en-IN')}`;
+}
 
-  let filteredHistory = (priceHistory || []).filter(h => (h.daysAgo == null || h.daysAgo <= daysLimit));
-  if (filteredHistory.length === 0) filteredHistory = priceHistory || [];
-
-  const storeGroups = new Map();
-  for (const point of filteredHistory) {
-    const sName = point.store || 'Retailer';
-    if (!storeGroups.has(sName)) storeGroups.set(sName, []);
-    storeGroups.get(sName).push(point);
+/**
+ * Monotone cubic interpolation (Fritsch-Carlson) so smooth curves never
+ * overshoot observed real prices.
+ */
+function buildMonotonePath(coords) {
+  const n = coords.length;
+  if (n === 0) return '';
+  if (n === 1) return `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
+  if (n === 2) {
+    return `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)} L ${coords[1].x.toFixed(1)} ${coords[1].y.toFixed(1)}`;
   }
 
-  const allPrices = filteredHistory.map(p => p.price).filter(p => Number.isFinite(p) && p > 0);
-  const minP = allPrices.length > 0 ? Math.min(...allPrices) * 0.96 : 1000;
-  const maxP = allPrices.length > 0 ? Math.max(...allPrices) * 1.04 : 10000;
-  const priceRange = maxP - minP || 1;
-  const STORE_COLORS = ['#0F52BA', '#047857', '#B45309', '#475569', '#6D28D9'];
+  const dx = [];
+  const dy = [];
+  const m = [];
+  for (let i = 0; i < n - 1; i++) {
+    dx.push(coords[i + 1].x - coords[i].x || 1e-6);
+    dy.push(coords[i + 1].y - coords[i].y);
+    m.push(dy[i] / dx[i]);
+  }
 
-  let storeIndex = 0;
-  let pathsHtml = '';
-  let legendHtml = '';
-
-  for (const [storeName, points] of storeGroups.entries()) {
-    const color = STORE_COLORS[storeIndex % STORE_COLORS.length];
-    storeIndex++;
-    points.sort((a, b) => (b.daysAgo || 0) - (a.daysAgo || 0));
-
-    const hasSpread = points.length > 1 && new Set(points.map(pt => pt.daysAgo)).size > 1;
-    const coords = points.map((pt, i) => {
-      const x = hasSpread
-        ? paddingX + ((daysLimit - (pt.daysAgo ?? 0)) / Math.max(1, daysLimit)) * (width - paddingX * 2)
-        : paddingX + (points.length > 1 ? (i / (points.length - 1)) : 0.5) * (width - paddingX * 2);
-      const y = height - paddingY - ((pt.price - minP) / priceRange) * (height - paddingY * 2);
-      return { x, y, price: pt.price, date: pt.date || pt.displayDate };
-    });
-
-    if (coords.length > 0) {
-      const pathD = coords.reduce((acc, c, i) => `${acc} ${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`, '');
-      const areaD = coords.length > 1
-        ? `${pathD} L ${coords[coords.length - 1].x.toFixed(1)} ${(height - paddingY).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(height - paddingY).toFixed(1)} Z`
-        : '';
-      const areaFill = (areaD && storeIndex === 1)
-        ? `<path d="${areaD}" fill="${color}" fill-opacity="0.08" />`
-        : '';
-      const circles = coords.map(c => `
-        <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4.5" fill="${color}" stroke="var(--bg-surface, #fff)" stroke-width="2">
-          <title>${escapeHtml(storeName)}: ${formatPrice(c.price)} (${escapeHtml(String(c.date || ''))})</title>
-        </circle>
-      `).join('');
-      pathsHtml += `${areaFill}<path d="${pathD}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />${circles}`;
-      legendHtml += `<span class="chart-legend-item"><span class="legend-color-dot" style="background-color:${color};"></span><span>${escapeHtml(storeName)}</span></span>`;
+  const tangents = new Array(n);
+  tangents[0] = m[0];
+  tangents[n - 1] = m[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (m[i - 1] * m[i] <= 0) {
+      tangents[i] = 0;
+    } else {
+      tangents[i] = (m[i - 1] + m[i]) / 2;
     }
   }
 
-  return `
-    <div class="chart-svg-wrapper">
-      <div class="chart-legend-row">${legendHtml}</div>
-      <svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" class="price-chart-svg">
-        <line x1="${paddingX}" y1="${paddingY}" x2="${width - paddingX}" y2="${paddingY}" stroke="var(--border)" stroke-dasharray="3,3" />
-        <line x1="${paddingX}" y1="${height / 2}" x2="${width - paddingX}" y2="${height / 2}" stroke="var(--border)" stroke-dasharray="3,3" />
-        <line x1="${paddingX}" y1="${height - paddingY}" x2="${width - paddingX}" y2="${height - paddingY}" stroke="var(--border)" />
-        <text x="${paddingX - 10}" y="${paddingY + 4}" font-size="11" fill="var(--text-muted)" text-anchor="end">${formatPrice(maxP)}</text>
-        <text x="${paddingX - 10}" y="${height / 2 + 4}" font-size="11" fill="var(--text-muted)" text-anchor="end">${formatPrice((maxP + minP) / 2)}</text>
-        <text x="${paddingX - 10}" y="${height - paddingY + 4}" font-size="11" fill="var(--text-muted)" text-anchor="end">${formatPrice(minP)}</text>
-        <text x="${paddingX}" y="${height - 10}" font-size="11" fill="var(--text-muted)">${daysLimit} Days Ago</text>
-        <text x="${width - paddingX}" y="${height - 10}" font-size="11" fill="var(--text-muted)" text-anchor="end">Today</text>
-        ${pathsHtml}
-      </svg>
+  for (let i = 0; i < n - 1; i++) {
+    if (Math.abs(m[i]) < 1e-6) {
+      tangents[i] = 0;
+      tangents[i + 1] = 0;
+    } else {
+      const a = tangents[i] / m[i];
+      const b = tangents[i + 1] / m[i];
+      const s = a * a + b * b;
+      if (s > 9) {
+        const tau = 3 / Math.sqrt(s);
+        tangents[i] = tau * a * m[i];
+        tangents[i + 1] = tau * b * m[i];
+      }
+    }
+  }
+
+  let d = `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = dx[i] / 3;
+    const c1x = coords[i].x + h;
+    const c1y = coords[i].y + tangents[i] * h;
+    const c2x = coords[i + 1].x - h;
+    const c2y = coords[i + 1].y - tangents[i + 1] * h;
+    d += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${coords[i + 1].x.toFixed(1)} ${coords[i + 1].y.toFixed(1)}`;
+  }
+  return d;
+}
+
+function computeNiceAxis(rawMin, rawMax, targetTicks = 4) {
+  let lo = Math.max(0, rawMin);
+  let hi = rawMax;
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return { min: 0, max: 1000, ticks: [0, 500, 1000] };
+  if (hi === lo) {
+    const pad = Math.max(50, Math.round(hi * 0.08));
+    lo = Math.max(0, hi - pad);
+    hi = hi + pad;
+  } else {
+    const pad = (hi - lo) * 0.14;
+    lo = Math.max(0, lo - pad);
+    hi = hi + pad * 0.85;
+  }
+  const roughStep = (hi - lo) / Math.max(1, targetTicks - 1);
+  const mag = Math.pow(10, Math.floor(Math.log10(Math.max(1, roughStep))));
+  const norm = roughStep / mag;
+  const niceNorm = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10;
+  const step = Math.max(1, niceNorm * mag);
+  const minTick = Math.max(0, Math.floor(lo / step) * step);
+  const maxTick = Math.ceil(hi / step) * step;
+  const ticks = [];
+  for (let v = minTick; v <= maxTick + step * 0.001; v += step) {
+    ticks.push(Math.round(v));
+    if (ticks.length >= 6) break;
+  }
+  return { min: ticks[0], max: ticks[ticks.length - 1], ticks };
+}
+
+function renderEmptyHistoryState(chartContainer, trackingSince, currentPrice, message) {
+  const sinceDate = trackingSince ? new Date(trackingSince) : new Date();
+  const sinceStr = escapeHtml(sinceDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }));
+  const shortDate = escapeHtml(sinceDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }));
+  const hasCur = Number.isFinite(Number(currentPrice)) && Number(currentPrice) > 0;
+  const curLabel = hasCur ? formatPrice(Number(currentPrice)) : '';
+
+  chartContainer.innerHTML = `
+    <div class="ph-pro-empty">
+      <div class="ph-pro-empty-canvas" aria-hidden="true">
+        <svg viewBox="0 0 680 156" preserveAspectRatio="none" class="ph-pro-empty-svg">
+          <defs>
+            <linearGradient id="phEmptyGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="var(--ph-c0, #0D3028)" stop-opacity="0.14" />
+              <stop offset="100%" stop-color="var(--ph-c0, #0D3028)" stop-opacity="0" />
+            </linearGradient>
+          </defs>
+          <line x1="20" y1="30" x2="660" y2="30" stroke="var(--border)" stroke-dasharray="3,4" />
+          <line x1="20" y1="78" x2="660" y2="78" stroke="var(--border)" stroke-dasharray="3,4" />
+          <line x1="20" y1="126" x2="660" y2="126" stroke="var(--border)" />
+          <path d="M 20 82 L 540 82 L 540 126 L 20 126 Z" fill="url(#phEmptyGrad)" />
+          <line x1="20" y1="82" x2="540" y2="82" stroke="var(--ph-c0, #0D3028)" stroke-width="2" stroke-dasharray="5,5" opacity="0.5" />
+          <circle cx="540" cy="82" r="11" fill="var(--ph-c0, #0D3028)" fill-opacity="0.14" />
+          <circle cx="540" cy="82" r="5" fill="var(--ph-c0, #0D3028)" stroke="var(--bg-surface, #fff)" stroke-width="2" />
+          ${hasCur ? `<text x="540" y="61" text-anchor="middle" font-family="var(--font-mono)" font-size="11.5" font-weight="600" fill="var(--text-main)">${escapeHtml(curLabel)}</text>` : ''}
+          <text x="540" y="145" text-anchor="middle" font-family="var(--font-sans)" font-size="10.5" fill="var(--text-muted)">${shortDate}</text>
+        </svg>
+      </div>
+      <div class="ph-pro-empty-copy">
+        <p class="pdp-chart-empty-title">Tracking active since ${sinceStr}</p>
+        <p class="pdp-chart-empty-sub">${escapeHtml(message)}</p>
+      </div>
     </div>
   `;
+}
+
+function generateStorePriceChart(chartContainer, priceHistory = [], daysLimit = 90, slot = 'inline') {
+  const uid = `ph-${slot}-${Math.random().toString(36).slice(2, 7)}`;
+  const width = slot === 'modal' ? 760 : 720;
+  const height = slot === 'modal' ? 290 : 256;
+  const padL = 62;
+  const padR = 24;
+  const padT = 26;
+  const padB = 34;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  let filtered = (priceHistory || []).filter(h => (h.daysAgo == null || h.daysAgo <= daysLimit));
+  if (filtered.length < 2) filtered = (priceHistory || []).slice();
+
+  const valid = filtered.filter(p => Number.isFinite(Number(p.price)) && Number(p.price) > 0);
+  if (valid.length < 2) return false;
+
+  const storeGroups = new Map();
+  for (const pt of valid) {
+    const sName = String(pt.store || 'Retailer').trim();
+    if (!storeGroups.has(sName)) storeGroups.set(sName, []);
+    storeGroups.get(sName).push({
+      ...pt,
+      price: Number(pt.price),
+      ts: pt.date ? new Date(pt.date).getTime() : Date.now()
+    });
+  }
+
+  const allTs = valid.map(p => (p.date ? new Date(p.date).getTime() : Date.now()));
+  const minTs = Math.min(...allTs);
+  const maxTs = Math.max(...allTs);
+  const tsRange = maxTs - minTs;
+
+  const allPrices = valid.map(p => Number(p.price));
+  const rawMin = Math.min(...allPrices);
+  const rawMax = Math.max(...allPrices);
+  const avgVal = allPrices.reduce((a, b) => a + b, 0) / allPrices.length;
+  const axis = computeNiceAxis(rawMin, rawMax, 4);
+  const priceRange = Math.max(1, axis.max - axis.min);
+
+  const yOf = (price) => padT + plotH - ((price - axis.min) / priceRange) * plotH;
+  const avgY = yOf(avgVal);
+
+  const paletteVars = [
+    'var(--ph-c0, #0D3028)',
+    'var(--ph-c1, #B56B27)',
+    'var(--ph-c2, #2E6A8F)',
+    'var(--ph-c3, #7D538C)',
+    'var(--ph-c4, #1E7E63)'
+  ];
+
+  const seriesData = [];
+  let sIdx = 0;
+  let pathsHtml = '';
+  let defsHtml = '';
+  let legendHtml = '';
+  let lowestCoord = null;
+
+  for (const [storeName, points] of storeGroups.entries()) {
+    const color = paletteVars[sIdx % paletteVars.length];
+    const gradId = `${uid}-g${sIdx}`;
+    const isPrimary = sIdx === 0;
+    sIdx++;
+
+    points.sort((a, b) => a.ts - b.ts);
+    const coords = points.map((pt, i) => {
+      const x = tsRange > 0
+        ? padL + ((pt.ts - minTs) / tsRange) * plotW
+        : padL + (points.length > 1 ? (i / (points.length - 1)) : 0.5) * plotW;
+      const y = yOf(pt.price);
+      const dateStr = pt.date
+        ? new Date(pt.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+        : 'Today';
+      return { x, y, price: pt.price, ts: pt.ts, dateStr, store: storeName, color };
+    });
+
+    for (const c of coords) {
+      if (!lowestCoord || c.price < lowestCoord.price) lowestCoord = c;
+    }
+
+    seriesData.push({ store: storeName, color, coords });
+
+    if (coords.length > 1) {
+      const lineD = buildMonotonePath(coords);
+      if (isPrimary) {
+        const last = coords[coords.length - 1];
+        const first = coords[0];
+        const areaD = `${lineD} L ${last.x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${first.x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`;
+        defsHtml += `
+          <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${color}" stop-opacity="0.22" />
+            <stop offset="78%" stop-color="${color}" stop-opacity="0.04" />
+            <stop offset="100%" stop-color="${color}" stop-opacity="0" />
+          </linearGradient>`;
+        pathsHtml += `<path d="${areaD}" fill="url(#${gradId})" />`;
+      }
+      pathsHtml += `<path d="${lineD}" fill="none" stroke="${color}" stroke-width="${isPrimary ? '2.6' : '2'}" stroke-linecap="round" stroke-linejoin="round" />`;
+    }
+
+    const lastPt = coords[coords.length - 1];
+    pathsHtml += `
+      <circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="4.5" fill="${color}" stroke="var(--bg-surface, #fff)" stroke-width="2" />
+    `;
+    if (coords.length <= 14) {
+      for (let i = 0; i < coords.length - 1; i++) {
+        const c = coords[i];
+        pathsHtml += `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="3" fill="${color}" stroke="var(--bg-surface, #fff)" stroke-width="1.5" opacity="0.9" />`;
+      }
+    }
+
+    legendHtml += `
+      <span class="ph-pro-leg-item">
+        <span class="ph-pro-leg-dot" style="background:${color};"></span>
+        <span>${escapeHtml(storeName)}</span>
+        <strong class="ph-pro-leg-val">${formatPrice(lastPt.price)}</strong>
+      </span>`;
+  }
+
+  // Highlight lowest observed point with subtle halo + legible pill badge when spread exists
+  let lowBadgeHtml = '';
+  if (lowestCoord && rawMax > rawMin) {
+    const labelBelow = lowestCoord.y <= padT + plotH - 32;
+    const lx = Math.max(padL + 22, Math.min(width - padR - 22, lowestCoord.x));
+    const ly = labelBelow ? lowestCoord.y + 22 : lowestCoord.y - 16;
+    lowBadgeHtml = `
+      <circle cx="${lowestCoord.x.toFixed(1)}" cy="${lowestCoord.y.toFixed(1)}" r="9" fill="var(--hg-success, #0E6245)" fill-opacity="0.16" />
+      <circle cx="${lowestCoord.x.toFixed(1)}" cy="${lowestCoord.y.toFixed(1)}" r="4.8" fill="var(--hg-success, #0E6245)" stroke="var(--bg-surface, #fff)" stroke-width="2" />
+      <rect x="${(lx - 17).toFixed(1)}" y="${(ly - 10.5).toFixed(1)}" width="34" height="14" rx="7" fill="var(--bg-surface, #fff)" stroke="var(--hg-success, #0E6245)" stroke-width="1" stroke-opacity="0.55" />
+      <text x="${lx.toFixed(1)}" y="${(ly - 0.3).toFixed(1)}" text-anchor="middle" font-family="var(--font-display)" font-size="8.5" font-weight="700" letter-spacing="0.04em" fill="var(--hg-success, #0E6245)">LOW</text>`;
+  }
+
+  // Horizontal grid + nice rounded Y-axis ticks
+  const gridHtml = axis.ticks.map((tick, idx) => {
+    const y = yOf(tick);
+    const isBase = idx === 0;
+    return `
+      <line x1="${padL}" y1="${y.toFixed(1)}" x2="${width - padR}" y2="${y.toFixed(1)}"
+        stroke="var(--border)" stroke-width="1" ${isBase ? '' : 'stroke-dasharray="3,4"'} />
+      <text x="${padL - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end"
+        font-family="var(--font-mono)" font-size="11" fill="var(--text-muted)">${formatAxisInr(tick)}</text>`;
+  }).join('');
+
+  // Subtle dashed Average line
+  const avgLineHtml = (rawMax > rawMin) ? `
+    <line x1="${padL}" y1="${avgY.toFixed(1)}" x2="${width - padR}" y2="${avgY.toFixed(1)}"
+      stroke="var(--text-muted)" stroke-opacity="0.55" stroke-width="1" stroke-dasharray="5,5" />
+    <text x="${width - padR}" y="${(avgY - 6).toFixed(1)}" text-anchor="end"
+      font-family="var(--font-mono)" font-size="10" fill="var(--text-muted)">Avg ${formatAxisInr(avgVal)}</text>` : '';
+
+  // X-axis date ticks (4 evenly spaced labels on real timestamp span)
+  const tickCount = Math.min(slot === 'modal' ? 5 : 4, Math.max(2, valid.length));
+  const xTicksHtml = [];
+  for (let i = 0; i < tickCount; i++) {
+    const frac = tickCount === 1 ? 0.5 : i / (tickCount - 1);
+    const x = padL + frac * plotW;
+    const t = tsRange > 0 ? minTs + frac * tsRange : maxTs;
+    const lbl = i === tickCount - 1 && Math.abs(Date.now() - t) < 36 * 3600 * 1000
+      ? 'Today'
+      : new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+    const anchor = i === 0 ? 'start' : (i === tickCount - 1 ? 'end' : 'middle');
+    xTicksHtml.push(`<text x="${x.toFixed(1)}" y="${height - 10}" text-anchor="${anchor}" font-family="var(--font-sans)" font-size="11" fill="var(--text-muted)">${escapeHtml(lbl)}</text>`);
+  }
+
+  chartContainer.innerHTML = `
+    <div class="ph-pro-wrap">
+      <div class="ph-pro-legend">${legendHtml}</div>
+      <div class="ph-pro-stage">
+        <svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" class="price-chart-svg ph-pro-svg" role="img" aria-label="Observed price history chart">
+          <defs>${defsHtml}</defs>
+          ${gridHtml}
+          ${avgLineHtml}
+          ${pathsHtml}
+          ${lowBadgeHtml}
+          ${xTicksHtml.join('')}
+          <line class="ph-crosshair-line" x1="0" y1="${padT}" x2="0" y2="${padT + plotH}" stroke="var(--hg-accent-text, #0D3028)" stroke-width="1" stroke-dasharray="3,3" visibility="hidden" />
+          <g class="ph-active-dots"></g>
+          <rect class="ph-hit-area" x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="transparent" />
+        </svg>
+        <div class="ph-pro-tooltip" hidden></div>
+      </div>
+    </div>
+  `;
+
+  // Wire live crosshair + floating tooltip on pointer/touch move
+  const stage = chartContainer.querySelector('.ph-pro-stage');
+  const svg = chartContainer.querySelector('.ph-pro-svg');
+  const crossLine = chartContainer.querySelector('.ph-crosshair-line');
+  const activeDots = chartContainer.querySelector('.ph-active-dots');
+  const tooltip = chartContainer.querySelector('.ph-pro-tooltip');
+  if (!stage || !svg || !crossLine || !activeDots || !tooltip) return true;
+
+  const flatPoints = seriesData.flatMap(s => s.coords);
+  const updateAtClientX = (clientX) => {
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const svgX = ((clientX - rect.left) / rect.width) * width;
+    if (svgX < padL - 10 || svgX > width - padR + 10) {
+      crossLine.setAttribute('visibility', 'hidden');
+      activeDots.innerHTML = '';
+      tooltip.hidden = true;
+      return;
+    }
+
+    let nearest = flatPoints[0];
+    let bestDist = Infinity;
+    for (const pt of flatPoints) {
+      const dist = Math.abs(pt.x - svgX);
+      if (dist < bestDist) {
+        bestDist = dist;
+        nearest = pt;
+      }
+    }
+    if (!nearest) return;
+
+    crossLine.setAttribute('x1', nearest.x.toFixed(1));
+    crossLine.setAttribute('x2', nearest.x.toFixed(1));
+    crossLine.setAttribute('visibility', 'visible');
+
+    // Collect closest observation per store around that timestamp/x
+    const rowItems = [];
+    let dotSvg = '';
+    for (const s of seriesData) {
+      let sp = s.coords[0];
+      let dMin = Infinity;
+      for (const c of s.coords) {
+        const d = Math.abs(c.x - nearest.x);
+        if (d < dMin) {
+          dMin = d;
+          sp = c;
+        }
+      }
+      if (sp && dMin <= Math.max(48, plotW * 0.16)) {
+        rowItems.push(sp);
+        dotSvg += `<circle cx="${sp.x.toFixed(1)}" cy="${sp.y.toFixed(1)}" r="6" fill="${sp.color}" stroke="var(--bg-surface, #fff)" stroke-width="2.5" />`;
+      }
+    }
+    activeDots.innerHTML = dotSvg;
+
+    const deltaAvg = Math.round(nearest.price - avgVal);
+    const deltaHtml = (rawMax > rawMin && deltaAvg !== 0)
+      ? `<span class="ph-tt-delta ${deltaAvg < 0 ? 'is-low' : 'is-high'}">${deltaAvg < 0 ? '▼' : '▲'} ${formatPrice(Math.abs(deltaAvg))} vs avg</span>`
+      : '';
+
+    tooltip.innerHTML = `
+      <div class="ph-tt-date">${escapeHtml(nearest.dateStr)}</div>
+      ${rowItems.map(r => `
+        <div class="ph-tt-row">
+          <span class="ph-tt-store"><span class="ph-tt-dot" style="background:${r.color};"></span>${escapeHtml(r.store)}</span>
+          <strong class="ph-tt-price">${formatPrice(r.price)}</strong>
+        </div>
+      `).join('')}
+      ${deltaHtml}
+    `;
+    tooltip.hidden = false;
+
+    const leftPct = (nearest.x / width) * 100;
+    const placeRight = leftPct < 58;
+    tooltip.style.left = placeRight ? `calc(${leftPct.toFixed(1)}% + 14px)` : 'auto';
+    tooltip.style.right = placeRight ? 'auto' : `calc(${(100 - leftPct).toFixed(1)}% + 14px)`;
+    tooltip.style.top = `${Math.max(4, Math.min(42, (nearest.y / height) * 100 - 20)).toFixed(1)}%`;
+  };
+
+  const hideTip = () => {
+    crossLine.setAttribute('visibility', 'hidden');
+    activeDots.innerHTML = '';
+    tooltip.hidden = true;
+  };
+
+  stage.addEventListener('pointermove', (e) => updateAtClientX(e.clientX));
+  stage.addEventListener('pointerdown', (e) => updateAtClientX(e.clientX));
+  stage.addEventListener('pointerleave', hideTip);
+  return true;
 }
 
 export function renderChartJsOrSvg(chartContainer, priceHistory = [], daysLimit = 90, stores = [], lowestPrice = 0, highestPrice = 0, slot = 'inline') {
@@ -1596,107 +1944,24 @@ export function renderChartJsOrSvg(chartContainer, priceHistory = [], daysLimit 
   });
 
   if (!hasRealData || normalizedPoints.length < 2) {
-    const sinceStr = escapeHtml(trackingSince
-      ? new Date(trackingSince).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
-      : new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }));
-    chartContainer.innerHTML = `
-      <div class="pdp-chart-empty">
-        ${ICONS.chartFallback}
-        <p class="pdp-chart-empty-title">Tracking started ${sinceStr}</p>
-        <p class="pdp-chart-empty-sub">Trend lines appear automatically after at least 2 real price checks are recorded.</p>
-      </div>
-    `;
+    renderEmptyHistoryState(
+      chartContainer,
+      trackingSince,
+      lowestPrice || normalizedPoints[0]?.price,
+      'Trend curves appear automatically once at least 2 real price checks are recorded.'
+    );
     return;
   }
 
-  if (typeof window !== 'undefined' && window.Chart) {
-    const canvasId = slot === 'modal' ? 'priceChartCanvasModal' : 'priceChartCanvasInline';
-    chartContainer.innerHTML = `<div class="chartjs-wrapper"><canvas id="${canvasId}"></canvas></div>`;
-    const canvas = chartContainer.querySelector(`#${canvasId}`);
-    if (canvas) {
-      if (slot === 'modal' && modalChartInstance) {
-        modalChartInstance.destroy();
-        modalChartInstance = null;
-      } else if (slot !== 'modal' && inlineChartInstance) {
-        inlineChartInstance.destroy();
-        inlineChartInstance = null;
-      }
-
-      const series = buildRealPriceChartSeries(normalizedPoints, daysLimit, now);
-      if (series.labels.length < 2 || series.datasets.length === 0) {
-        const sinceStr = escapeHtml(trackingSince
-          ? new Date(trackingSince).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
-          : new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }));
-        chartContainer.innerHTML = `
-          <div class="pdp-chart-empty">
-            ${ICONS.chartFallback}
-            <p class="pdp-chart-empty-title">Tracking started ${sinceStr}</p>
-            <p class="pdp-chart-empty-sub">No price shifts within the last ${daysLimit} days yet — try a wider range above.</p>
-          </div>
-        `;
-        return;
-      }
-
-      const STORE_COLORS = ['#0F52BA', '#047857', '#B45309', '#475569', '#6D28D9'];
-      let colorIdx = 0;
-      const datasets = series.datasets.map(ds => {
-        const color = STORE_COLORS[colorIdx % STORE_COLORS.length];
-        colorIdx++;
-        return {
-          label: ds.store,
-          data: ds.data,
-          borderColor: color,
-          backgroundColor: color + '14',
-          borderWidth: 2.25,
-          tension: 0.25,
-          fill: false,
-          spanGaps: true,
-          pointRadius: 3.5,
-          pointHoverRadius: 5.5,
-          pointBackgroundColor: color
-        };
-      });
-
-      try {
-        const instance = new window.Chart(canvas, {
-          type: 'line',
-          data: { labels: series.labels, datasets },
-          options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-              tooltip: {
-                callbacks: {
-                  label: (ctx) => ` ${ctx.dataset.label}: ${formatPrice(ctx.parsed.y)}`
-                }
-              },
-              legend: {
-                labels: {
-                  boxWidth: 12,
-                  font: { family: 'Plus Jakarta Sans', size: 12 }
-                }
-              }
-            },
-            scales: {
-              y: {
-                ticks: { callback: (val) => formatPrice(val) },
-                grid: { color: 'rgba(148, 163, 184, 0.16)' }
-              },
-              x: {
-                grid: { display: false },
-                ticks: { maxTicksLimit: window.innerWidth < 600 ? 3 : 6, maxRotation: 25 }
-              }
-            }
-          }
-        });
-        if (slot === 'modal') modalChartInstance = instance;
-        else inlineChartInstance = instance;
-        return;
-      } catch (err) {
-        console.warn('Chart.js render failed, falling back to SVG:', err);
-      }
-    }
+  // Render our interactive editorial SVG chart directly (zero external CDN weight,
+  // full Light/Dark forest emerald parity, live crosshair tooltip).
+  const ok = generateStorePriceChart(chartContainer, normalizedPoints, daysLimit, slot);
+  if (!ok) {
+    renderEmptyHistoryState(
+      chartContainer,
+      trackingSince,
+      lowestPrice || normalizedPoints[0]?.price,
+      `No price checks within the last ${daysLimit} days yet — try a wider range above.`
+    );
   }
-
-  chartContainer.innerHTML = generateStorePriceChartSvg(normalizedPoints, daysLimit);
 }

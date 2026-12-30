@@ -14,7 +14,7 @@
 import { AuthState } from './auth.js';
 import { renderHomePage } from './pages/home.js?v=2';
 import { renderSearchPage } from './pages/search.js';
-import { renderProductPage } from './pages/product.js';
+import { renderProductPage } from './pages/product.js?v=3';
 import { renderProfilePage } from './pages/profile.js';
 import { prefetchProductDetail } from './api.js';
 
