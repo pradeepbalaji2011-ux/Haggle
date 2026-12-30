@@ -26,7 +26,7 @@ let remotePushTimer = null;
 let remoteWarned = false;
 let remoteHydratedOk = false;
 let remoteHydrateInFlight = null;
-const REMOTE_PUSH_DEBOUNCE_MS = 250;
+const REMOTE_PUSH_DEBOUNCE_MS = 2000;
 
 function stripWrappingQuotes(value) {
   const s = String(value || '').trim();

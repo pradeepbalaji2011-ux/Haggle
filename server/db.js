@@ -10,6 +10,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, renameSync, unlinkSync } from 'node:fs';
 import { writeFile, copyFile, rename, unlink } from 'node:fs/promises';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import path from 'node:path';
 import {
   getAllUsers,
@@ -29,7 +30,11 @@ const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 const PRICES_FILE = path.join(DATA_DIR, 'price_history.json');
 const MAX_PRICE_RECORDS = 5000;
 const DEDUPE_WINDOW_MS = 30 * 60 * 1000; // Suppress identical (product_key, store, price) within 30m
-const REMOTE_PUSH_MIN_INTERVAL_MS = 10000;
+const REMOTE_PUSH_MIN_INTERVAL_MS = Math.max(
+  60 * 1000,
+  Number.parseInt(process.env.PRICE_REMOTE_PUSH_INTERVAL_MS || String(15 * 60 * 1000), 10) || (15 * 60 * 1000)
+);
+const REMOTE_GZIP_THRESHOLD_BYTES = 8 * 1024;
 
 let pricesCache = null;
 let flushTimer = null;
@@ -39,6 +44,7 @@ let dirty = false;
 // Optional remote persistence (reuses Upstash Redis REST env vars from catalog sync)
 let remoteConfigOverride = null;
 let remoteLastPushMs = 0;
+let remoteLastPushedHash = '';
 let remotePushTimer = null;
 let remotePushQueue = Promise.resolve();
 let remoteWarned = false;
@@ -129,19 +135,27 @@ function readPrices() {
   }
 }
 
-async function pushPricesToRemote(snapshotJson) {
+async function pushPricesToRemote(snapshotJson, { skipIfUnchanged = true } = {}) {
   const remote = getRemoteConfig();
   if (!remote) return false;
 
+  const snapHash = crypto.createHash('sha256').update(snapshotJson).digest('hex');
+  if (skipIfUnchanged && snapHash === remoteLastPushedHash) {
+    return true;
+  }
+
   remotePushQueue = remotePushQueue.then(async () => {
     try {
+      const payloadStr = Buffer.byteLength(snapshotJson, 'utf8') > REMOTE_GZIP_THRESHOLD_BYTES
+        ? `gz:${zlib.gzipSync(Buffer.from(snapshotJson, 'utf8'), { level: 6 }).toString('base64')}`
+        : snapshotJson;
       const res = await remote.fetchFn(remote.url, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${remote.token}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(['SET', remote.key, snapshotJson]),
+        body: JSON.stringify(['SET', remote.key, payloadStr]),
         signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined
       });
       if (!res.ok) {
@@ -152,6 +166,7 @@ async function pushPricesToRemote(snapshotJson) {
         return false;
       }
       remoteLastPushMs = Date.now();
+      remoteLastPushedHash = snapHash;
       remoteLastSyncedAt = new Date(remoteLastPushMs).toISOString();
       remoteWarned = false;
       return true;
@@ -170,6 +185,7 @@ function scheduleRemotePush() {
   if (!getRemoteConfig() || pricesCache === null) return;
   const elapsed = Date.now() - remoteLastPushMs;
   if (elapsed >= REMOTE_PUSH_MIN_INTERVAL_MS && !remotePushTimer) {
+    remoteLastPushMs = Date.now();
     pushPricesToRemote(JSON.stringify(pricesCache.slice(-MAX_PRICE_RECORDS))).catch(() => {});
     return;
   }
@@ -181,6 +197,15 @@ function scheduleRemotePush() {
     pushPricesToRemote(JSON.stringify(pricesCache.slice(-MAX_PRICE_RECORDS))).catch(() => {});
   }, waitMs);
   if (remotePushTimer.unref) remotePushTimer.unref();
+}
+
+export async function flushPriceHistoryRemotePush() {
+  if (remotePushTimer) {
+    clearTimeout(remotePushTimer);
+    remotePushTimer = null;
+  }
+  if (!getRemoteConfig() || pricesCache === null) return false;
+  return pushPricesToRemote(JSON.stringify(pricesCache.slice(-MAX_PRICE_RECORDS)));
 }
 
 /**
@@ -215,7 +240,9 @@ export async function hydratePriceHistoryFromRemote() {
       return { ok: true, configured: true, added: 0, seededRemote: prices.length > 0 };
     }
 
-    const remoteRows = JSON.parse(rawStr);
+    const remoteRows = rawStr.startsWith('gz:')
+      ? JSON.parse(zlib.gunzipSync(Buffer.from(rawStr.slice(3), 'base64')).toString('utf8'))
+      : JSON.parse(rawStr);
     if (!Array.isArray(remoteRows)) {
       return { ok: false, configured: true, error: 'Remote price history is not an array', added: 0 };
     }

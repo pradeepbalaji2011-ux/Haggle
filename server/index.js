@@ -20,8 +20,8 @@ import { ensureDataDirectory, hydrateUsersFromRemote, getUsersPersistenceStatus,
 import { startTrendingUpdater } from './chatbot/trending-updater.js';
 import { startPriceScheduler } from './chatbot/scheduler.js';
 import { isMailerConfigured, getMailerStatus } from './mailer.js';
-import { getPriceHistoryStats, hydratePriceHistoryFromRemote } from './db.js';
-import { getCatalogStats, upsertCatalogProducts, hydrateCatalogFromRemote, exportCatalogEntries, findCatalogEntry, getCatalogByPlatform } from './catalog.js';
+import { getPriceHistoryStats, hydratePriceHistoryFromRemote, flushPriceHistoryRemotePush } from './db.js';
+import { getCatalogStats, upsertCatalogProducts, hydrateCatalogFromRemote, exportCatalogEntries, findCatalogEntry, getCatalogByPlatform, flushCatalogNow, pushCatalogToRemoteNow } from './catalog.js';
 import { startAutoRefreshScheduler, getRefreshStatus } from './refresh-queue.js';
 import { resolveSiteOrigin, buildRobotsTxt, buildSitemapXml, isAlternateHostRequest, buildInitialRouteHtml, injectSeoHead, parseProductPath } from './seo.js';
 import { applyAffiliateTag, resolveApprovedOutboundUrl, recordOutboundClick, getAffiliateStatus } from './affiliate.js';
@@ -508,7 +508,11 @@ async function startServer() {
     });
 
     const shutdown = () => {
-      flushUsersRemotePush().catch(() => {});
+      Promise.allSettled([
+        flushUsersRemotePush(),
+        flushCatalogNow().then(() => pushCatalogToRemoteNow()),
+        flushPriceHistoryRemotePush()
+      ]).catch(() => {});
       server.close(() => process.exit(0));
       setTimeout(() => process.exit(0), 5000).unref();
     };

@@ -621,7 +621,7 @@ export function getPriceDropEmailHtml(productName, currentPrice, targetPrice, st
 }
 
 /**
- * Contact Support / User Feedback email HTML sent to haggledeals26@gmail.com
+ * Contact Support / User Feedback email HTML sent to SUPPORT_EMAIL
  */
 export function getSupportFeedbackEmailHtml({ name, email, categoryLabel, message, submittedAt }) {
   const safeName = escapeEmailHtml(name || 'Shopper');

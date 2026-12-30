@@ -32,7 +32,11 @@ let catalogFilePath = path.join(DATA_DIR, 'catalog.json');
 let seedFilePathOverride = undefined; // undefined = auto (local dir seed or REPO_SEED_FILE), null = disabled
 const MAX_CATALOG_ENTRIES = Math.max(3000, Math.min(25000, Number.parseInt(process.env.MAX_CATALOG_ENTRIES || '10000', 10) || 10000));
 const FLUSH_DEBOUNCE_MS = 1200;
-const REMOTE_PUSH_MIN_INTERVAL_MS = 5000;
+const REMOTE_PUSH_MIN_INTERVAL_MS = Math.max(
+  60 * 1000,
+  Number.parseInt(process.env.CATALOG_REMOTE_PUSH_INTERVAL_MS || String(10 * 60 * 1000), 10) || (10 * 60 * 1000)
+);
+const REMOTE_GZIP_THRESHOLD_BYTES = 8 * 1024;
 const REMOTE_PLAIN_LIMIT_BYTES = 750 * 1024;
 const REMOTE_CHUNK_CHAR_LIMIT = 650 * 1024;
 
@@ -50,6 +54,7 @@ let remoteLastSyncedAt = null;
 let remoteLastError = null;
 let remoteLastPushBytes = 0;
 let remoteLastPushMs = 0;
+let remoteLastPushedHash = '';
 let remotePushTimer = null;
 let remotePushQueue = Promise.resolve();
 let remoteWarned = false;
@@ -70,6 +75,7 @@ export function setCatalogFileForTests(customPath, seedPath = null) {
   remoteLastError = null;
   remoteLastPushBytes = 0;
   remoteLastPushMs = 0;
+  remoteLastPushedHash = '';
   remoteWarned = false;
   catalogFilePath = customPath || path.join(DATA_DIR, 'catalog.json');
   seedFilePathOverride = customPath ? seedPath : undefined;
@@ -415,7 +421,7 @@ async function redisCmd(remote, cmdArray) {
 }
 
 function encodeRemoteSnapshot(snapshotJson) {
-  if (Buffer.byteLength(snapshotJson, 'utf8') <= REMOTE_PLAIN_LIMIT_BYTES) {
+  if (Buffer.byteLength(snapshotJson, 'utf8') <= REMOTE_GZIP_THRESHOLD_BYTES) {
     return { mode: 'plain', payload: snapshotJson };
   }
   const gzBase64 = zlib.gzipSync(Buffer.from(snapshotJson, 'utf8'), { level: 6 }).toString('base64');
@@ -439,9 +445,14 @@ function decodeRemoteSnapshotValue(rawStr) {
   return JSON.parse(rawStr);
 }
 
-async function pushSnapshotToRemote(snapshotJson) {
+async function pushSnapshotToRemote(snapshotJson, { skipIfUnchanged = true } = {}) {
   const remote = getRemoteConfig();
   if (!remote) return false;
+
+  const snapHash = crypto.createHash('sha256').update(snapshotJson).digest('hex');
+  if (skipIfUnchanged && snapHash === remoteLastPushedHash) {
+    return true;
+  }
 
   remotePushQueue = remotePushQueue.then(async () => {
     try {
@@ -497,6 +508,7 @@ async function pushSnapshotToRemote(snapshotJson) {
       remoteLastPushMs = Date.now();
       remoteLastSyncedAt = new Date(remoteLastPushMs).toISOString();
       remoteLastPushBytes = pushedBytes;
+      remoteLastPushedHash = snapHash;
       remoteLastError = null;
       remoteWarned = false;
       return true;
@@ -529,6 +541,7 @@ function scheduleRemotePush(force = false) {
 
   const elapsed = Date.now() - remoteLastPushMs;
   if (elapsed >= REMOTE_PUSH_MIN_INTERVAL_MS && !remotePushTimer) {
+    remoteLastPushMs = Date.now();
     const map = loadCatalog();
     pruneIfNeeded(map);
     const snapshot = JSON.stringify(Array.from(map.values()).map(stripInternalKey));
@@ -554,7 +567,7 @@ export async function pushCatalogToRemoteNow() {
   const map = loadCatalog();
   pruneIfNeeded(map);
   const snapshot = JSON.stringify(Array.from(map.values()).map(stripInternalKey));
-  const ok = await pushSnapshotToRemote(snapshot);
+  const ok = await pushSnapshotToRemote(snapshot, { skipIfUnchanged: false });
   return { ok, count: map.size, syncedAt: remoteLastSyncedAt, bytes: remoteLastPushBytes, error: remoteLastError };
 }
 
