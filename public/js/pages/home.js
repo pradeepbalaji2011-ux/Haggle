@@ -1,9 +1,11 @@
 /**
- * public/js/pages/home.js — Haggle Price Comparison Homepage
+ * public/js/pages/home.js — Haggle Editorial Retail Homepage
  *
- * Clean, retail-first homepage: authoritative hero search, quiet popular links,
- * subtle trust strip, live featured deals grid (/api/featured), SVG category
- * directory, and 12 verified Indian retailers index.
+ * Deep forest emerald & warm linen editorial storefront design housing every
+ * real Haggle feature: interactive hero carousel, circular category links,
+ * live featured deals carousel (/api/featured) with honest savings & ratings,
+ * 3 editorial feature promos, 12 verified Indian stores with live catalog counts,
+ * dark emerald price-tracking search banner, and 4-column trust strip.
  */
 
 import { fetchFeaturedProducts, fetchCatalogStats } from '../api.js';
@@ -13,6 +15,8 @@ import { proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PER
 
 let currentProducts = [];
 let currentPage = 0;
+let activeSlide = 0;
+let slideTimer = null;
 const SEEN_FEATURED_STORAGE_KEY = 'hg_seen_featured_v1';
 
 function readSeenFeaturedKeys() {
@@ -49,232 +53,451 @@ function buildProductDetailUrl(p) {
   return `#/product/${encodeURIComponent(prodId)}?title=${encodeURIComponent(cleanName)}&image=${encodeURIComponent(cleanImg)}&price=${encodeURIComponent(p.price || '')}&store=${encodeURIComponent(p.store || '')}&brand=${encodeURIComponent(cleanBrand)}&rating=${encodeURIComponent(p.rating || '')}&pageToken=${encodeURIComponent(p.pageToken || '')}&buyUrl=${encodeURIComponent(p.buyUrl || '')}`;
 }
 
+const HERO_SLIDES = [
+  {
+    headline: 'Compare Smarter,\nPay Less',
+    subtitle: 'Discover verified live prices across 12 major Indian stores — real history and drop alerts built for smart shoppers.',
+    ctaLabel: 'Explore Deals',
+    ctaHref: '#/deals',
+    badgeTop: '12 STORES',
+    badgeBig: 'LIVE',
+    badgeBot: 'REAL PRICES',
+    image: '/images/editorial/hero-lifestyle.jpg',
+    alt: 'Curated lifestyle essentials on warm linen background'
+  },
+  {
+    headline: 'Track Every\nPrice Drop',
+    subtitle: 'Set exact target prices or quick percentage drops on any product and get notified when retailers lower their offer.',
+    ctaLabel: 'Set Drop Alerts',
+    ctaHref: '#/alerts',
+    badgeTop: 'REAL',
+    badgeBig: 'HISTORY',
+    badgeBot: 'NO FAKE MRP',
+    image: '/images/editorial/promo-home.jpg',
+    alt: 'Minimalist cream armchair and olive vase on warm sand background'
+  },
+  {
+    headline: 'Compare Right\non Store Pages',
+    subtitle: 'Install the Haggle Chrome Companion extension to see cheaper stores and sync fresh live prices while you browse.',
+    ctaLabel: 'Get Extension',
+    ctaHref: '#/extension',
+    badgeTop: 'COMPANION',
+    badgeBig: 'v1.2.3',
+    badgeBot: 'FREE TOOL',
+    image: '/images/editorial/promo-tech.jpg',
+    alt: 'Modern matte smartwatch with forest green band'
+  }
+];
+
 const CATEGORY_ITEMS = [
   {
     label: 'Mobiles',
     href: '#/search/smartphone%205G',
-    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 18h.01"/></svg>'
+    tint: 'tint-sky',
+    icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 18h.01"/></svg>'
   },
   {
-    label: 'Laptops',
-    href: '#/search/laptop',
-    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>'
+    label: 'Fashion',
+    href: '#/search/fashion%20shoes',
+    tint: 'tint-peach',
+    icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M20.38 3.46L16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/></svg>'
   },
   {
-    label: 'Audio',
-    href: '#/search/wireless%20headphones',
-    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>'
-  },
-  {
-    label: 'Watches',
-    href: '#/search/smartwatch',
-    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="6"/><polyline points="12 10 12 12 13.5 13.5"/><path d="M9 2h6M9 22h6"/></svg>'
-  },
-  {
-    label: 'TV & Appliances',
-    href: '#/search/smart%20tv',
-    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>'
-  },
-  {
-    label: 'Fashion & Shoes',
-    href: '#/search/running%20shoes',
-    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M20.38 3.46L16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/></svg>'
-  },
-  {
-    label: 'Cameras',
-    href: '#/search/camera',
-    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>'
+    label: 'Home & Living',
+    href: '#/search/kitchen%20appliances',
+    tint: 'tint-sand',
+    icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/><path d="M9 21v-6h6v6"/></svg>'
   },
   {
     label: 'Beauty',
     href: '#/search/beauty',
-    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l1 7H8L9 3z"/><path d="M7 10h10v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9z"/></svg>'
+    tint: 'tint-rose',
+    icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l1 7H8L9 3z"/><path d="M7 10h10v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9z"/></svg>'
+  },
+  {
+    label: 'Audio',
+    href: '#/search/wireless%20headphones',
+    tint: 'tint-mist',
+    icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>'
+  },
+  {
+    label: 'Laptops',
+    href: '#/search/laptop',
+    tint: 'tint-sage',
+    icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>'
+  },
+  {
+    label: 'Watches',
+    href: '#/search/smartwatch',
+    tint: 'tint-cream',
+    icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="6"/><polyline points="12 10 12 12 13.5 13.5"/><path d="M9 2h6M9 22h6"/></svg>'
+  },
+  {
+    label: 'Kids & Baby',
+    href: '#/platform/firstcry',
+    tint: 'tint-blush',
+    icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>'
+  },
+  {
+    label: 'All Deals',
+    href: '#/deals',
+    tint: 'tint-neutral',
+    icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg>'
   }
 ];
 
 const RETAILER_ITEMS = [
-  { id: 'amazon', name: 'Amazon India', color: '#FF9900' },
-  { id: 'flipkart', name: 'Flipkart', color: '#2874F0' },
-  { id: 'myntra', name: 'Myntra', color: '#FF3F6C' },
-  { id: 'ajio', name: 'AJIO', color: '#2C4152' },
-  { id: 'tatacliq', name: 'Tata CLiQ', color: '#0F172A' },
-  { id: 'jiomart', name: 'JioMart', color: '#0078AD' },
-  { id: 'nykaa', name: 'Nykaa', color: '#FC2779' },
-  { id: 'meesho', name: 'Meesho', color: '#9F2089' },
-  { id: 'shopsy', name: 'Shopsy', color: '#7C3AED' },
-  { id: 'snapdeal', name: 'Snapdeal', color: '#E40046' },
-  { id: 'firstcry', name: 'FirstCry', color: '#FF6F61' },
-  { id: 'indiamart', name: 'IndiaMART', color: '#00A699' }
+  { id: 'amazon', name: 'Amazon India', short: 'AZ', color: '#FF9900' },
+  { id: 'flipkart', name: 'Flipkart', short: 'FK', color: '#2874F0' },
+  { id: 'myntra', name: 'Myntra', short: 'MY', color: '#E11D48' },
+  { id: 'ajio', name: 'AJIO', short: 'AJ', color: '#2C4152' },
+  { id: 'tatacliq', name: 'Tata CLiQ', short: 'TC', color: '#0F172A' },
+  { id: 'jiomart', name: 'JioMart', short: 'JM', color: '#0078AD' },
+  { id: 'nykaa', name: 'Nykaa', short: 'NY', color: '#DB2777' },
+  { id: 'meesho', name: 'Meesho', short: 'ME', color: '#9F2089' },
+  { id: 'shopsy', name: 'Shopsy', short: 'SH', color: '#6D28D9' },
+  { id: 'snapdeal', name: 'Snapdeal', short: 'SD', color: '#DC2626' },
+  { id: 'firstcry', name: 'FirstCry', short: 'FC', color: '#EA580C' },
+  { id: 'indiamart', name: 'IndiaMART', short: 'IM', color: '#0D9488' }
 ];
 
 const POPULAR_QUERIES = [
   { label: 'iPhone 16', query: 'iPhone 16' },
-  { label: 'Sony WH-1000XM5', query: 'Sony WH-1000XM5' },
+  { label: 'Sony XM5', query: 'Sony WH-1000XM5' },
   { label: 'Samsung S25', query: 'Samsung Galaxy S25' },
-  { label: 'MacBook Air M3', query: 'MacBook Air M3' },
-  { label: '55" Smart TV', query: 'Smart TV 55 Inch' }
+  { label: 'MacBook Air M3', query: 'MacBook Air M3' }
 ];
 
 function getPageSize() {
-  if (typeof window !== 'undefined' && window.innerWidth < 640) return 2;
-  return 4;
+  if (typeof window === 'undefined') return 5;
+  if (window.innerWidth < 640) return 4;
+  if (window.innerWidth < 1080) return 3;
+  return 5;
+}
+
+function renderStars(rating) {
+  const r = Number(rating);
+  if (!Number.isFinite(r) || r <= 0) return '';
+  const rounded = Math.round(r);
+  let stars = '';
+  for (let i = 1; i <= 5; i++) {
+    stars += i <= rounded ? '&#9733;' : '&#9734;';
+  }
+  return stars;
 }
 
 export async function renderHomePage(container) {
   if (!container) return;
 
   currentPage = 0;
+  activeSlide = 0;
+  if (slideTimer) {
+    clearInterval(slideTimer);
+    slideTimer = null;
+  }
 
   container.innerHTML = `
-    <div class="home-page hg-home">
-      <!-- 1. Hero Search Band -->
-      <section class="hg-hero" aria-label="Search and compare prices across India">
-        <div class="hg-container hg-hero-inner">
-          <h1 class="hg-hero-title">Compare real prices across 12 Indian stores</h1>
-          <p class="hg-hero-subtitle">One search returns live retailer prices, price history, and direct links — no fabricated deals or sponsored clutter.</p>
+    <div class="home-page hg-ed-home">
+      <!-- 1. Editorial Rounded Hero Banner Carousel -->
+      <section class="hg-ed-hero-wrap" aria-label="Featured Haggle highlights">
+        <div class="hg-ed-container">
+          <div class="hg-ed-hero-card" id="heroCard">
+            <div class="hg-ed-hero-media" aria-hidden="true">
+              <img id="heroSlideImg" src="${HERO_SLIDES[0].image}" alt="${escapeHtml(HERO_SLIDES[0].alt)}" class="hg-ed-hero-img" />
+              <div class="hg-ed-hero-fade"></div>
+            </div>
 
-          <form id="homeSearchForm" class="hg-search-form" role="search">
-            <div class="hg-search-field">
-              <span class="hg-search-icon" aria-hidden="true">
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-              </span>
-              <input
-                id="homeSearchInput"
-                type="search"
-                class="hg-search-input"
-                placeholder="Search a product, brand, or model (e.g. iPhone 16, Sony XM5)"
-                autocomplete="off"
-                required
-                aria-label="Search products"
-              />
-              <button type="button" id="homeSearchClear" class="hg-search-clear" aria-label="Clear search" style="display:none;">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
-              </button>
+            <div class="hg-ed-hero-badge" id="heroCornerBadge" aria-hidden="true">
+              <span class="hg-hb-top">${HERO_SLIDES[0].badgeTop}</span>
+              <span class="hg-hb-big">${HERO_SLIDES[0].badgeBig}</span>
+              <span class="hg-hb-bot">${HERO_SLIDES[0].badgeBot}</span>
             </div>
-            <button type="submit" class="hg-search-submit">Compare prices</button>
-          </form>
 
-          <div class="hg-popular-row" aria-label="Popular searches">
-            <span class="hg-popular-label">Popular:</span>
-            ${POPULAR_QUERIES.map((item, idx) => `
-              ${idx > 0 ? '<span class="hg-meta-dot" aria-hidden="true">\u00b7</span>' : ''}
-              <button type="button" class="trend-pill hg-popular-link" data-query="${escapeHtml(item.query)}">${escapeHtml(item.label)}</button>
-            `).join('')}
-          </div>
+            <div class="hg-ed-hero-copy">
+              <h1 class="hg-ed-hero-title" id="heroSlideTitle">${escapeHtml(HERO_SLIDES[0].headline).replace(/\n/g, '<br>')}</h1>
+              <p class="hg-ed-hero-sub" id="heroSlideSub">${escapeHtml(HERO_SLIDES[0].subtitle)}</p>
 
-          <div class="hg-trust-row">
-            <div class="hg-trust-item">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-              <span>Direct official retailer links</span>
-            </div>
-            <div class="hg-trust-item">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-              <span>Real observed price history</span>
-            </div>
-            <div class="hg-trust-item">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-              <span>Target price drop alerts</span>
-            </div>
-          </div>
-        </div>
-      </section>
+              <div class="hg-ed-hero-cta-row">
+                <a href="${HERO_SLIDES[0].ctaHref}" id="heroSlideCta" class="hg-ed-btn-primary">
+                  <span>${escapeHtml(HERO_SLIDES[0].ctaLabel)}</span>
+                  <span aria-hidden="true">&rarr;</span>
+                </a>
+                <button type="button" id="heroQuickSearchBtn" class="hg-ed-btn-quiet">Search a product</button>
+              </div>
 
-      <!-- 2. Live Featured Deals Grid -->
-      <section class="hg-section" id="homeLiveDeals" aria-label="Live featured deals">
-        <div class="hg-container">
-          <div class="hg-section-head">
-            <div>
-              <h2 class="hg-section-title">Live featured deals</h2>
-              <p class="hg-section-sub">Current lowest prices verified across connected retailers.</p>
-            </div>
-            <div class="hg-section-actions">
-              <a href="#/deals" class="hg-text-link">View all deals</a>
-              <div class="hg-pager">
-                <button type="button" id="shuffleRefreshBtn" class="hg-pager-btn" aria-label="Shuffle unique deals" title="Load a new mix from different categories">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
-                </button>
-                <button type="button" id="shufflePrevBtn" class="hg-pager-btn" aria-label="Previous deals">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-                </button>
-                <button type="button" id="shuffleNextBtn" class="hg-pager-btn" aria-label="Next deals">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-                </button>
+              <div class="hg-ed-hero-popular" aria-label="Popular searches">
+                <span class="hg-pop-lbl">Popular:</span>
+                ${POPULAR_QUERIES.map((q, idx) => `
+                  ${idx > 0 ? '<span class="hg-pop-dot" aria-hidden="true">&middot;</span>' : ''}
+                  <button type="button" class="trend-pill hg-pop-link" data-query="${escapeHtml(q.query)}">${escapeHtml(q.label)}</button>
+                `).join('')}
+              </div>
+
+              <div class="hg-ed-hero-trust">
+                <span class="hg-ht-item">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+                  Verified Links
+                </span>
+                <span class="hg-ht-item">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                  Real History
+                </span>
+                <span class="hg-ht-item">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                  Free Drop Alerts
+                </span>
               </div>
             </div>
-          </div>
 
-          <div id="homeShuffleViewport" class="hg-deals-viewport" tabindex="0">
-            <div class="hg-deals-grid">
-              <div class="hg-deal-skeleton"></div>
-              <div class="hg-deal-skeleton"></div>
-              <div class="hg-deal-skeleton"></div>
-              <div class="hg-deal-skeleton"></div>
+            <div class="hg-ed-hero-dots" role="tablist" aria-label="Hero slides">
+              ${HERO_SLIDES.map((_, i) => `
+                <button type="button" class="hg-hero-dot ${i === 0 ? 'active' : ''}" data-slide="${i}" role="tab" aria-selected="${i === 0}" aria-label="Slide ${i + 1}"></button>
+              `).join('')}
             </div>
           </div>
         </div>
       </section>
 
-      <!-- 3. Browse by Category -->
-      <section class="hg-section hg-section-muted" aria-label="Browse by category">
-        <div class="hg-container">
-          <div class="hg-section-head">
-            <div>
-              <h2 class="hg-section-title">Browse by category</h2>
-              <p class="hg-section-sub">Jump directly into price comparisons for popular categories.</p>
-            </div>
-          </div>
-
-          <div class="hg-category-grid">
+      <!-- 2. Circular Pastel Category Strip -->
+      <section class="hg-ed-categories" aria-label="Browse by category">
+        <div class="hg-ed-container">
+          <div class="hg-ed-cat-row">
             ${CATEGORY_ITEMS.map(cat => `
-              <a href="${cat.href}" class="hg-category-tile">
-                <span class="hg-category-icon" aria-hidden="true">${cat.icon}</span>
-                <span class="hg-category-name">${escapeHtml(cat.label)}</span>
-                <svg class="hg-category-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+              <a href="${cat.href}" class="hg-ed-cat-item">
+                <span class="hg-ed-cat-circle ${cat.tint}" aria-hidden="true">${cat.icon}</span>
+                <span class="hg-ed-cat-label">${escapeHtml(cat.label)}</span>
               </a>
             `).join('')}
           </div>
         </div>
       </section>
 
-      <!-- 4. Connected Retailers Directory -->
-      <section class="hg-section" aria-label="Connected retailers">
-        <div class="hg-container">
-          <div class="hg-section-head">
-            <div>
-              <h2 class="hg-section-title">12 connected Indian retailers</h2>
-              <p class="hg-section-sub">Click any store to browse live products directly from that platform.</p>
+      <!-- 3. Top Picks For You (Live Featured Deals) -->
+      <section class="hg-ed-section" id="homeLiveDeals" aria-label="Top picks for you">
+        <div class="hg-ed-container">
+          <div class="hg-ed-sec-head">
+            <h2 class="hg-ed-sec-title">Top Picks For You</h2>
+            <div class="hg-ed-sec-actions">
+              <button type="button" id="shuffleRefreshBtn" class="hg-ed-icon-ctrl" aria-label="Shuffle deals" title="Load a fresh cross-category mix">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+              </button>
+              <button type="button" id="shufflePrevBtn" class="hg-ed-icon-ctrl" aria-label="Previous deals">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+              </button>
+              <a href="#/deals" class="hg-ed-see-all">See All Deals <span aria-hidden="true">&rarr;</span></a>
             </div>
           </div>
 
-          <div class="hg-retailer-grid">
+          <div class="hg-ed-carousel-shell">
+            <div id="homeShuffleViewport" class="hg-ed-deals-viewport" tabindex="0">
+              <div class="hg-ed-deals-grid">
+                <div class="hg-deal-skeleton"></div>
+                <div class="hg-deal-skeleton"></div>
+                <div class="hg-deal-skeleton"></div>
+                <div class="hg-deal-skeleton"></div>
+                <div class="hg-deal-skeleton"></div>
+              </div>
+            </div>
+            <button type="button" id="shuffleNextBtn" class="hg-ed-float-next" aria-label="Next deals">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Three Editorial Feature Promo Cards -->
+      <section class="hg-ed-promos" aria-label="Explore Haggle features">
+        <div class="hg-ed-container">
+          <div class="hg-ed-promo-grid">
+            <a href="#/deals" class="hg-ed-promo-card promo-sage">
+              <img src="/images/editorial/promo-fashion.jpg" alt="Forest green leather handbag on soft sage background" loading="lazy" class="hg-ed-promo-bg" />
+              <div class="hg-ed-promo-copy">
+                <span class="hg-ed-promo-kicker">Fresh Deals</span>
+                <h3 class="hg-ed-promo-title">Verified Savings<br>Right Now</h3>
+                <span class="hg-ed-promo-link">See Deals &rarr;</span>
+              </div>
+            </a>
+
+            <a href="#/alerts" class="hg-ed-promo-card promo-sand">
+              <img src="/images/editorial/promo-home.jpg" alt="Minimalist cream armchair on warm sand background" loading="lazy" class="hg-ed-promo-bg" />
+              <div class="hg-ed-promo-copy">
+                <span class="hg-ed-promo-kicker">Price Tracking</span>
+                <h3 class="hg-ed-promo-title">Buy When the<br>Price Drops</h3>
+                <span class="hg-ed-promo-link">Set Alerts &rarr;</span>
+              </div>
+            </a>
+
+            <a href="#/extension" class="hg-ed-promo-card promo-mist">
+              <img src="/images/editorial/promo-tech.jpg" alt="Sleek modern smartwatch on sky mist background" loading="lazy" class="hg-ed-promo-bg" />
+              <div class="hg-ed-promo-copy">
+                <span class="hg-ed-promo-kicker">Chrome Companion</span>
+                <h3 class="hg-ed-promo-title">Compare Right<br>on Store Pages</h3>
+                <span class="hg-ed-promo-link">Get Extension &rarr;</span>
+              </div>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. 12 Connected Indian Retailers (Honest Verified Directory) -->
+      <section class="hg-ed-section hg-ed-retailers-sec" aria-label="12 connected Indian stores">
+        <div class="hg-ed-container">
+          <div class="hg-ed-sec-head">
+            <h2 class="hg-ed-sec-title">12 Connected Retailers</h2>
+            <div class="hg-ed-verified-meta">
+              <span class="hg-vm-bold" id="homeTotalCatalogStat">Live Indexed Catalog</span>
+              <span class="hg-vm-sub">Click any store to browse verified listings</span>
+            </div>
+          </div>
+
+          <div class="hg-ed-retailer-grid">
             ${RETAILER_ITEMS.map(store => `
-              <a href="#/platform/${encodeURIComponent(store.id)}" class="hg-retailer-tile" data-platform-id="${escapeHtml(store.id)}">
-                <span class="hg-retailer-name">${escapeHtml(store.name)}</span>
-                <span class="hg-retailer-count" data-count-for="${escapeHtml(store.id)}"></span>
+              <a href="#/platform/${encodeURIComponent(store.id)}" class="hg-ed-retailer-card" data-platform-id="${escapeHtml(store.id)}">
+                <span class="hg-ed-store-mono" style="--store-tint:${store.color}" aria-hidden="true">${escapeHtml(store.short)}</span>
+                <span class="hg-ed-store-info">
+                  <span class="hg-ed-store-name">${escapeHtml(store.name)}</span>
+                  <span class="hg-ed-store-count" data-count-for="${escapeHtml(store.id)}">Verified store</span>
+                </span>
+                <svg class="hg-ed-store-arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
               </a>
             `).join('')}
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. Deep Forest Emerald Price Tracking Banner -->
+      <section class="hg-ed-banner-sec" aria-label="Quick price comparison">
+        <div class="hg-ed-container">
+          <div class="hg-ed-forest-banner">
+            <div class="hg-ed-banner-icon" aria-hidden="true">
+              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            </div>
+            <div class="hg-ed-banner-copy">
+              <h2 class="hg-ed-banner-title">Never Miss a Price Drop</h2>
+              <p class="hg-ed-banner-sub">Enter any product name to compare live prices across 12 stores or set a target drop alert.</p>
+            </div>
+            <div class="hg-ed-banner-form-wrap">
+              <form id="homeSearchForm" class="hg-ed-banner-form" role="search">
+                <input
+                  id="homeSearchInput"
+                  type="search"
+                  class="hg-ed-banner-input"
+                  placeholder="Enter product name (e.g. iPhone 16)"
+                  autocomplete="off"
+                  required
+                  aria-label="Search product to track price"
+                />
+                <button type="submit" class="hg-ed-banner-submit">Compare Now</button>
+              </form>
+              <span class="hg-ed-banner-note">Free forever &middot; Direct retailer links &middot; Real observed price history</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. Four-Column Trust & Value Bar -->
+      <section class="hg-ed-trust-bar-sec" aria-label="Why shoppers use Haggle">
+        <div class="hg-ed-container">
+          <div class="hg-ed-trust-bar">
+            <div class="hg-ed-tb-item">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+              <div>
+                <strong>12 Indian Stores</strong>
+                <span>One unified live search</span>
+              </div>
+            </div>
+            <div class="hg-ed-tb-item">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              <div>
+                <strong>Real Price History</strong>
+                <span>Observed checks only</span>
+              </div>
+            </div>
+            <div class="hg-ed-tb-item">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <div>
+                <strong>Google Sign-In</strong>
+                <span>Sync alerts &amp; wishlist</span>
+              </div>
+            </div>
+            <a href="#/contact" class="hg-ed-tb-item hg-ed-tb-link">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+              <div>
+                <strong>Haggle Support</strong>
+                <span>haggledeals26@gmail.com</span>
+              </div>
+            </a>
           </div>
         </div>
       </section>
     </div>
   `;
 
-  // Search form handlers
-  const form = container.querySelector('#homeSearchForm');
-  const input = container.querySelector('#homeSearchInput');
-  const clearBtn = container.querySelector('#homeSearchClear');
+  // Hero carousel controls
+  const titleEl = container.querySelector('#heroSlideTitle');
+  const subEl = container.querySelector('#heroSlideSub');
+  const ctaEl = container.querySelector('#heroSlideCta');
+  const imgEl = container.querySelector('#heroSlideImg');
+  const badgeEl = container.querySelector('#heroCornerBadge');
+  const dotBtns = container.querySelectorAll('.hg-hero-dot');
 
-  if (input && clearBtn) {
-    input.addEventListener('input', () => {
-      clearBtn.style.display = input.value.trim() ? 'inline-flex' : 'none';
+  const applySlide = (index) => {
+    const idx = ((index % HERO_SLIDES.length) + HERO_SLIDES.length) % HERO_SLIDES.length;
+    activeSlide = idx;
+    const s = HERO_SLIDES[idx];
+    if (titleEl) titleEl.innerHTML = escapeHtml(s.headline).replace(/\n/g, '<br>');
+    if (subEl) subEl.textContent = s.subtitle;
+    if (ctaEl) {
+      ctaEl.setAttribute('href', s.ctaHref);
+      const sp = ctaEl.querySelector('span');
+      if (sp) sp.textContent = s.ctaLabel;
+    }
+    if (imgEl) {
+      imgEl.src = s.image;
+      imgEl.alt = s.alt;
+    }
+    if (badgeEl) {
+      badgeEl.innerHTML = `<span class="hg-hb-top">${escapeHtml(s.badgeTop)}</span><span class="hg-hb-big">${escapeHtml(s.badgeBig)}</span><span class="hg-hb-bot">${escapeHtml(s.badgeBot)}</span>`;
+    }
+    dotBtns.forEach((btn, i) => {
+      const isAct = i === idx;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-selected', String(isAct));
     });
-    clearBtn.addEventListener('click', () => {
-      input.value = '';
-      clearBtn.style.display = 'none';
-      input.focus();
+  };
+
+  dotBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const next = Number(btn.getAttribute('data-slide') || 0);
+      applySlide(next);
     });
+  });
+
+  // Auto-advance calmly only if motion allowed & user still on home
+  const prefersReduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  if (!prefersReduced) {
+    slideTimer = setInterval(() => {
+      if (!document.body.contains(titleEl)) {
+        clearInterval(slideTimer);
+        slideTimer = null;
+        return;
+      }
+      applySlide(activeSlide + 1);
+    }, 7500);
   }
 
+  // Quick search button focuses top pill search bar
+  container.querySelector('#heroQuickSearchBtn')?.addEventListener('click', () => {
+    const headerInput = document.getElementById('headerSearchInput') || container.querySelector('#homeSearchInput');
+    if (headerInput) {
+      headerInput.focus();
+      headerInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  });
+
+  // Bottom emerald banner search form handler
+  const form = container.querySelector('#homeSearchForm');
+  const input = container.querySelector('#homeSearchInput');
   form?.addEventListener('submit', (e) => {
     e.preventDefault();
     const query = input?.value.trim();
@@ -286,16 +509,14 @@ export async function renderHomePage(container) {
   container.querySelectorAll('.trend-pill').forEach(btn => {
     btn.addEventListener('click', () => {
       const q = btn.getAttribute('data-query');
-      if (q) {
-        window.location.hash = `#/search/${encodeURIComponent(q)}`;
-      }
+      if (q) window.location.hash = `#/search/${encodeURIComponent(q)}`;
     });
   });
 
-  // Hydrate real indexed product counts on the 12 retailer tiles (non-blocking)
+  // Hydrate real indexed catalog counts
   hydrateRetailerCounts(container);
 
-  // Load unique cross-category featured deals (rotates every load & on Shuffle click)
+  // Load unique cross-category featured deals
   const viewport = container.querySelector('#homeShuffleViewport');
   const refreshBtn = container.querySelector('#shuffleRefreshBtn');
   const prevBtn = container.querySelector('#shufflePrevBtn');
@@ -313,7 +534,7 @@ export async function renderHomePage(container) {
     if (refreshBtn) refreshBtn.disabled = true;
     try {
       const exclude = readSeenFeaturedKeys();
-      const data = await fetchFeaturedProducts({ exclude, count: 16, fresh: isManualShuffle });
+      const data = await fetchFeaturedProducts({ exclude, count: 15, fresh: isManualShuffle });
       currentProducts = Array.isArray(data.products) && data.products.length > 0 ? data.products : [];
       currentPage = 0;
 
@@ -349,9 +570,7 @@ export async function renderHomePage(container) {
     }
   }
 
-  refreshBtn?.addEventListener('click', () => {
-    loadUniqueBatch(true);
-  });
+  refreshBtn?.addEventListener('click', () => loadUniqueBatch(true));
 
   prevBtn?.addEventListener('click', () => {
     const pages = totalPages();
@@ -365,6 +584,27 @@ export async function renderHomePage(container) {
     renderDealsGrid(viewport);
   });
 
+  // Re-slice deals grid cleanly if viewport crosses desktop/tablet/mobile breakpoints
+  let lastPageSize = getPageSize();
+  let resizeTimer = null;
+  const onResize = () => {
+    if (!document.body.contains(viewport)) {
+      window.removeEventListener('resize', onResize);
+      return;
+    }
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      const nextSize = getPageSize();
+      if (nextSize !== lastPageSize && currentProducts.length > 0) {
+        lastPageSize = nextSize;
+        currentPage = 0;
+        renderDealsGrid(viewport);
+        updatePagerState();
+      }
+    }, 150);
+  };
+  window.addEventListener('resize', onResize, { passive: true });
+
   await loadUniqueBatch(false);
 }
 
@@ -374,23 +614,25 @@ async function hydrateRetailerCounts(container) {
     const byPlatform = stats && typeof stats.byPlatform === 'object' ? stats.byPlatform : null;
     if (!byPlatform) return;
 
-    container.querySelectorAll('.hg-retailer-count[data-count-for]').forEach(el => {
+    const total = Number(stats.totalProducts || 0);
+    const totalEl = container.querySelector('#homeTotalCatalogStat');
+    if (totalEl && total > 0) {
+      totalEl.textContent = `${total.toLocaleString('en-IN')}+ Priced Listings`;
+    }
+
+    container.querySelectorAll('.hg-ed-store-count[data-count-for]').forEach(el => {
       const id = el.getAttribute('data-count-for');
       const count = Number(byPlatform[id] || 0);
       if (count > 0) {
-        el.textContent = count.toLocaleString('en-IN');
-        el.classList.add('has-count');
-        const tile = el.closest('.hg-retailer-tile');
-        if (tile) {
-          tile.title = `${count.toLocaleString('en-IN')} indexed listing${count === 1 ? '' : 's'}`;
-        }
+        el.textContent = `${count.toLocaleString('en-IN')} live product${count === 1 ? '' : 's'}`;
+        const tile = el.closest('.hg-ed-retailer-card');
+        if (tile) tile.title = `${count.toLocaleString('en-IN')} indexed listings on this store`;
       } else {
-        el.textContent = '';
-        el.classList.remove('has-count');
+        el.textContent = 'Search live';
       }
     });
   } catch {
-    // Silent: counts are progressive enhancement only
+    // Progressive enhancement only
   }
 }
 
@@ -412,32 +654,46 @@ function renderDealsGrid(viewport) {
     const safeImg = sanitizeImageUrl(p.image);
     const title = escapeHtml(decodeEntities(p.name || 'Product'));
     const store = escapeHtml(decodeEntities(p.store || 'Verified Store'));
-    const categoryLabel = p.categoryLabel ? escapeHtml(p.categoryLabel) : '';
-    const metaLine = categoryLabel ? `${store} \u00b7 ${categoryLabel}` : store;
-    const price = formatPrice(p.lowestPrice ?? p.price);
-    const savingsText = p.savings > 0 ? `Save ${formatPrice(p.savings)}` : '';
-
+    const currentPriceNum = Number(p.lowestPrice ?? p.price);
+    const price = formatPrice(currentPriceNum);
+    const rawMrp = Number(p.mrp ?? p.originalPrice);
+    const hasRealMrp = Number.isFinite(rawMrp) && Number.isFinite(currentPriceNum) && currentPriceNum > 0 && rawMrp > currentPriceNum;
+    const discountPct = hasRealMrp
+      ? Math.round(((rawMrp - currentPriceNum) / rawMrp) * 100)
+      : (p.savings > 0 && Number.isFinite(currentPriceNum) && currentPriceNum > 0
+          ? Math.round((Number(p.savings) / (currentPriceNum + Number(p.savings))) * 100)
+          : 0);
+    const ratingNum = Number(p.rating);
+    const hasRating = Number.isFinite(ratingNum) && ratingNum > 0;
     const proxiedImg = safeImg ? proxyImg(safeImg) : '';
 
     return `
-      <a href="${detailUrl}" class="hg-deal-card">
-        <div class="hg-deal-media">
+      <a href="${detailUrl}" class="hg-ed-prod-card">
+        <div class="hg-ed-prod-media">
+          ${discountPct >= 2 ? `<span class="hg-ed-discount-pill">-${discountPct}%</span>` : ''}
           ${proxiedImg
             ? `<img src="${escapeHtml(proxiedImg)}" alt="${title}" loading="lazy" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
             : PRODUCT_NO_IMG_HTML}
         </div>
-        <div class="hg-deal-body">
-          <div class="hg-deal-store">${metaLine}</div>
-          <h3 class="hg-deal-title" title="${title}">${title}</h3>
-          <div class="hg-deal-price-row">
-            <span class="hg-deal-price">${price}</span>
-            ${savingsText ? `<span class="hg-deal-savings">${escapeHtml(savingsText)}</span>` : ''}
+        <div class="hg-ed-prod-body">
+          <h3 class="hg-ed-prod-title" title="${title}">${title}</h3>
+          <div class="hg-ed-prod-meta">
+            <span class="hg-ed-prod-store">${store}</span>
+            ${hasRating ? `<span class="hg-ed-prod-stars" aria-label="${ratingNum.toFixed(1)} out of 5 stars">${renderStars(ratingNum)} <span>(${ratingNum.toFixed(1)})</span></span>` : ''}
           </div>
-          <span class="hg-deal-cta">Compare offers</span>
+          <div class="hg-ed-prod-foot">
+            <div class="hg-ed-prod-prices">
+              <span class="hg-ed-prod-price">${price}</span>
+              ${hasRealMrp ? `<span class="hg-ed-prod-mrp">${formatPrice(rawMrp)}</span>` : ''}
+            </div>
+            <span class="hg-ed-prod-go" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+            </span>
+          </div>
         </div>
       </a>
     `;
   }).join('');
 
-  viewport.innerHTML = `<div class="hg-deals-grid">${cardsHtml}</div>`;
+  viewport.innerHTML = `<div class="hg-ed-deals-grid">${cardsHtml}</div>`;
 }

@@ -12,7 +12,7 @@
  */
 
 import { AuthState } from './auth.js';
-import { renderHomePage } from './pages/home.js';
+import { renderHomePage } from './pages/home.js?v=2';
 import { renderSearchPage } from './pages/search.js';
 import { renderProductPage } from './pages/product.js';
 import { renderProfilePage } from './pages/profile.js';
@@ -274,22 +274,24 @@ export async function router() {
 }
 
 /**
- * Highlights the active category-strip link based on the current hash.
- */function updateCategoryStrip() {
+ * Highlights the active subnav link based on the current hash.
+ */
+function updateCategoryStrip() {
   const strip = document.getElementById('categoryStrip');
   if (!strip) return;
-  const hash = window.location.hash || '#/';
+  const hash = (window.location.hash || '#/').replace(/^#\/?/, '').split('?')[0];
   const links = strip.querySelectorAll('.strip-link');
   let matched = false;
   links.forEach(link => {
-    const target = link.getAttribute('href') || '';
-    const isActive = target !== '#/' && hash.startsWith(target.split('%')[0]);
-    link.classList.toggle('active', isActive);
+    const key = link.getAttribute('data-strip') || '';
+    const isActive = key && key !== 'all' && (hash === key || hash.startsWith(`${key}/`));
+    link.classList.toggle('active', Boolean(isActive));
     if (isActive) matched = true;
   });
-  // "All" is active on home / deals / anything unmatched
   const allLink = strip.querySelector('[data-strip="all"]');
-  if (allLink) allLink.classList.toggle('active', !matched && !hash.includes('search/') && !hash.includes('platform/'));
+  if (allLink) {
+    allLink.classList.toggle('active', !matched && (!hash || hash === ''));
+  }
 }
 
 /**
@@ -327,7 +329,7 @@ function applyTheme(theme) {
   document.documentElement.dataset.theme = safeTheme;
   document.documentElement.setAttribute('data-theme', safeTheme);
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', safeTheme === 'dark' ? '#0F1115' : '#FFFFFF');
+  if (meta) meta.setAttribute('content', safeTheme === 'dark' ? '#0B1513' : '#071E19');
   updateThemeIcon(safeTheme);
 }
 
@@ -396,12 +398,60 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // Global keyboard shortcuts: '/' focuses search, 'Escape' closes mobile menu
+  // All Platforms dropdown toggle
+  const platformsBtn = document.getElementById('allPlatformsBtn');
+  const platformsMenu = document.getElementById('allPlatformsMenu');
+  const closePlatformsMenu = () => {
+    if (!platformsBtn || !platformsMenu) return;
+    platformsMenu.hidden = true;
+    platformsBtn.setAttribute('aria-expanded', 'false');
+  };
+  if (platformsBtn && platformsMenu) {
+    platformsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = platformsMenu.hidden;
+      platformsMenu.hidden = !willOpen;
+      platformsBtn.setAttribute('aria-expanded', String(willOpen));
+    });
+    platformsMenu.querySelectorAll('a').forEach(link => {
+      link.addEventListener('click', closePlatformsMenu);
+    });
+    document.addEventListener('click', (e) => {
+      if (!platformsMenu.hidden && !platformsMenu.contains(e.target) && !platformsBtn.contains(e.target)) {
+        closePlatformsMenu();
+      }
+    });
+  }
+
+  // Hydrate header Wishlist & Alerts counts (non-blocking)
+  (async () => {
+    try {
+      const [{ Wishlist }, { PriceAlerts }] = await Promise.all([
+        import('./wishlist.js'),
+        import('./alerts.js')
+      ]);
+      const [wishItems, alertItems] = await Promise.all([
+        Wishlist.getAll ? Wishlist.getAll() : (Wishlist.list ? Wishlist.list() : []),
+        PriceAlerts.getAlerts ? PriceAlerts.getAlerts() : []
+      ]);
+      const wBadge = document.getElementById('headerWishlistBadge');
+      const aBadge = document.getElementById('headerAlertsBadge');
+      const wCount = Array.isArray(wishItems) ? wishItems.length : 0;
+      const aCount = Array.isArray(alertItems) ? alertItems.length : 0;
+      if (wBadge) { wBadge.textContent = String(wCount); wBadge.hidden = wCount === 0; }
+      if (aBadge) { aBadge.textContent = String(aCount); aBadge.hidden = aCount === 0; }
+    } catch {}
+  })();
+
+  // Global keyboard shortcuts: '/' focuses search, 'Escape' closes open menus
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && mobileNav?.classList.contains('open')) {
-      mobileNav.classList.remove('open');
-      menuToggle?.setAttribute('aria-expanded', 'false');
-      if (menuToggle) menuToggle.innerHTML = MENU_ICON_SVG;
+    if (e.key === 'Escape') {
+      closePlatformsMenu();
+      if (mobileNav?.classList.contains('open')) {
+        mobileNav.classList.remove('open');
+        menuToggle?.setAttribute('aria-expanded', 'false');
+        if (menuToggle) menuToggle.innerHTML = MENU_ICON_SVG;
+      }
       return;
     }
     if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {

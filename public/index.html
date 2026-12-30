@@ -112,10 +112,10 @@
     })();
   </script>
 
-  <!-- Google Fonts: Plus Jakarta Sans (Display), DM Sans (Body), IBM Plex Mono (Prices/Data) -->
+  <!-- Google Fonts: Playfair Display (Editorial Serif), Plus Jakarta Sans (UI), DM Sans (Body), IBM Plex Mono (Prices/Data) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;0,800;1,500&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
 
   <!-- Prevent theme flash: immediate synchronous execution before CSS renders -->
   <script>
@@ -126,7 +126,7 @@
         document.documentElement.dataset.theme = theme;
         document.documentElement.setAttribute('data-theme', theme);
         var meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute('content', theme === 'dark' ? '#0F1115' : '#FFFFFF');
+        if (meta) meta.setAttribute('content', theme === 'dark' ? '#0B1513' : '#071E19');
       } catch (e) {
         document.documentElement.dataset.theme = 'light';
         document.documentElement.setAttribute('data-theme', 'light');
@@ -134,54 +134,88 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="/css/styles.css?v=2">
+  <link rel="stylesheet" href="/css/styles.css?v=5">
 </head>
 
 <body>
+  <!-- ================= TOP ANNOUNCEMENT BAR ================= -->
+  <div class="hg-top-strip" role="note" aria-label="Haggle highlights">
+    <div class="hg-top-strip-inner">
+      <span class="hg-strip-item">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+        Live Prices Across 12 Indian Stores
+      </span>
+      <span class="hg-strip-sep" aria-hidden="true">|</span>
+      <span class="hg-strip-item">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        Real Observed Price History
+      </span>
+      <span class="hg-strip-sep" aria-hidden="true">|</span>
+      <span class="hg-strip-item">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        Free Forever &amp; Direct Links
+      </span>
+    </div>
+  </div>
+
   <!-- ================= HEADER ================= -->
-  <header class="topbar">
-    <div class="topbar-inner">
-      <!-- Brand Logo -->
-      <a href="#/" class="logo" aria-label="Haggle homepage">
-        <img src="/images/haggle-icon.png?v=2" alt="Haggle logo" class="logo-badge logo-badge-img" width="32" height="32" />
-        <span class="logo-text v4-logo-text">Haggle</span>
+  <header class="topbar hg-ed-topbar">
+    <div class="topbar-inner hg-ed-topbar-inner">
+      <!-- Brand Logo Lockup -->
+      <a href="#/" class="logo hg-ed-logo" aria-label="Haggle homepage">
+        <img src="/images/haggle-icon.png?v=2" alt="Haggle logo" class="logo-badge logo-badge-img" width="38" height="38" />
+        <span class="hg-ed-logo-stack">
+          <span class="logo-text v4-logo-text hg-ed-wordmark">Haggle</span>
+          <span class="hg-ed-tagline">COMPARE SMARTER</span>
+        </span>
       </a>
 
-      <!-- Center Header Search -->
-      <form id="headerSearchForm" class="header-search" role="search">
-        <span class="header-search-icon" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-        </span>
+      <!-- Center Pill Search Bar -->
+      <form id="headerSearchForm" class="header-search hg-ed-search" role="search">
         <input
           id="headerSearchInput"
           type="search"
           class="header-search-input"
-          placeholder="Search phones, laptops, TVs, shoes..."
+          placeholder="Search products, brands and stores..."
           autocomplete="off"
           aria-label="Search any product"
         />
-        <button type="submit" class="header-search-submit">Search</button>
+        <button type="submit" class="header-search-submit hg-ed-search-btn" aria-label="Search">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        </button>
       </form>
 
-      <!-- Right Header Actions -->
-      <nav class="topbar-actions" aria-label="Main Navigation">
-        <a href="#/" class="top-action-link" data-nav="home">Home</a>
-        <a href="#/deals" class="top-action-link" data-nav="deals">Deals</a>
-        <a href="#/alerts" class="top-action-link" data-nav="alerts">Alerts</a>
-        <a href="#/extension" class="top-action-link" data-nav="extension">Extension</a>
-        <a href="#/wishlist" class="top-action-icon" aria-label="Your wishlist" title="Wishlist">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+      <!-- Right Stacked Utility Actions -->
+      <nav class="topbar-actions hg-ed-actions" aria-label="Main Navigation">
+        <!-- Auth / Account (single source of truth via /api/me) -->
+        <div id="headerAuthContainer" class="header-auth-container"></div>
+
+        <a href="#/wishlist" class="hg-ed-util-btn" aria-label="Your wishlist" title="Wishlist">
+          <span class="hg-ed-util-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+            <span id="headerWishlistBadge" class="hg-ed-badge" hidden>0</span>
+          </span>
+          <span class="hg-ed-util-label">Wishlist</span>
         </a>
+
+        <a href="#/alerts" class="hg-ed-util-btn" aria-label="Price drop alerts" title="Price Drop Alerts">
+          <span class="hg-ed-util-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <span id="headerAlertsBadge" class="hg-ed-badge" hidden>0</span>
+          </span>
+          <span class="hg-ed-util-label">Alerts</span>
+        </a>
+
         <button type="button" id="pwaHeaderInstallBtn" class="top-action-icon pwa-header-btn" data-pwa-install data-pwa-variant="header" aria-label="Install Haggle app" title="Install Haggle app" hidden>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         </button>
+
         <button type="button" id="themeToggleBtn" class="theme-toggle-btn" aria-label="Switch to dark mode" title="Switch to dark mode">
           <span id="themeIcon" aria-hidden="true">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           </span>
         </button>
-        <!-- Auth / Profile (single source of truth via /api/me) -->
-        <div id="headerAuthContainer" class="header-auth-container"></div>
+
         <!-- Hamburger button (mobile only) -->
         <button id="menuToggle" class="menu-toggle-btn" aria-label="Open navigation menu" aria-expanded="false" aria-controls="mobileNav">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
@@ -189,18 +223,37 @@
       </nav>
     </div>
 
-    <!-- Category strip -->
-    <nav id="categoryStrip" class="category-strip" aria-label="Browse categories">
-      <div class="category-strip-inner">
-        <a href="#/" class="strip-link" data-strip="all">All</a>
-        <a href="#/search/mobiles%20smartphone" class="strip-link" data-strip="mobiles">Mobiles</a>
-        <a href="#/search/laptop" class="strip-link" data-strip="laptops">Laptops</a>
-        <a href="#/search/audio%20earbuds%20headphones" class="strip-link" data-strip="audio">Audio</a>
-        <a href="#/search/fashion%20shoes" class="strip-link" data-strip="fashion">Fashion</a>
-        <a href="#/search/beauty" class="strip-link" data-strip="beauty">Beauty</a>
-        <a href="#/search/smart%20tv" class="strip-link" data-strip="tv">TV &amp; Display</a>
-        <a href="#/search/kitchen%20appliances" class="strip-link" data-strip="kitchen">Home &amp; Kitchen</a>
-        <a href="#/search/gaming%20console" class="strip-link" data-strip="gaming">Gaming</a>
+    <!-- Sub-Navigation Bar with All Platforms Dropdown -->
+    <nav id="categoryStrip" class="category-strip hg-ed-subnav" aria-label="Primary sections">
+      <div class="category-strip-inner hg-ed-subnav-inner">
+        <div class="hg-platforms-dropdown-wrap">
+          <button type="button" id="allPlatformsBtn" class="hg-all-platforms-btn" aria-expanded="false" aria-controls="allPlatformsMenu">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+            <span>All Platforms</span>
+          </button>
+          <div id="allPlatformsMenu" class="hg-platforms-menu" hidden role="menu" aria-label="12 connected Indian stores">
+            <a href="#/platform/amazon" role="menuitem">Amazon India</a>
+            <a href="#/platform/flipkart" role="menuitem">Flipkart</a>
+            <a href="#/platform/myntra" role="menuitem">Myntra</a>
+            <a href="#/platform/ajio" role="menuitem">AJIO</a>
+            <a href="#/platform/tatacliq" role="menuitem">Tata CLiQ</a>
+            <a href="#/platform/jiomart" role="menuitem">JioMart</a>
+            <a href="#/platform/nykaa" role="menuitem">Nykaa</a>
+            <a href="#/platform/meesho" role="menuitem">Meesho</a>
+            <a href="#/platform/shopsy" role="menuitem">Shopsy</a>
+            <a href="#/platform/snapdeal" role="menuitem">Snapdeal</a>
+            <a href="#/platform/firstcry" role="menuitem">FirstCry</a>
+            <a href="#/platform/indiamart" role="menuitem">IndiaMART</a>
+          </div>
+        </div>
+        <div class="hg-ed-subnav-links">
+          <a href="#/" class="strip-link" data-strip="all">Home</a>
+          <a href="#/deals" class="strip-link" data-strip="deals">Deals</a>
+          <a href="#/alerts" class="strip-link" data-strip="alerts">Alerts</a>
+          <a href="#/wishlist" class="strip-link" data-strip="wishlist">Wishlist</a>
+          <a href="#/extension" class="strip-link" data-strip="extension">Extension</a>
+          <a href="#/contact" class="strip-link" data-strip="contact">Support</a>
+        </div>
       </div>
     </nav>
 
@@ -212,7 +265,7 @@
       <a href="#/wishlist" class="nav-link">Wishlist</a>
       <a href="#/extension" class="nav-link">Extension</a>
       <button type="button" class="nav-link pwa-mobile-install-btn" data-pwa-install hidden>Install App</button>
-      <a href="#/contact" class="nav-link">Contact</a>
+      <a href="#/contact" class="nav-link">Contact &amp; Support</a>
       <div id="mobileNavAuth" class="mobile-nav-auth"></div>
     </nav>
   </header>
@@ -222,49 +275,86 @@
     <!-- Pages rendered here: Home, Search, Product, Profile -->
   </main>
 
-  <!-- ================= FOOTER ================= -->
-  <footer class="site-footer v4-footer">
-    <div class="v4-footer-inner">
-      <div class="v4-footer-brand">
-        <a href="#/" class="logo footer-logo">
-          <img src="/images/haggle-icon.png?v=2" alt="Haggle logo" class="logo-badge logo-badge-img" width="32" height="32" />
-          <span class="logo-text v4-logo-text">Haggle</span>
+  <!-- ================= DEEP FOREST EMERALD FOOTER ================= -->
+  <footer class="site-footer v4-footer hg-ed-footer">
+    <div class="hg-ed-footer-inner">
+      <div class="hg-ed-footer-brand">
+        <a href="#/" class="logo footer-logo hg-ed-footer-logo">
+          <img src="/images/haggle-icon.png?v=2" alt="Haggle logo" class="logo-badge logo-badge-img" width="36" height="36" />
+          <span class="hg-ed-logo-stack">
+            <span class="logo-text v4-logo-text hg-ed-wordmark">Haggle</span>
+            <span class="hg-ed-tagline">COMPARE SMARTER</span>
+          </span>
         </a>
-        <p class="v4-footer-tagline" id="footerTagline">
-          One search across 12 major Indian platforms. Compare real offers, build genuine price history, and buy at the right moment.
+        <p class="hg-ed-footer-tagline" id="footerTagline">
+          One honest search across 12 major Indian stores. Compare live offers, track real price history, and buy at the right moment.
         </p>
-        <a href="mailto:haggledeals26@gmail.com" class="v4-footer-support">haggledeals26@gmail.com</a>
+        <a href="mailto:haggledeals26@gmail.com" class="hg-ed-footer-email">haggledeals26@gmail.com</a>
       </div>
-      <div class="v4-footer-platforms">
-        <h4>CONNECTED PLATFORMS</h4>
-        <div class="v4-footer-platform-list" id="footerPlatformList">
-          <a href="#/platform/amazon" class="fp-item">Amazon</a>
-          <a href="#/platform/flipkart" class="fp-item">Flipkart</a>
-          <a href="#/platform/myntra" class="fp-item">Myntra</a>
-          <a href="#/platform/meesho" class="fp-item">Meesho</a>
-          <a href="#/platform/ajio" class="fp-item">AJIO</a>
-          <a href="#/platform/jiomart" class="fp-item">JioMart</a>
-          <a href="#/platform/shopsy" class="fp-item">Shopsy</a>
-          <a href="#/platform/snapdeal" class="fp-item">Snapdeal</a>
-          <a href="#/platform/tatacliq" class="fp-item">Tata CLiQ</a>
-          <a href="#/platform/nykaa" class="fp-item">Nykaa</a>
-          <a href="#/platform/firstcry" class="fp-item">FirstCry</a>
-          <a href="#/platform/indiamart" class="fp-item">IndiaMART</a>
-        </div>
+
+      <div class="hg-ed-footer-col">
+        <h4>Explore</h4>
+        <a href="#/">Home</a>
+        <a href="#/deals">Live Deals</a>
+        <a href="#/alerts">Price Drop Alerts</a>
+        <a href="#/wishlist">Saved Wishlist</a>
+        <a href="#/profile">Account</a>
+      </div>
+
+      <div class="hg-ed-footer-col">
+        <h4>Top Stores</h4>
+        <a href="#/platform/amazon">Amazon India</a>
+        <a href="#/platform/flipkart">Flipkart</a>
+        <a href="#/platform/myntra">Myntra</a>
+        <a href="#/platform/ajio">AJIO</a>
+        <a href="#/platform/tatacliq">Tata CLiQ</a>
+        <a href="#/platform/nykaa">Nykaa</a>
+      </div>
+
+      <div class="hg-ed-footer-col">
+        <h4>More Stores</h4>
+        <a href="#/platform/jiomart">JioMart</a>
+        <a href="#/platform/meesho">Meesho</a>
+        <a href="#/platform/shopsy">Shopsy</a>
+        <a href="#/platform/snapdeal">Snapdeal</a>
+        <a href="#/platform/firstcry">FirstCry</a>
+        <a href="#/platform/indiamart">IndiaMART</a>
+      </div>
+
+      <div class="hg-ed-footer-col hg-ed-footer-apps">
+        <h4>Get Haggle</h4>
+        <p class="hg-ed-apps-note">Compare prices faster on desktop and mobile.</p>
+        <button type="button" class="hg-store-badge-btn" data-pwa-install>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span><small>Install on any device</small><strong>Haggle Web App</strong></span>
+        </button>
+        <a href="#/extension" class="hg-store-badge-btn">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M9 12h6M12 9v6"/></svg>
+          <span><small>Chrome Companion v1.2.3</small><strong>Browser Extension</strong></span>
+        </a>
       </div>
     </div>
-    <div class="v4-footer-bottom">
-      <p>Haggle aggregates live public listings across 12 Indian platforms at search time. Prices can change on the platform — always verify the final price on the store page before buying. Haggle never invents products, prices or reviews.</p>
-      <p>We may earn a commission from links on this page at no extra cost to you.</p>
-      <p class="v4-footer-copy">© 2026 Haggle · Built for smart Indian shoppers · <button type="button" class="pwa-footer-install-link" data-pwa-install hidden>Install App</button> · <a href="#/extension">Chrome Extension</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a> · <a href="#/contact">Contact &amp; Support</a></p>
+
+    <div class="hg-ed-footer-disclaimer">
+      <p>Haggle aggregates live public listings across 12 Indian platforms at search time. Prices can change on the platform — always verify the final price on the store page before buying. We may earn a commission from links on this page at no extra cost to you.</p>
+    </div>
+
+    <div class="hg-ed-footer-bottom">
+      <span>&copy; 2026 Haggle &middot; All rights reserved.</span>
+      <div class="hg-ed-legal-links">
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+        <a href="#/contact">Contact Support</a>
+      </div>
+      <span class="hg-ed-region-tag">India &middot; INR (&#8377;)</span>
     </div>
   </footer>
 
   <!-- Application Bundle -->
-  <script type="module" src="/js/app.js"></script>
+  <script type="module" src="/js/app.js?v=3"></script>
   <!-- Progressive Web App Install & Service Worker -->
   <script type="module" src="/js/pwa.js"></script>
   <!-- Haggle Assistant Chatbot -->
-  <script type="module" src="/js/chatbot/chatbot.js?v=4"></script>
+  <script type="module" src="/js/chatbot/chatbot.js?v=5"></script>
 </body>
 </html>
