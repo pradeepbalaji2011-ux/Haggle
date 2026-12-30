@@ -13723,8 +13723,8 @@ body {
   }
   .topbar-inner.hg-ed-topbar-inner {
     flex-wrap: wrap;
-    padding: 10px 14px 12px;
-    gap: 10px;
+    padding: 10px 12px 12px;
+    gap: 10px 8px;
   }
   .topbar.hg-ed-topbar .header-search.hg-ed-search {
     display: flex !important;
@@ -13741,12 +13741,81 @@ body {
     padding: 0 !important;
     border-radius: 9999px !important;
   }
-  .hg-ed-util-btn,
+  .topbar-actions.hg-ed-actions {
+    gap: 5px;
+    flex-shrink: 0;
+  }
   .hg-ed-actions .header-auth-container {
     display: none;
   }
+  .hg-ed-util-btn {
+    position: relative;
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    min-width: 34px;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border-radius: 9999px;
+    border: 1px solid var(--border, #E5E0D5);
+    background: var(--bg-ground, #F2EFE8);
+    color: var(--text-main, #16201D);
+    flex-shrink: 0;
+  }
+  .hg-ed-util-btn:hover,
+  .hg-ed-util-btn:active {
+    border-color: var(--hg-accent, #0D3028);
+    color: var(--hg-accent-text, #0D3028);
+  }
+  .hg-ed-util-btn .hg-ed-util-icon {
+    position: static;
+    width: 18px;
+    height: 18px;
+  }
+  .hg-ed-util-btn .hg-ed-util-icon svg {
+    width: 16px;
+    height: 16px;
+  }
+  .hg-ed-util-btn .hg-ed-util-label {
+    display: none;
+  }
+  .hg-ed-util-btn .hg-ed-badge {
+    top: -4px;
+    right: -4px;
+    min-width: 16px;
+    height: 16px;
+    line-height: 16px;
+    font-size: 0.58rem;
+  }
+  .hg-ed-actions .pwa-header-btn,
+  .hg-ed-actions .theme-toggle-btn {
+    display: inline-flex !important;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    flex-shrink: 0;
+  }
+  .hg-ed-actions .pwa-header-btn[hidden] {
+    display: none !important;
+  }
+  .hg-ed-actions .pwa-header-btn svg,
+  .hg-ed-actions .theme-toggle-btn svg {
+    width: 16px;
+    height: 16px;
+  }
   .hg-ed-actions .menu-toggle-btn {
     display: inline-flex;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border-radius: 9999px;
+    flex-shrink: 0;
+  }
+  .hg-ed-actions .menu-toggle-btn svg {
+    width: 17px;
+    height: 17px;
   }
   .category-strip-inner.hg-ed-subnav-inner {
     padding: 8px 14px;
@@ -13952,8 +14021,36 @@ body {
 }
 
 @media (max-width: 480px) {
+  .hg-ed-logo {
+    gap: 7px;
+  }
+  .hg-ed-logo .logo-badge-img {
+    width: 32px;
+    height: 32px;
+  }
   .hg-ed-wordmark {
-    font-size: 1.32rem;
+    font-size: 1.2rem;
+  }
+  .hg-ed-tagline {
+    font-size: 0.48rem;
+    letter-spacing: 0.12em;
+  }
+  .topbar-actions.hg-ed-actions {
+    gap: 4px;
+  }
+  .hg-ed-util-btn,
+  .hg-ed-actions .pwa-header-btn,
+  .hg-ed-actions .theme-toggle-btn,
+  .hg-ed-actions .menu-toggle-btn {
+    min-width: 32px;
+    width: 32px;
+    height: 32px;
+  }
+  .hg-ed-util-btn .hg-ed-util-icon svg,
+  .hg-ed-actions .pwa-header-btn svg,
+  .hg-ed-actions .theme-toggle-btn svg {
+    width: 15px;
+    height: 15px;
   }
   .hg-ed-store-arrow {
     display: none;
