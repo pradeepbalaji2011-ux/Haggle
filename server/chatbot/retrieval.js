@@ -1,12 +1,12 @@
 /**
- * server/chatbot/retrieval.js — Universal Multi-Sector Product & Price History Retrieval
+ * server/chatbot/retrieval.js — Verified Catalog-First + Live Hybrid Retrieval
  *
  * Implements:
- * 1. Multi-tier retrieval across all sectors (electronics, fashion, beauty, home, groceries, etc.).
- * 2. 6-hour freshness check: retrieves from local cache/database first, falls back to live SerpApi/scraper.
- * 3. Atomic price history tracking and analytics (lowest/highest ever, average, 7/30/90-day changes,
- *    and a calculated "good time to buy" signal).
- * 4. Request queue & concurrency limiter to protect SerpApi credits.
+ * 1. Exact product lookup by productId from active pageContext when applicable.
+ * 2. Instant search across Haggle's verified catalog (453+ real products) first.
+ * 3. Live SerpApi / HTML scraper fallback with 6-hour in-memory freshness cache.
+ * 4. Atomic price history analytics (lowest/highest ever, average, 7/30/90-day changes,
+ *    and transparent buy signal).
  */
 
 import { searchShopping as htmlSearchShopping } from '../providers/html-scraper.js';
@@ -14,12 +14,13 @@ import { searchShopping as hybridSearchShopping } from '../providers/hybrid.js';
 import { filterRelevantProducts } from '../relevance.js';
 import { deduplicateProducts } from '../dedupe.js';
 import { recordPrices, getPriceHistory } from '../db.js';
+import { searchHaggleCatalog, getCatalogProductById } from './catalog-lookup.js';
 
 const FRESHNESS_LIMIT_MS = 6 * 60 * 60 * 1000; // 6 hours
 const MAX_CACHE_ENTRIES = 300;
 
-// Bounded in-memory cache with timestamps
 const retrievalCache = new Map();
+const inFlightRequests = new Map();
 
 function setCacheEntry(key, data) {
   const now = Date.now();
@@ -37,25 +38,65 @@ function setCacheEntry(key, data) {
   retrievalCache.set(key, { data, time: now });
 }
 
-// In-flight request de-duplication queue
-const inFlightRequests = new Map();
-
-function getCacheKey(query = '') {
-  return query.toLowerCase().trim().replace(/\s+/g, ' ');
+function getCacheKey(query = '', targetStore = '') {
+  const base = String(query || '').toLowerCase().trim().replace(/\s+/g, ' ');
+  return targetStore ? `${base}|${targetStore.toLowerCase()}` : base;
 }
 
 /**
- * Retrieves full live product data across all stores with 6-hour freshness guarantee
+ * Retrieves verified product data: local catalog first for instant exact answers,
+ * then 6-hour cached live search if needed.
  */
-export async function retrieveProductData(query = '', forceLive = false, useHybrid = false) {
+export async function retrieveProductData(query = '', forceLive = false, useHybrid = false, options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
+
+  // 0. Exact productId lookup (e.g. user asking about the product page they're viewing)
+  if (opts.productId && !forceLive) {
+    const exact = getCatalogProductById(opts.productId, opts.buyUrl || '');
+    if (exact) {
+      const related = searchHaggleCatalog(exact.name, {
+        limit: 5,
+        budgetMax: opts.budgetMax,
+        budgetMin: opts.budgetMin
+      }).filter(p => (p.productId || p.id) !== (exact.productId || exact.id));
+      return {
+        query: query || exact.name,
+        products: [exact, ...related.slice(0, 4)],
+        source: 'verified_catalog_exact',
+        timestamp: new Date().toISOString()
+      };
+    }
+  }
+
   if (!query || typeof query !== 'string') {
     return { query, products: [], source: 'empty', timestamp: new Date().toISOString() };
   }
 
-  const key = getCacheKey(query);
+  const key = getCacheKey(query, opts.targetStore || '');
   const now = Date.now();
 
-  // 1. Check in-memory cache if fresh
+  // 1. Instant verified catalog match (no external latency or bandwidth!)
+  if (!forceLive) {
+    const catalogMatches = searchHaggleCatalog(query, {
+      limit: 6,
+      targetStore: opts.targetStore || '',
+      budgetMin: opts.budgetMin,
+      budgetMax: opts.budgetMax,
+      preferDiscount: Boolean(opts.preferDiscount),
+      preferCheapest: Boolean(opts.preferCheapest)
+    });
+
+    if (catalogMatches.length > 0 && !opts.requireLive) {
+      return {
+        query,
+        products: catalogMatches,
+        source: 'verified_catalog',
+        timestamp: new Date().toISOString()
+      };
+    }
+  }
+
+  // 2. Check in-memory live cache if fresh
   if (!forceLive && retrievalCache.has(key)) {
     const cached = retrievalCache.get(key);
     if (now - cached.time < FRESHNESS_LIMIT_MS) {
@@ -63,24 +104,21 @@ export async function retrieveProductData(query = '', forceLive = false, useHybr
     }
   }
 
-  // 3. De-duplicate concurrent live requests (queue/promise reuse)
+  // 3. De-duplicate concurrent live requests
   if (inFlightRequests.has(key)) {
     return inFlightRequests.get(key);
   }
 
   const livePromise = (async () => {
     try {
-      // Live search via hybrid (user chat) or html-scraper (background scheduler)
       const searchFn = useHybrid ? hybridSearchShopping : htmlSearchShopping;
       const raw = await searchFn(query);
       const rawProducts = raw.products || [];
 
-      // Relevance filter and deduplicate
       const relevant = filterRelevantProducts(rawProducts, query);
       const deduplicated = deduplicateProducts(relevant.length > 0 ? relevant : rawProducts);
 
       if (deduplicated.length > 0) {
-        // Record all live prices into price_history.json
         recordPrices(deduplicated).catch(err => console.warn('[retrieval] Record prices failed:', err.message));
 
         const result = {
@@ -122,7 +160,7 @@ export async function analyzePriceHistory(productName, currentPrice = null) {
     return {
       hasHistory: false,
       productName,
-      message: `I've only started tracking ${productName} today. Real historical movements will record over time.`
+      message: `Haggle has just started tracking ${productName}. Real historical points record automatically over time.`
     };
   }
 
@@ -135,7 +173,6 @@ export async function analyzePriceHistory(productName, currentPrice = null) {
   const highestEver = Math.max(...prices);
   const averagePrice = Math.round(prices.reduce((a, b) => a + b, 0) / prices.length);
 
-  // Chronological sort
   records.sort((a, b) => new Date(a.recorded_at) - new Date(b.recorded_at));
   const firstTracked = records[0].recorded_at;
   const daysTracked = Math.max(1, Math.round((Date.now() - new Date(firstTracked).getTime()) / (1000 * 3600 * 24)));
@@ -143,7 +180,6 @@ export async function analyzePriceHistory(productName, currentPrice = null) {
   const activePrice = currentPrice || prices[prices.length - 1];
   const currentVsAvgPct = Math.round(((activePrice - averagePrice) / averagePrice) * 100);
 
-  // Time-window price movements
   const now = Date.now();
   const getChangeSince = (days) => {
     const targetDate = now - days * 24 * 3600 * 1000;
@@ -158,19 +194,18 @@ export async function analyzePriceHistory(productName, currentPrice = null) {
   const change30d = getChangeSince(30);
   const change90d = getChangeSince(90);
 
-  // Good time to buy signal
   let buySignal = 'GOOD_TIME';
-  let buyReason = 'Price is around the fair market average.';
+  let buyReason = 'Price is close to the observed average.';
 
   if (activePrice <= lowestEver || activePrice <= Math.round(lowestEver * 1.03)) {
     buySignal = 'GREAT_TIME';
-    buyReason = `Current price (₹${activePrice.toLocaleString('en-IN')}) is at or within 3% of the lowest price ever recorded (₹${lowestEver.toLocaleString('en-IN')}).`;
+    buyReason = `Current price (₹${activePrice.toLocaleString('en-IN')}) is at or within 3% of the lowest recorded price (₹${lowestEver.toLocaleString('en-IN')}).`;
   } else if (activePrice < averagePrice) {
     buySignal = 'GOOD_TIME';
-    buyReason = `Current price is ${Math.abs(currentVsAvgPct)}% below the historical average of ₹${averagePrice.toLocaleString('en-IN')}.`;
+    buyReason = `Current price is ${Math.abs(currentVsAvgPct)}% below the observed average of ₹${averagePrice.toLocaleString('en-IN')}.`;
   } else if (activePrice >= highestEver || activePrice >= Math.round(highestEver * 0.97)) {
     buySignal = 'WAIT';
-    buyReason = `Price is currently near its highest recorded point (₹${highestEver.toLocaleString('en-IN')}). Historical data suggests frequent drops.`;
+    buyReason = `Price is near its highest recorded point (₹${highestEver.toLocaleString('en-IN')}). Setting a price drop alert may help you save.`;
   }
 
   return {
@@ -188,7 +223,7 @@ export async function analyzePriceHistory(productName, currentPrice = null) {
     change90d,
     buySignal,
     buyReason,
-    recentPoints: records.slice(-8).map(r => ({
+    recentPoints: records.slice(-10).map(r => ({
       date: new Date(r.recorded_at).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }),
       price: r.price,
       store: r.store

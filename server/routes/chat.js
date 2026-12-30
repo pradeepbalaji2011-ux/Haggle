@@ -2,30 +2,29 @@
  * server/routes/chat.js — Haggle Assistant Chat API (Verified Real Data Pipeline)
  *
  * Implements:
- * 1. Multi-tier intent + entity extraction (NLU with conversation history context)
- * 2. 6-hour freshness verified data retrieval across all sectors (no guessing)
- * 3. Price history analytics (lowest, highest, average, trends, buy signals)
- * 4. Anti-hallucination Numerical Verification Gatekeeper with deterministic fallback
- * 5. SSE streaming of verified tokens + rich payload (cards, mini SVG chart, chips, spoken text)
+ * 1. Multi-tier intent + entity extraction with active pageContext awareness
+ * 2. Comprehensive Haggle knowledge base & live catalog overview / platform browse
+ * 3. Verified catalog-first product & spec retrieval (plus 6h cached live fallback)
+ * 4. Anti-hallucination verification gatekeeper
+ * 5. SSE streaming with rich structured payload (cards, specTable, verdict, miniChart, actionLinks, chips)
  */
 
 import express from 'express';
 import { extractIntentAndEntities } from '../chatbot/nlu.js';
 import { retrieveProductData, analyzePriceHistory } from '../chatbot/retrieval.js';
 import { generateVerifiedResponse } from '../chatbot/generator.js';
-import { getTrendingContext } from '../chatbot/trending-updater.js';
+import { getCatalogOverview, lookupPlatformCatalog } from '../chatbot/catalog-lookup.js';
+import { getCatalogStats } from '../catalog.js';
 import { getFeaturedProducts } from '../featured.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-
 import { resolveDataDir } from '../data-dir.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 const router = express.Router();
 
-// Load config with safe defaults
 let config = {
   ollama: { baseUrl: 'http://localhost:11434', model: 'llama3.2:3b', timeoutMs: 12000, contextMessages: 10 },
   rateLimit: { maxMessageLength: 500, requestsPerMinutePerIp: 30 }
@@ -38,9 +37,9 @@ try {
   }
 } catch { /* use defaults */ }
 
-// In-memory rate limiter
 const rateLimitMap = new Map();
 const MAX_RATE_ENTRIES = 2000;
+
 function sanitizeOllamaUrl(raw) {
   const fallback = 'http://localhost:11434';
   if (typeof raw !== 'string') return fallback;
@@ -53,6 +52,21 @@ function sanitizeOllamaUrl(raw) {
   } catch {
     return fallback;
   }
+}
+
+function sanitizePageContext(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const clean = (v, max = 180) => (typeof v === 'string' ? v.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, max) : '');
+  const ctx = {
+    route: clean(raw.route, 80),
+    productId: clean(raw.productId, 140),
+    productTitle: clean(raw.productTitle, 220),
+    platformId: clean(raw.platformId, 40),
+    brand: clean(raw.brand, 80),
+    store: clean(raw.store, 60),
+    price: Number.isFinite(Number(raw.price)) && Number(raw.price) > 0 ? Number(raw.price) : null
+  };
+  return (ctx.productId || ctx.productTitle || ctx.platformId || ctx.route) ? ctx : null;
 }
 
 function checkRateLimit(ip) {
@@ -84,13 +98,11 @@ if (rateLimitCleanup.unref) rateLimitCleanup.unref();
 
 router.post('/', async (req, res) => {
   const ip = req.ip || req.connection?.remoteAddress || 'unknown';
-
   if (!checkRateLimit(ip)) {
     return res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
   }
 
-  const { messages = [], stream = true } = req.body || {};
-
+  const { messages = [], stream = true, pageContext: rawPageCtx = null } = req.body || {};
   if (!Array.isArray(messages)) {
     return res.status(400).json({ error: 'messages must be an array' });
   }
@@ -106,6 +118,7 @@ router.post('/', async (req, res) => {
     return res.status(400).json({ error: 'Message too long (max 500 characters)' });
   }
 
+  const pageContext = sanitizePageContext(rawPageCtx);
   const safeHistory = messages
     .slice(0, -1)
     .slice(-20)
@@ -118,55 +131,95 @@ router.post('/', async (req, res) => {
   const ollamaBase = sanitizeOllamaUrl(process.env.OLLAMA_URL || config.ollama?.baseUrl || 'http://localhost:11434');
   const ollamaModel = process.env.OLLAMA_MODEL || config.ollama?.model || 'llama3.2:3b';
 
-  // 1. NLU: Extract Intent and Entities with conversation history
-  const parsed = await extractIntentAndEntities(
-    userQuery,
-    safeHistory,
-    ollamaBase,
-    ollamaModel
-  );
-
+  // 1. NLU with pageContext + history
+  const parsed = await extractIntentAndEntities(userQuery, safeHistory, ollamaBase, ollamaModel, pageContext);
   const intent = parsed.intent;
   const entity = parsed.entity || {};
   const productName = entity.productName;
 
-  // 2. Data Retrieval: Fetch real product data
+  // 2. Gather real verified data
+  const catalogStats = getCatalogStats();
   let retrievedData = { query: userQuery, products: [], source: 'none' };
   let historyStats = null;
+  let extras = {
+    faqTopic: parsed.faqTopic || null,
+    catalogStats,
+    catalogOverview: null,
+    platformInfo: null
+  };
 
-  if (intent === 'trending') {
-    // Trending query: inject trending drops, or fall back to live featured products
+  if (intent === 'catalog_overview') {
+    extras.catalogOverview = getCatalogOverview();
+  } else if (intent === 'platform_catalog' && (entity.targetStore || pageContext?.platformId)) {
+    const sortMode = /cheapest|lowest/i.test(userQuery)
+      ? 'price_asc'
+      : (/discount|deal/i.test(userQuery) ? 'discount_desc' : (/rating|top/i.test(userQuery) ? 'rating_desc' : 'featured'));
+    extras.platformInfo = lookupPlatformCatalog(entity.targetStore || pageContext.platformId, {
+      budgetMin: entity.budgetMin,
+      budgetMax: entity.budgetMax,
+      sort: sortMode,
+      limit: 5
+    });
+  } else if (intent === 'trending') {
     try {
       const trendingRaw = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'trending.json'), 'utf8'));
-      const drops = (trendingRaw.biggestDrops || []).slice(0, 3);
+      const drops = (trendingRaw.biggestDrops || []).slice(0, 4);
       if (drops.length > 0) {
         retrievedData = {
           query: 'trending',
           products: drops.map(d => ({
+            id: d.productId || d.id || d.name,
+            productId: d.productId || d.id || d.name,
             name: d.name,
             price: d.price,
             store: d.store,
+            image: d.image || '',
             originalPrice: d.oldPrice,
-            discountPercent: d.dropPercent
+            discountPercent: d.dropPercent,
+            buyUrl: d.buyUrl || ''
           })),
           source: 'trending_db'
         };
-      } else {
-        const feat = await getFeaturedProducts();
-        if (Array.isArray(feat?.products) && feat.products.length > 0) {
-          retrievedData = {
-            query: 'trending',
-            products: feat.products.slice(0, 4),
-            source: 'featured_live'
-          };
-        }
       }
-    } catch {}
-  } else if (productName) {
-    // Product query: fetch primary product via hybrid provider (6h cached)
-    retrievedData = await retrieveProductData(productName, false, true);
+    } catch { /* fall through */ }
 
-    // If second product present in comparison query, fetch and combine
+    if (retrievedData.products.length === 0) {
+      const overview = getCatalogOverview();
+      if (overview.topDeals.length > 0) {
+        retrievedData = { query: 'trending', products: overview.topDeals.slice(0, 4), source: 'verified_catalog' };
+      } else {
+        try {
+          const feat = await getFeaturedProducts();
+          if (Array.isArray(feat?.products) && feat.products.length > 0) {
+            retrievedData = { query: 'trending', products: feat.products.slice(0, 4), source: 'featured_live' };
+          }
+        } catch { /* leave empty */ }
+      }
+    }
+  } else if (['haggle_faq', 'greeting', 'thanks', 'goodbye', 'general_help'].includes(intent)) {
+    // Pure knowledge response — no product retrieval needed
+  } else if (intent === 'best_deal' && !productName) {
+    const overview = getCatalogOverview();
+    let candidates = overview.topDeals.length > 0 ? overview.topDeals : overview.lowestPriced;
+    if (entity.budgetMax) {
+      const filtered = candidates.filter(p => p.price <= entity.budgetMax);
+      if (filtered.length > 0) candidates = filtered;
+    }
+    retrievedData = { query: userQuery, products: candidates.slice(0, 5), source: 'verified_catalog' };
+  } else if (productName || pageContext?.productId) {
+    const matchesPageProduct = Boolean(
+      pageContext?.productId &&
+      (!productName || (pageContext.productTitle && productName.toLowerCase() === pageContext.productTitle.toLowerCase()))
+    );
+    retrievedData = await retrieveProductData(productName || pageContext?.productTitle || userQuery, false, true, {
+      productId: matchesPageProduct ? pageContext.productId : '',
+      targetStore: entity.targetStore || '',
+      budgetMin: entity.budgetMin,
+      budgetMax: entity.budgetMax,
+      preferDiscount: intent === 'offers_discounts' || intent === 'best_deal',
+      preferCheapest: /cheapest|lowest/i.test(userQuery)
+    });
+
     if (entity.secondProduct && intent === 'compare_products') {
       const p2Data = await retrieveProductData(entity.secondProduct, false, true);
       if (p2Data.products && p2Data.products.length > 0) {
@@ -177,25 +230,27 @@ router.post('/', async (req, res) => {
       }
     }
 
-    // If intent requires historical data or price trend
-    if (['price_history', 'price_drop_trend', 'should_i_buy', 'best_deal'].includes(intent)) {
+    if (['price_history', 'price_drop_trend', 'should_i_buy', 'best_deal', 'product_summary'].includes(intent)) {
       const activePrice = retrievedData.products[0]?.price || null;
-      historyStats = await analyzePriceHistory(productName, activePrice);
+      const historyName = retrievedData.products[0]?.name || productName;
+      historyStats = await analyzePriceHistory(historyName, activePrice);
     }
-  } else if (['category_browsing', 'best_deal', 'alternatives'].includes(intent)) {
-    // Browsing or recommendation query without exact product (e.g. "running shoes", "phones under 20000")
-    retrievedData = await retrieveProductData(userQuery, false, true);
+  } else if (['category_browsing', 'alternatives'].includes(intent)) {
+    retrievedData = await retrieveProductData(userQuery, false, true, {
+      targetStore: entity.targetStore || '',
+      budgetMin: entity.budgetMin,
+      budgetMax: entity.budgetMax,
+      preferCheapest: /cheapest|lowest/i.test(userQuery)
+    });
   }
 
-  // Filter by budget if specified
+  // Apply budget filter strictly when matched
   if (entity.budgetMax && retrievedData.products.length > 0) {
     const underBudget = retrievedData.products.filter(p => p.price <= entity.budgetMax);
-    if (underBudget.length > 0) {
-      retrievedData.products = underBudget;
-    }
+    if (underBudget.length > 0) retrievedData.products = underBudget;
   }
 
-  // 3. Generate Verified Anti-Hallucination Response
+  // 3. Generate verified response
   const generated = await generateVerifiedResponse({
     userMessage: userQuery,
     intent,
@@ -203,6 +258,7 @@ router.post('/', async (req, res) => {
     retrievedData,
     historyStats,
     history: safeHistory,
+    extras,
     ollamaConfig: {
       baseUrl: ollamaBase,
       model: ollamaModel,
@@ -212,22 +268,24 @@ router.post('/', async (req, res) => {
 
   const chatMode = generated.source === 'ollama_verified' ? 'ollama' : 'intent-fallback';
 
-  // Non-streaming response support
   if (!stream) {
     return res.json({
       role: 'assistant',
       content: generated.text,
       spokenSummary: generated.spokenSummary,
-      cards: generated.cards,
-      miniChart: generated.miniChart,
-      chips: generated.chips,
+      cards: generated.cards || [],
+      specTable: generated.specTable || [],
+      actionLinks: generated.actionLinks || [],
+      verdict: generated.verdict || null,
+      miniChart: generated.miniChart || null,
+      chips: generated.chips || [],
       source: generated.source,
       mode: chatMode,
       intent
     });
   }
 
-  // 4. SSE Streaming Delivery
+  // 4. SSE streaming delivery
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
@@ -239,26 +297,27 @@ router.post('/', async (req, res) => {
     if (!res.writableEnded) clientClosed = true;
   });
 
-  // Stream text word-by-word for natural reading pace
   const words = (generated.text || '').split(' ');
   for (let i = 0; i < words.length; i++) {
     if (clientClosed || res.writableEnded) return;
     const token = (i === 0 ? '' : ' ') + words[i];
     res.write(`data: ${JSON.stringify({ token })}\n\n`);
-    // Micro delay to emulate live token typing
-    if (words.length < 150) {
-      await new Promise(r => setTimeout(r, 12));
+    if (words.length < 180) {
+      await new Promise(r => setTimeout(r, 8));
     }
   }
 
   if (clientClosed || res.writableEnded) return;
 
-  // Stream final event with rich payload
   res.write(`data: ${JSON.stringify({
     done: true,
     source: generated.source,
     mode: chatMode,
+    intent,
     cards: generated.cards || [],
+    specTable: generated.specTable || [],
+    actionLinks: generated.actionLinks || [],
+    verdict: generated.verdict || null,
     miniChart: generated.miniChart || null,
     chips: generated.chips || [],
     spokenSummary: generated.spokenSummary || ''
@@ -267,7 +326,6 @@ router.post('/', async (req, res) => {
   res.end();
 });
 
-// Ollama & Assistant Health Check
 router.get('/status', async (req, res) => {
   let timeoutId;
   try {
@@ -282,7 +340,7 @@ router.get('/status', async (req, res) => {
       ollamaOnline: true,
       models,
       configuredModel: config.ollama.model,
-      engine: 'verified_anti_hallucination_v2'
+      engine: 'verified_catalog_knowledge_v3'
     });
   } catch {
     res.json({
@@ -290,8 +348,8 @@ router.get('/status', async (req, res) => {
       ollamaOnline: false,
       models: [],
       configuredModel: config.ollama.model,
-      fallback: 'deterministic_verified_catalog',
-      engine: 'verified_anti_hallucination_v2'
+      fallback: 'verified_catalog_knowledge_v3',
+      engine: 'verified_catalog_knowledge_v3'
     });
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
