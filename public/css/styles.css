@@ -11224,6 +11224,68 @@ h1, h2, h3, h4 {
   .pdp-bc-current {
     max-width: 240px;
   }
+
+  /* Flatten 2-column wrappers on mobile to enforce exact reading & action order:
+     Image → Thumbs → Title/Price/Buy → Price Drop Alert → Compare Prices →
+     Check Availability → Product Details & Specs → Quick Answers (Q&A) →
+     Price Assessment → Price History */
+  .pdp-upgraded .pdp-main-grid {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+  }
+
+  .pdp-upgraded .pdp-left-col,
+  .pdp-upgraded .pdp-content-col {
+    display: contents;
+  }
+
+  .pdp-upgraded .pdp-image-frame {
+    order: 1;
+    aspect-ratio: auto;
+    height: min(300px, 72vw);
+    padding: 14px;
+  }
+
+  .pdp-upgraded .gallery-thumbs-row {
+    order: 2;
+    margin-top: -4px;
+  }
+
+  .pdp-upgraded .pdp-header-block {
+    order: 3;
+    padding: 4px 0 14px;
+  }
+
+  .pdp-upgraded .compact-alert-card {
+    order: 4;
+    margin-top: 0;
+  }
+
+  .pdp-upgraded .store-comparison-section {
+    order: 5;
+  }
+
+  .pdp-upgraded .pdp-availability-card {
+    order: 6;
+  }
+
+  .pdp-upgraded .pdp-specs-card {
+    order: 7;
+  }
+
+  .pdp-upgraded .pdp-faq-card {
+    order: 8;
+  }
+
+  .pdp-upgraded .pdp-deal-card {
+    order: 9;
+  }
+
+  .pdp-upgraded .pdp-history-card {
+    order: 10;
+  }
 }
 
 @media (max-width: 640px) {

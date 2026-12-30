@@ -117,7 +117,7 @@ class HaggleAssistant {
       const link = document.createElement('link');
       link.id = 'chatbot-css';
       link.rel = 'stylesheet';
-      link.href = '/css/chatbot.css?v=4';
+      link.href = '/css/chatbot.css?v=5';
       document.head.appendChild(link);
     }
 
