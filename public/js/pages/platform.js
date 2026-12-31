@@ -181,10 +181,10 @@ export async function renderPlatformPage(container, platformId, query = '') {
       ).join('');
       gridContainer.innerHTML = `
         <div class="search-empty-box" style="grid-column: 1 / -1;">
-          <h3>${escapeHtml(meta.name)} restricts direct server lookups right now</h3>
+          <h3>Live catalog sync pending for ${escapeHtml(meta.name)}</h3>
           <p>${cleanQuery
-            ? `We could not fetch live matches for “${escapeHtml(cleanQuery)}” from ${escapeHtml(meta.name)}.`
-            : `${escapeHtml(meta.name)} blocks automated server requests (CAPTCHA/bot protection), so there are no cached listings stored yet.`} You can compare the same categories across other connected stores right now, visit ${escapeHtml(meta.name)} directly, or browse it with the Haggle Extension to sync real prices from your browser.</p>
+            ? `We couldn’t fetch live matches for “${escapeHtml(cleanQuery)}” directly from ${escapeHtml(meta.name)} right now.`
+            : `${escapeHtml(meta.name)} currently limits automated server requests until live search sync is active.`} You can compare the same categories across other connected stores right now, visit ${escapeHtml(meta.name)} directly, or browse it with the Haggle Extension to sync real prices from your browser.</p>
           <div class="platform-empty-actions">
             ${cleanQuery
               ? `<a href="#/search/${encodeURIComponent(cleanQuery)}" class="back-home-btn">Compare “${escapeHtml(cleanQuery)}” across all stores</a>`

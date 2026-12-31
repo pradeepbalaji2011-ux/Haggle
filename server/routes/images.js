@@ -78,6 +78,9 @@ const DIRECT_REDIRECT_CDN_SUFFIXES = [
   'poorvika.com',
   'poorvikamobile.com',
   'sangeethamobiles.com',
+  'openfoodfacts.org',
+  'openfoodfacts.net',
+  'wikimedia.org',
   'gstatic.com',
   'googleusercontent.com'
 ];

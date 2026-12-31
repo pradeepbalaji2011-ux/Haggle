@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import http from 'node:http';
+
+import { NEW_STORE_SCRAPERS } from '../server/providers/new-stores.js';
+import groceryRouter, { GROCERY_STORES, GROCERY_CATEGORIES, matchGroceryStore } from '../server/routes/grocery.js';
+
+function startTestServer(router, mountPath) {
+  return new Promise((resolve) => {
+    const app = express();
+    app.use(express.json());
+    app.use(mountPath, router);
+    const server = http.createServer(app);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({ server, baseUrl: `http://127.0.0.1:${addr.port}` });
+    });
+  });
+}
+
+test('NEW_STORE_SCRAPERS exports all 5 live zero-quota scrapers', () => {
+  const keys = Object.keys(NEW_STORE_SCRAPERS).sort();
+  assert.deepEqual(keys, ['paiinternational', 'poorvika', 'snapmint', 'vijaysales', 'vivo']);
+  for (const k of keys) {
+    assert.equal(typeof NEW_STORE_SCRAPERS[k], 'function');
+  }
+});
+
+test('GROCERY_STORES is strictly limited to zepto, blinkit, and instamart', () => {
+  const ids = GROCERY_STORES.map(s => s.id).sort();
+  assert.deepEqual(ids, ['blinkit', 'instamart', 'zepto']);
+  assert.ok(GROCERY_CATEGORIES.length >= 10, 'Expected at least 10 grocery categories');
+});
+
+test('matchGroceryStore matches only Zepto, Blinkit, and Swiggy Instamart', () => {
+  assert.equal(matchGroceryStore('https://www.zeptonow.com/pn/amul-milk/pvid/123')?.id, 'zepto');
+  assert.equal(matchGroceryStore('https://blinkit.com/prn/amul-taaza/prid/19512')?.id, 'blinkit');
+  assert.equal(matchGroceryStore('https://www.swiggy.com/instamart/item/12345')?.id, 'instamart');
+  assert.equal(matchGroceryStore('https://www.swiggy.com/restaurants/burger-king'), null);
+  assert.equal(matchGroceryStore('https://www.bigbasket.com/pd/12345/amul-milk/'), null);
+  assert.equal(matchGroceryStore('https://www.amazon.in/dp/B09G9BL5CP'), null);
+  assert.equal(matchGroceryStore('https://www.flipkart.com/milk/p/itm123'), null);
+});
+
+test('/api/grocery endpoints return strictly 3 stores, honest non-fabricated prices, and reject unauthenticated ingest', async () => {
+  const { server, baseUrl } = await startTestServer(groceryRouter, '/api/grocery');
+  try {
+    const metaRes = await fetch(`${baseUrl}/api/grocery/meta`);
+    assert.equal(metaRes.status, 200);
+    const meta = await metaRes.json();
+    assert.deepEqual(meta.stores.map(s => s.id).sort(), ['blinkit', 'instamart', 'zepto']);
+    assert.ok(Array.isArray(meta.categories) && meta.categories.length >= 10);
+
+    const searchRes = await fetch(`${baseUrl}/api/grocery/search?category=dairy-bread-eggs`);
+    assert.equal(searchRes.status, 200);
+    const data = await searchRes.json();
+    assert.deepEqual(data.stores.map(s => s.id).sort(), ['blinkit', 'instamart', 'zepto']);
+    assert.ok(data.items.length > 0);
+    for (const item of data.items) {
+      if (!item.hasLivePrice) {
+        for (const sid of ['zepto', 'blinkit', 'instamart']) {
+          assert.equal(item.prices[sid].price, null);
+          assert.equal(item.prices[sid].directSearchOnly, true);
+          assert.ok(item.prices[sid].buyUrl.startsWith('https://'));
+        }
+      }
+    }
+
+    const filteredRes = await fetch(`${baseUrl}/api/grocery/search?q=milk&store=zepto`);
+    assert.equal(filteredRes.status, 200);
+    const filtered = await filteredRes.json();
+    assert.deepEqual(filtered.stores.map(s => s.id), ['zepto']);
+
+    const detailRes = await fetch(`${baseUrl}/api/grocery/item/dir-amul-taaza-toned-milk?name=Amul%20Taaza%20Toned%20Milk&unit=500%20ml&category=dairy-bread-eggs`);
+    assert.equal(detailRes.status, 200);
+    const detail = await detailRes.json();
+    assert.equal(detail.name, 'Amul Taaza Toned Milk');
+    assert.deepEqual(detail.stores.map(s => s.storeId).sort(), ['blinkit', 'instamart', 'zepto']);
+    assert.ok(Array.isArray(detail.priceHistory));
+    assert.ok(Array.isArray(detail.related) && detail.related.length > 0);
+    assert.ok(typeof detail.image === 'string' || detail.image === null);
+
+    const ingestRes = await fetch(`${baseUrl}/api/grocery/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: [{ storeId: 'zepto', name: 'Milk', price: 30 }] })
+    });
+    assert.ok([401, 403, 503].includes(ingestRes.status), `Expected unauth ingest rejection, got ${ingestRes.status}`);
+  } finally {
+    await new Promise((res) => server.close(res));
+  }
+});
+
+test('product.js "Check availability on other stores" lists strictly original 12 + Vijay Sales + BigBasket and uses real Vijay Sales search-listing URL', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('../public/js/pages/product.js', import.meta.url), 'utf8');
+  assert.ok(src.includes("vijaysales: (q) => `https://www.vijaysales.com/search-listing?q=${encodeURIComponent(q)}`"));
+  assert.ok(src.includes("bigbasket: (q) => `https://www.bigbasket.com/ps/?q=${encodeURIComponent(q)}`"));
+
+  const blockMatch = src.match(/const TOP_12_PLATFORMS = \[([\s\S]*?)\];/);
+  assert.ok(blockMatch, 'TOP_12_PLATFORMS array must exist');
+  const ids = [...blockMatch[1].matchAll(/id:\s*'([^']+)'/g)].map(m => m[1]);
+  assert.deepEqual(ids, [
+    'amazon', 'flipkart', 'meesho', 'shopsy', 'indiamart', 'myntra',
+    'ajio', 'nykaa', 'tatacliq', 'jiomart', 'firstcry', 'snapdeal',
+    'vijaysales', 'bigbasket'
+  ]);
+  for (const excluded of ['vivo', 'snapmint', 'paiinternational', 'poorvika', 'sangeetha']) {
+    assert.ok(!ids.includes(excluded), `${excluded} must NOT be in Check availability on other stores`);
+  }
+});

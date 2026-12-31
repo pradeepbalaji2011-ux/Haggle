@@ -346,10 +346,39 @@ export async function fetchExtensionStatus() {
   return cachedGet('/api/extension/status', 30 * 1000);
 }
 
+/**
+ * Quick-commerce Grocery Compare metadata & search (strictly Zepto, Blinkit, Swiggy Instamart)
+ */
+export async function fetchGroceryMeta() {
+  return cachedGet('/api/grocery/meta', 5 * 60 * 1000);
+}
+
+export async function searchGrocery({ q = '', category = '', store = 'all', pincode = '560102' } = {}) {
+  const qs = new URLSearchParams();
+  if (q) qs.set('q', q);
+  if (category) qs.set('category', category);
+  if (store && store !== 'all') qs.set('store', store);
+  if (pincode) qs.set('pincode', pincode);
+  return request(`/api/grocery/search?${qs.toString()}`, { timeoutMs: 18000, retries: 1 });
+}
+
+export async function fetchGroceryItemDetail(id, { name = '', unit = '', category = '', query = '', pincode = '560102' } = {}) {
+  const qs = new URLSearchParams();
+  if (name) qs.set('name', name);
+  if (unit) qs.set('unit', unit);
+  if (category) qs.set('category', category);
+  if (query) qs.set('query', query);
+  if (pincode) qs.set('pincode', pincode);
+  return request(`/api/grocery/item/${encodeURIComponent(id)}?${qs.toString()}`, { timeoutMs: 18000, retries: 1 });
+}
+
 const AFFILIATE_GO_HOSTS = [
   'amazon.in', 'flipkart.com', 'meesho.com', 'shopsy.in', 'indiamart.com',
   'myntra.com', 'ajio.com', 'nykaa.com', 'nykaaman.com', 'tatacliq.com',
-  'jiomart.com', 'firstcry.com', 'snapdeal.com'
+  'jiomart.com', 'firstcry.com', 'snapdeal.com',
+  'vijaysales.com', 'bigbasket.com', 'vivo.com', 'shop.vivo.com',
+  'snapmint.com', 'paiinternational.in', 'poorvika.com', 'poorvikamobile.com',
+  'sangeethamobiles.com'
 ];
 
 /**

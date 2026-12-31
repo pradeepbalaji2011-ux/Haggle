@@ -65,7 +65,7 @@ const PLATFORM_SEARCH_URLS = {
   jiomart: (q) => `https://www.jiomart.com/search/${encodeURIComponent(q)}`,
   firstcry: (q) => `https://www.firstcry.com/search?q=${encodeURIComponent(q)}`,
   snapdeal: (q) => `https://www.snapdeal.com/search?keyword=${encodeURIComponent(q)}`,
-  vijaysales: (q) => `https://www.vijaysales.com/search/${encodeURIComponent(q)}`,
+  vijaysales: (q) => `https://www.vijaysales.com/search-listing?q=${encodeURIComponent(q)}`,
   bigbasket: (q) => `https://www.bigbasket.com/ps/?q=${encodeURIComponent(q)}`,
   vivo: (q) => `https://shop.vivo.com/in/search?keyword=${encodeURIComponent(q)}`,
   snapmint: (q) => `https://snapmint.com/search?q=${encodeURIComponent(q)}`,
@@ -74,6 +74,7 @@ const PLATFORM_SEARCH_URLS = {
   sangeetha: (q) => `https://www.sangeethamobiles.com/search?q=${encodeURIComponent(q)}`
 };
 
+// "Check availability on other stores": strictly the original 12 platforms + Vijay Sales & BigBasket
 const TOP_12_PLATFORMS = [
   { id: 'amazon', name: 'Amazon India', badgeColor: '#FF9900' },
   { id: 'flipkart', name: 'Flipkart', badgeColor: '#2874F0' },
@@ -88,12 +89,7 @@ const TOP_12_PLATFORMS = [
   { id: 'firstcry', name: 'FirstCry', badgeColor: '#FF6F61' },
   { id: 'snapdeal', name: 'Snapdeal', badgeColor: '#E40046' },
   { id: 'vijaysales', name: 'Vijay Sales', badgeColor: '#E11D48' },
-  { id: 'bigbasket', name: 'BigBasket', badgeColor: '#689F38' },
-  { id: 'vivo', name: 'Vivo', badgeColor: '#415FFF' },
-  { id: 'snapmint', name: 'Snapmint', badgeColor: '#16A34A' },
-  { id: 'paiinternational', name: 'Pai International', badgeColor: '#DC2626' },
-  { id: 'poorvika', name: 'Poorvika Mobiles', badgeColor: '#EA580C' },
-  { id: 'sangeetha', name: 'Sangeetha Mobiles', badgeColor: '#0F172A' }
+  { id: 'bigbasket', name: 'BigBasket', badgeColor: '#689F38' }
 ];
 
 function isGoogleUrl(urlStr) {

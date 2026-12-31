@@ -12,6 +12,7 @@
 
 import * as serpapi from './serpapi.js';
 import * as htmlScraper from './html-scraper.js';
+import { NEW_STORE_SCRAPERS } from './new-stores.js';
 import { filterRelevantProducts } from '../relevance.js';
 import { TOP_PLATFORMS, TOTAL_PLATFORMS } from '../platforms.js';
 
@@ -322,7 +323,8 @@ const PLATFORM_SCRAPERS = {
   meesho: htmlScraper.scrapeMeesho,
   tatacliq: htmlScraper.scrapeTataCLiQ,
   snapdeal: htmlScraper.scrapeSnapdeal,
-  firstcry: htmlScraper.scrapeFirstCry
+  firstcry: htmlScraper.scrapeFirstCry,
+  ...NEW_STORE_SCRAPERS
 };
 
 const PLATFORM_LIVE_DEFAULT_QUERIES = {
@@ -337,7 +339,14 @@ const PLATFORM_LIVE_DEFAULT_QUERIES = {
   tatacliq: 'headphones',
   jiomart: 'smartphone',
   firstcry: 'baby toys',
-  snapdeal: 'smartwatch'
+  snapdeal: 'smartwatch',
+  vijaysales: 'smartphone',
+  bigbasket: 'milk',
+  vivo: 'vivo',
+  snapmint: 'smartphone',
+  paiinternational: 'smartphone',
+  poorvika: '5G mobile phone',
+  sangeetha: 'smartphone'
 };
 
 function canonicalProductKey(item) {

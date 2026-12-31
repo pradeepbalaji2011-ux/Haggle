@@ -14,7 +14,7 @@
 import { AuthState } from './auth.js';
 import { renderHomePage } from './pages/home.js?v=5';
 import { renderSearchPage } from './pages/search.js?v=3';
-import { renderProductPage } from './pages/product.js?v=5';
+import { renderProductPage } from './pages/product.js?v=6';
 import { renderProfilePage } from './pages/profile.js?v=2';
 import { prefetchProductDetail } from './api.js';
 
@@ -82,6 +82,7 @@ export async function router() {
     const p = window.location.pathname.replace(/\/+$/, '');
     if (
       p === '/deals' ||
+      p === '/grocery' ||
       p === '/extension' ||
       p === '/contact' ||
       p === '/wishlist' ||
@@ -159,7 +160,7 @@ export async function router() {
       description: `Browse verified product listings and real-time prices from ${storeName} alongside other top Indian retailers on Haggle.`,
       path: `/platform/${encodeURIComponent(platformId)}`
     });
-    const { renderPlatformPage } = await import('./pages/platform.js?v=2');
+    const { renderPlatformPage } = await import('./pages/platform.js?v=3');
     await renderPlatformPage(appRoot, platformId, platformQuery);
     return;
   }
@@ -256,8 +257,55 @@ export async function router() {
       description: 'Discover verified cross-store savings and observed price drops across Amazon, Flipkart, Myntra, AJIO and more.',
       path: '/deals'
     });
-    const { renderDealsPage } = await import('./pages/deals.js?v=2');
+    const { renderDealsPage } = await import('./pages/deals.js?v=3');
     await renderDealsPage(appRoot);
+    return;
+  }
+
+  // Route 6a: Grocery Product Detail & Comparison — #/grocery/item/<id>[?name=...&unit=...&category=...&query=...]
+  if (cleanHash.startsWith('grocery/item/')) {
+    setHeaderSearch('');
+    const rest = cleanHash.slice('grocery/item/'.length);
+    const qIndex = rest.indexOf('?');
+    const itemId = decodeURIComponent(qIndex !== -1 ? rest.slice(0, qIndex) : rest);
+    const params = qIndex !== -1 ? new URLSearchParams(rest.slice(qIndex + 1)) : null;
+    const itemParams = {
+      name: params ? String(params.get('name') || '').trim() : '',
+      unit: params ? String(params.get('unit') || '').trim() : '',
+      category: params ? String(params.get('category') || '').trim() : '',
+      query: params ? String(params.get('query') || '').trim() : ''
+    };
+    updateSeoMeta({
+      title: itemParams.name
+        ? `${itemParams.name} — Compare Grocery Prices | Haggle`
+        : 'Grocery Product Comparison | Haggle',
+      description: `Compare ${itemParams.name || 'grocery essentials'} across Zepto, Blinkit, and Swiggy Instamart on Haggle.`,
+      path: `/grocery/item/${encodeURIComponent(itemId)}`
+    });
+    const { renderGroceryProductPage } = await import('./pages/grocery-product.js?v=2');
+    await renderGroceryProductPage(appRoot, itemId, itemParams);
+    return;
+  }
+
+  // Route 6b: Grocery Compare — #/grocery[?q=...&category=...&store=...]
+  if (cleanHash === 'grocery' || cleanHash.startsWith('grocery?') || cleanHash.startsWith('grocery/')) {
+    setHeaderSearch('');
+    const qIndex = cleanHash.indexOf('?');
+    const params = qIndex !== -1 ? new URLSearchParams(cleanHash.slice(qIndex + 1)) : null;
+    const groceryParams = {
+      q: params ? String(params.get('q') || '').trim() : '',
+      category: params ? String(params.get('category') || '').trim() : '',
+      store: params ? String(params.get('store') || 'all').trim() : 'all'
+    };
+    updateSeoMeta({
+      title: groceryParams.q
+        ? `${groceryParams.q} — Compare Grocery Prices | Haggle`
+        : 'Grocery Compare — Zepto, Blinkit & Swiggy Instamart | Haggle',
+      description: 'Compare everyday grocery essentials across Zepto, Blinkit, and Swiggy Instamart side by side on Haggle.',
+      path: '/grocery'
+    });
+    const { renderGroceryPage } = await import('./pages/grocery.js?v=4');
+    await renderGroceryPage(appRoot, groceryParams);
     return;
   }
 
@@ -298,6 +346,10 @@ function updateCategoryStrip() {
   const allLink = strip.querySelector('[data-strip="all"]');
   if (allLink) {
     allLink.classList.toggle('active', !matched && (!hash || hash === ''));
+  }
+  const compareBtn = document.getElementById('compareMenuBtn');
+  if (compareBtn) {
+    compareBtn.classList.toggle('is-active', hash === 'deals' || hash === 'grocery' || hash.startsWith('grocery/'));
   }
 }
 
@@ -416,6 +468,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (platformsBtn && platformsMenu) {
     platformsBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      closeCompareMenu();
       const willOpen = platformsMenu.hidden;
       platformsMenu.hidden = !willOpen;
       platformsBtn.setAttribute('aria-expanded', String(willOpen));
@@ -426,6 +479,32 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.addEventListener('click', (e) => {
       if (!platformsMenu.hidden && !platformsMenu.contains(e.target) && !platformsBtn.contains(e.target)) {
         closePlatformsMenu();
+      }
+    });
+  }
+
+  // Compare dropdown toggle (Product Price Compare & Grocery Compare)
+  const compareBtn = document.getElementById('compareMenuBtn');
+  const compareMenu = document.getElementById('compareMenu');
+  const closeCompareMenu = () => {
+    if (!compareBtn || !compareMenu) return;
+    compareMenu.hidden = true;
+    compareBtn.setAttribute('aria-expanded', 'false');
+  };
+  if (compareBtn && compareMenu) {
+    compareBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closePlatformsMenu();
+      const willOpen = compareMenu.hidden;
+      compareMenu.hidden = !willOpen;
+      compareBtn.setAttribute('aria-expanded', String(willOpen));
+    });
+    compareMenu.querySelectorAll('a').forEach(link => {
+      link.addEventListener('click', closeCompareMenu);
+    });
+    document.addEventListener('click', (e) => {
+      if (!compareMenu.hidden && !compareMenu.contains(e.target) && !compareBtn.contains(e.target)) {
+        closeCompareMenu();
       }
     });
   }
@@ -454,6 +533,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       closePlatformsMenu();
+      closeCompareMenu();
       if (mobileNav?.classList.contains('open')) {
         mobileNav.classList.remove('open');
         menuToggle?.setAttribute('aria-expanded', 'false');
@@ -533,6 +613,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 // Listen to URL hash change
 window.addEventListener('hashchange', () => {
+  const pm = document.getElementById('allPlatformsMenu');
+  const pb = document.getElementById('allPlatformsBtn');
+  if (pm && !pm.hidden) { pm.hidden = true; pb?.setAttribute('aria-expanded', 'false'); }
+  const cm = document.getElementById('compareMenu');
+  const cb = document.getElementById('compareMenuBtn');
+  if (cm && !cm.hidden) { cm.hidden = true; cb?.setAttribute('aria-expanded', 'false'); }
   router();
   updateCategoryStrip();
 });

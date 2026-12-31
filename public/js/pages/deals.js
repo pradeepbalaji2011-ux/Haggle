@@ -153,11 +153,6 @@ export async function renderDealsPage(container) {
             <h1 class="platform-title">Cross-Store Deals &amp; Price Drops</h1>
             <p class="deals-subtitle">Real verified listings matched across India’s connected retailers — zero fabricated MRP discounts.</p>
           </div>
-          <div class="deals-kpi-row" id="dealsKpiRow">
-            <div class="deals-kpi"><span class="deals-kpi-val">—</span><span class="deals-kpi-lbl">Multi-store matches</span></div>
-            <div class="deals-kpi"><span class="deals-kpi-val">—</span><span class="deals-kpi-lbl">Observed drops</span></div>
-            <div class="deals-kpi"><span class="deals-kpi-val">—</span><span class="deals-kpi-lbl">Indexed products</span></div>
-          </div>
         </section>
 
         <div class="deals-toolbar" role="region" aria-label="Filter and sort deals">
@@ -217,14 +212,6 @@ export async function renderDealsPage(container) {
 
   const applyDealsData = (data) => {
     cachedPayload = data;
-    const kpiRow = container.querySelector('#dealsKpiRow');
-    if (kpiRow && data?.stats) {
-      kpiRow.innerHTML = `
-        <div class="deals-kpi"><span class="deals-kpi-val">${Number(data.stats.multiStoreCount || 0).toLocaleString('en-IN')}</span><span class="deals-kpi-lbl">Multi-store matches</span></div>
-        <div class="deals-kpi"><span class="deals-kpi-val">${Number(data.stats.dropCount || 0).toLocaleString('en-IN')}</span><span class="deals-kpi-lbl">Observed drops</span></div>
-        <div class="deals-kpi"><span class="deals-kpi-val">${Number(data.stats.totalProducts || 0).toLocaleString('en-IN')}</span><span class="deals-kpi-lbl">Indexed products</span></div>
-      `;
-    }
     renderDealsList(container);
   };
 

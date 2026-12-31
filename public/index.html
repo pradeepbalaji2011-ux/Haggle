@@ -134,7 +134,7 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="/css/styles.css?v=13">
+  <link rel="stylesheet" href="/css/styles.css?v=17">
 </head>
 
 <body>
@@ -253,6 +253,33 @@
             <a href="#/platform/sangeetha" role="menuitem">Sangeetha Mobiles</a>
           </div>
         </div>
+        <div class="hg-compare-dropdown-wrap">
+          <button type="button" id="compareMenuBtn" class="hg-compare-btn" aria-expanded="false" aria-controls="compareMenu">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5"/><path d="M8 21H3v-5"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
+            <span>Compare</span>
+            <svg class="hg-compare-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div id="compareMenu" class="hg-compare-menu" hidden role="menu" aria-label="Comparison modes">
+            <a href="#/deals" class="hg-compare-card" role="menuitem">
+              <span class="hg-compare-card-media is-product">
+                <img src="/images/compare/product-compare.jpg" alt="Product price comparison" class="hg-compare-thumb" decoding="async" />
+              </span>
+              <span class="hg-compare-card-copy">
+                <strong>Product Price Compare</strong>
+                <small>Compare live prices across top Indian stores &amp; save</small>
+              </span>
+            </a>
+            <a href="#/grocery" class="hg-compare-card" role="menuitem">
+              <span class="hg-compare-card-media is-grocery">
+                <img src="/images/compare/grocery-compare.jpg" alt="Grocery comparison" class="hg-compare-thumb" decoding="async" />
+              </span>
+              <span class="hg-compare-card-copy">
+                <strong>Grocery Compare</strong>
+                <small>Compare Zepto, Blinkit &amp; Swiggy Instamart side by side</small>
+              </span>
+            </a>
+          </div>
+        </div>
         <div class="hg-ed-subnav-links">
           <a href="#/" class="strip-link" data-strip="all">Home</a>
           <a href="#/deals" class="strip-link" data-strip="deals">Deals</a>
@@ -267,7 +294,8 @@
     <!-- Mobile Nav Dropdown -->
     <nav id="mobileNav" class="mobile-nav-dropdown" aria-label="Mobile Navigation">
       <a href="#/" class="nav-link">Home</a>
-      <a href="#/deals" class="nav-link">Deals</a>
+      <a href="#/deals" class="nav-link">Product Compare &amp; Deals</a>
+      <a href="#/grocery" class="nav-link">Grocery Compare (Zepto · Blinkit · Instamart)</a>
       <a href="#/alerts" class="nav-link">Alerts</a>
       <a href="#/wishlist" class="nav-link">Wishlist</a>
       <a href="#/extension" class="nav-link">Extension</a>
@@ -365,7 +393,7 @@
   </footer>
 
   <!-- Application Bundle -->
-  <script type="module" src="/js/app.js?v=8"></script>
+  <script type="module" src="/js/app.js?v=13"></script>
   <!-- Progressive Web App Install & Service Worker -->
   <script type="module" src="/js/pwa.js"></script>
   <!-- Haggle Assistant Chatbot -->

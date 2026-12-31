@@ -12,6 +12,7 @@ import chatRouter from './routes/chat.js';
 import ttsRouter from './routes/tts.js';
 import imagesRouter, { getImageProxyMode } from './routes/images.js';
 import contactRouter from './routes/contact.js';
+import groceryRouter from './routes/grocery.js';
 import { getFeaturedProducts, getCrossStoreDealsPayload } from './featured.js';
 import { getScrapersHealth } from './providers/html-scraper.js';
 import { getHybridProviderStatus, searchPlatformProducts, hasSerpApiKey, SERP_FIRST_PLATFORMS } from './providers/hybrid.js';
@@ -134,6 +135,7 @@ app.use('/api/alerts', alertsRouter);
 app.use('/api/chat', chatRouter);
 app.use('/api/tts', ttsRouter);
 app.use('/api/contact', contactRouter);
+app.use('/api/grocery', groceryRouter);
 
 // Fast image acceleration proxy (disk-cached, hotlink-protected sources bypassed)
 app.use('/api/img', imagesRouter);
