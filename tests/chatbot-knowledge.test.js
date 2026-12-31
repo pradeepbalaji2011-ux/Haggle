@@ -7,7 +7,7 @@ import { searchHaggleCatalog, getCatalogOverview, lookupPlatformCatalog } from '
 
 test('Knowledge base detects and answers all core Haggle platform topics truthfully', () => {
   const cases = [
-    ['How do I use Haggle?', 'about_haggle', '12 major retailers'],
+    ['How do I use Haggle?', 'about_haggle', 'top Indian retailers'],
     ['Which stores does Haggle support?', 'platforms', 'IndiaMART'],
     ['Tell me about the Haggle Chrome extension', 'extension', '1.2.3'],
     ['How do I install the Haggle web app?', 'pwa', 'Add to Home Screen'],

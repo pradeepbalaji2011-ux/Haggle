@@ -55,17 +55,19 @@ function buildProductDetailUrl(p) {
 
 const HERO_SLIDES = [
   {
+    key: 'lifestyle',
     headline: 'Compare Smarter,\nPay Less',
-    subtitle: 'Discover verified live prices across 12 major Indian stores — real history and drop alerts built for smart shoppers.',
+    subtitle: 'Discover verified live prices across top Indian stores — real history and drop alerts built for smart shoppers.',
     ctaLabel: 'Explore Deals',
     ctaHref: '#/deals',
-    badgeTop: '12 STORES',
+    badgeTop: 'TOP STORES',
     badgeBig: 'LIVE',
     badgeBot: 'REAL PRICES',
     image: '/images/editorial/hero-lifestyle.jpg',
     alt: 'Curated lifestyle essentials on warm linen background'
   },
   {
+    key: 'home',
     headline: 'Track Every\nPrice Drop',
     subtitle: 'Set exact target prices or quick percentage drops on any product and get notified when retailers lower their offer.',
     ctaLabel: 'Set Drop Alerts',
@@ -77,6 +79,7 @@ const HERO_SLIDES = [
     alt: 'Minimalist cream armchair and olive vase on warm sand background'
   },
   {
+    key: 'tech',
     headline: 'Compare Right\non Store Pages',
     subtitle: 'Install the Haggle Chrome Companion extension to see cheaper stores and sync fresh live prices while you browse.',
     ctaLabel: 'Get Extension',
@@ -201,7 +204,7 @@ export async function renderHomePage(container) {
       <!-- 1. Editorial Rounded Hero Banner Carousel -->
       <section class="hg-ed-hero-wrap" aria-label="Featured Haggle highlights">
         <div class="hg-ed-container">
-          <div class="hg-ed-hero-card" id="heroCard">
+          <div class="hg-ed-hero-card" id="heroCard" data-hero-slide="${HERO_SLIDES[0].key}">
             <div class="hg-ed-hero-media" aria-hidden="true">
               <img id="heroSlideImg" src="${HERO_SLIDES[0].image}" alt="${escapeHtml(HERO_SLIDES[0].alt)}" class="hg-ed-hero-img" />
               <div class="hg-ed-hero-fade"></div>
@@ -339,11 +342,11 @@ export async function renderHomePage(container) {
         </div>
       </section>
 
-      <!-- 5. 12 Connected Indian Retailers (Honest Verified Directory) -->
-      <section class="hg-ed-section hg-ed-retailers-sec" aria-label="12 connected Indian stores">
+      <!-- 5. Top Connected Indian Retailers (Honest Verified Directory) -->
+      <section class="hg-ed-section hg-ed-retailers-sec" aria-label="Top connected Indian stores">
         <div class="hg-ed-container">
           <div class="hg-ed-sec-head">
-            <h2 class="hg-ed-sec-title">12 Connected Retailers</h2>
+            <h2 class="hg-ed-sec-title">Top Connected Retailers</h2>
             <div class="hg-ed-verified-meta">
               <span class="hg-vm-bold" id="homeTotalCatalogStat">Live Indexed Catalog</span>
               <span class="hg-vm-sub">Click any store to browse verified listings</span>
@@ -374,7 +377,7 @@ export async function renderHomePage(container) {
             </div>
             <div class="hg-ed-banner-copy">
               <h2 class="hg-ed-banner-title">Never Miss a Price Drop</h2>
-              <p class="hg-ed-banner-sub">Enter any product name to compare live prices across 12 stores or set a target drop alert.</p>
+              <p class="hg-ed-banner-sub">Enter any product name to compare live prices across top stores or set a target drop alert.</p>
             </div>
             <div class="hg-ed-banner-form-wrap">
               <form id="homeSearchForm" class="hg-ed-banner-form" role="search">
@@ -402,7 +405,7 @@ export async function renderHomePage(container) {
             <div class="hg-ed-tb-item">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
               <div>
-                <strong>12 Indian Stores</strong>
+                <strong>Top Indian Stores</strong>
                 <span>One unified live search</span>
               </div>
             </div>
@@ -434,6 +437,7 @@ export async function renderHomePage(container) {
   `;
 
   // Hero carousel controls
+  const cardEl = container.querySelector('#heroCard');
   const titleEl = container.querySelector('#heroSlideTitle');
   const subEl = container.querySelector('#heroSlideSub');
   const ctaEl = container.querySelector('#heroSlideCta');
@@ -445,6 +449,7 @@ export async function renderHomePage(container) {
     const idx = ((index % HERO_SLIDES.length) + HERO_SLIDES.length) % HERO_SLIDES.length;
     activeSlide = idx;
     const s = HERO_SLIDES[idx];
+    if (cardEl) cardEl.setAttribute('data-hero-slide', s.key);
     if (titleEl) titleEl.innerHTML = escapeHtml(s.headline).replace(/\n/g, '<br>');
     if (subEl) subEl.textContent = s.subtitle;
     if (ctaEl) {

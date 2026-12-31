@@ -47,7 +47,7 @@ export async function renderSearchPage(container, query) {
 
         <div class="search-heading-row">
           <h1 class="search-title">Results for <span class="query-highlight">“${escapeHtml(decodedQuery)}”</span></h1>
-          <p id="searchStatusText" class="search-status-text">Fetching verified offers across 12 platforms...</p>
+          <p id="searchStatusText" class="search-status-text">Fetching verified offers across top platforms...</p>
         </div>
       </div>
 
@@ -163,7 +163,7 @@ export async function renderSearchPage(container, query) {
 
     if (statusText) {
       const baseText = matchedTop12Count > 0
-        ? `Found ${products.length} product${products.length === 1 ? '' : 's'} · ${matchedTop12Count} of ${totalTop12} top platforms matched`
+        ? `Found ${products.length} product${products.length === 1 ? '' : 's'} · ${matchedTop12Count} top platform${matchedTop12Count === 1 ? '' : 's'} matched`
         : `Found ${products.length} product${products.length === 1 ? '' : 's'} across verified Indian retailers`;
       if (data.fromCatalog) {
         const ageMin = data.updatedAt ? Math.max(0, Math.round((Date.now() - new Date(data.updatedAt).getTime()) / 60000)) : null;
@@ -177,7 +177,7 @@ export async function renderSearchPage(container, query) {
     }
 
     const storeOptionsHtml = (top12Stores.length > 0 && otherStores.length > 0)
-      ? `<optgroup label="Top 12 Platforms (${top12Stores.length}/${totalTop12})">
+      ? `<optgroup label="Top Platforms (${top12Stores.length})">
            ${top12Stores.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')}
          </optgroup>
          <optgroup label="Other Retailers">

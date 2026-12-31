@@ -13844,47 +13844,131 @@ body {
     flex-direction: column;
     align-items: stretch;
     min-height: 0;
+    padding-bottom: 30px;
   }
   .hg-ed-hero-media {
     position: relative;
     width: 100%;
-    height: 214px;
+    height: 248px;
     order: 2;
     overflow: hidden;
+    background: #EAE5D9;
   }
   .hg-ed-hero-img {
-    width: 158%;
+    width: 100%;
     max-width: none;
     height: 100%;
-    margin-left: -58%;
+    margin-left: 0;
     object-fit: cover;
-    object-position: 92% 68%;
+    object-position: 84% 90%;
     transform: none;
+  }
+  /* Slide 1 (lifestyle trolley/sneakers/speaker): full-bleed right with seamless left linen blend */
+  .hg-ed-hero-card[data-hero-slide="lifestyle"] .hg-ed-hero-media {
+    background: #EAE5D9;
+  }
+  .hg-ed-hero-card[data-hero-slide="lifestyle"] .hg-ed-hero-img {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: auto;
+    width: auto;
+    height: 100%;
+    min-width: 100%;
+    max-width: none;
+    margin-left: 0;
+    object-fit: cover;
+    object-position: right center;
+    transform: none;
+  }
+  .hg-ed-hero-card[data-hero-slide="lifestyle"] .hg-ed-hero-fade {
+    background:
+      linear-gradient(
+        to bottom,
+        #EAE5D9 0%,
+        rgba(234, 229, 217, 0.22) 10%,
+        rgba(234, 229, 217, 0) 24%
+      ),
+      linear-gradient(
+        to right,
+        #EAE5D9 0%,
+        rgba(234, 229, 217, 0.92) 22%,
+        rgba(234, 229, 217, 0.35) 36%,
+        rgba(234, 229, 217, 0) 50%
+      );
+  }
+  /* Slide 2 (armchair & olive vase): clean full-width bottom-right framing */
+  .hg-ed-hero-card[data-hero-slide="home"] .hg-ed-hero-media {
+    background: #E0D3C0;
+  }
+  .hg-ed-hero-card[data-hero-slide="home"] .hg-ed-hero-img {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 86% 96%;
+    transform: none;
+  }
+  /* Slide 3 (smartwatch): full-bleed studio backdrop with entire watch crisp & centered */
+  .hg-ed-hero-card[data-hero-slide="tech"] .hg-ed-hero-media {
+    background: #E5EEF6;
+  }
+  .hg-ed-hero-card[data-hero-slide="tech"] .hg-ed-hero-img {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 62% 52%;
+    padding: 0;
+    transform: none;
+  }
+  .hg-ed-hero-card[data-hero-slide="tech"] .hg-ed-hero-fade {
+    background: linear-gradient(
+      to bottom,
+      #EAE5D9 0%,
+      rgba(234, 229, 217, 0.42) 8%,
+      rgba(234, 229, 217, 0) 20%
+    );
   }
   .hg-ed-hero-fade {
     background: linear-gradient(
       to bottom,
       #EAE5D9 0%,
-      rgba(234, 229, 217, 0.25) 26%,
-      rgba(234, 229, 217, 0) 56%
-    ),
-    linear-gradient(
-      to right,
-      rgba(234, 229, 217, 0.65) 0%,
-      rgba(234, 229, 217, 0) 24%
+      rgba(234, 229, 217, 0.28) 12%,
+      rgba(234, 229, 217, 0) 30%
+    );
+  }
+  [data-theme="dark"] .hg-ed-hero-card[data-hero-slide="lifestyle"] .hg-ed-hero-fade {
+    background:
+      linear-gradient(
+        to bottom,
+        #132620 0%,
+        rgba(19, 38, 32, 0.24) 10%,
+        rgba(19, 38, 32, 0) 24%
+      ),
+      linear-gradient(
+        to right,
+        #132620 0%,
+        rgba(19, 38, 32, 0.92) 22%,
+        rgba(19, 38, 32, 0.35) 36%,
+        rgba(19, 38, 32, 0) 50%
+      );
+  }
+  [data-theme="dark"] .hg-ed-hero-card[data-hero-slide="tech"] .hg-ed-hero-fade {
+    background: linear-gradient(
+      to bottom,
+      #132620 0%,
+      rgba(19, 38, 32, 0.42) 8%,
+      rgba(19, 38, 32, 0) 20%
     );
   }
   [data-theme="dark"] .hg-ed-hero-fade {
     background: linear-gradient(
       to bottom,
       #132620 0%,
-      rgba(19, 38, 32, 0.28) 28%,
-      rgba(19, 38, 32, 0) 58%
-    ),
-    linear-gradient(
-      to right,
-      rgba(19, 38, 32, 0.65) 0%,
-      rgba(19, 38, 32, 0) 24%
+      rgba(19, 38, 32, 0.28) 12%,
+      rgba(19, 38, 32, 0) 30%
     );
   }
   .hg-ed-hero-badge {
@@ -13909,7 +13993,7 @@ body {
     margin-top: 4px;
   }
   .hg-ed-hero-dots {
-    bottom: 12px;
+    bottom: 11px;
   }
   .hg-ed-cat-row {
     display: flex;

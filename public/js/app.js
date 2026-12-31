@@ -12,17 +12,17 @@
  */
 
 import { AuthState } from './auth.js';
-import { renderHomePage } from './pages/home.js?v=2';
-import { renderSearchPage } from './pages/search.js';
-import { renderProductPage } from './pages/product.js?v=3';
+import { renderHomePage } from './pages/home.js?v=3';
+import { renderSearchPage } from './pages/search.js?v=2';
+import { renderProductPage } from './pages/product.js?v=4';
 import { renderProfilePage } from './pages/profile.js';
 import { prefetchProductDetail } from './api.js';
 
 const appRoot = document.getElementById('app-root');
 
 const DEFAULT_SEO = {
-  title: 'Haggle — Compare Real Prices Across 12 Indian Stores',
-  description: 'Compare live prices across Amazon, Flipkart, Myntra, AJIO, Tata CLiQ and 7 more Indian stores. Track real price history and set drop alerts.',
+  title: 'Haggle — Compare Real Prices Across Top Indian Stores',
+  description: 'Compare live prices across Amazon, Flipkart, Myntra, AJIO, Tata CLiQ and more top Indian stores. Track real price history and set drop alerts.',
   path: '/'
 };
 
@@ -116,7 +116,7 @@ export async function router() {
     updateSeoMeta({
       title: decoded ? `${decoded} — Compare Prices | Haggle` : 'Search Products | Haggle',
       description: decoded
-        ? `Compare live prices for ${decoded} across Amazon, Flipkart, Myntra, AJIO, Tata CLiQ and 7 more Indian stores.`
+        ? `Compare live prices for ${decoded} across Amazon, Flipkart, Myntra, AJIO, Tata CLiQ and more top Indian stores.`
         : DEFAULT_SEO.description,
       path: '/'
     });
@@ -149,7 +149,7 @@ export async function router() {
     const storeName = STORE_DISPLAY_NAMES[platformId.toLowerCase()] || (platformId ? platformId.charAt(0).toUpperCase() + platformId.slice(1) : 'Store');
     updateSeoMeta({
       title: `${storeName} Live Prices & Deals | Haggle`,
-      description: `Browse verified product listings and real-time prices from ${storeName} alongside 11 other Indian retailers on Haggle.`,
+      description: `Browse verified product listings and real-time prices from ${storeName} alongside other top Indian retailers on Haggle.`,
       path: `/platform/${encodeURIComponent(platformId)}`
     });
     const { renderPlatformPage } = await import('./pages/platform.js');
@@ -191,7 +191,7 @@ export async function router() {
         ? `${queryParams.title} — Compare Prices | Haggle`
         : 'Product Comparison | Haggle',
       description: queryParams.title
-        ? `Compare live offers and observed price history for ${queryParams.title} across 12 Indian shopping platforms.`
+        ? `Compare live offers and observed price history for ${queryParams.title} across top Indian shopping platforms.`
         : DEFAULT_SEO.description,
       path: productId ? `/product/${encodeURIComponent(productId)}` : '/',
       ogType: 'product'
@@ -208,7 +208,7 @@ export async function router() {
       title: isAlerts ? 'Price Drop Alerts | Haggle' : 'Saved Wishlist | Haggle',
       description: isAlerts
         ? 'Manage your target price drop alerts and receive notifications when prices fall across Indian stores.'
-        : 'View and track your saved products across 12 Indian shopping platforms.',
+        : 'View and track your saved products across top Indian shopping platforms.',
       path: isAlerts ? '/alerts' : '/wishlist'
     });
     const { renderWishlistPage } = await import('./pages/profile.js');
@@ -259,7 +259,7 @@ export async function router() {
     setHeaderSearch('');
     updateSeoMeta({
       title: 'Chrome Extension & Sync Status | Haggle',
-      description: 'Download the Haggle Companion browser extension to compare live prices on product pages and sync fresh prices across 12 Indian stores.',
+      description: 'Download the Haggle Companion browser extension to compare live prices on product pages and sync fresh prices across top Indian stores.',
       path: '/extension'
     });
     const { renderExtensionPage } = await import('./pages/extension.js');

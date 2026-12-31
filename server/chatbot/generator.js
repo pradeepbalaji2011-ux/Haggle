@@ -312,7 +312,7 @@ export function generateDeterministicResponse(intent, entity = {}, retrievedData
       .map(([pid, count]) => `**${PLATFORM_NAME_BY_ID[pid] || (pid.charAt(0).toUpperCase() + pid.slice(1))}**: ${count}`)
       .join(' · ');
 
-    text = `Haggle's verified catalog currently holds **${stats.totalProducts.toLocaleString('en-IN')} priced products** across **12 connected Indian stores**.\n\n`;
+    text = `Haggle's verified catalog currently holds **${stats.totalProducts.toLocaleString('en-IN')} priced products** across **top connected Indian stores**.\n\n`;
     if (catLines) text += `**Top categories:**\n${catLines}\n\n`;
     if (platLines) text += `**By store:**\n${platLines}\n\n`;
     text += `Ask me about any product, price, spec, or store — or tap a quick action below.`;
@@ -320,7 +320,7 @@ export function generateDeterministicResponse(intent, entity = {}, retrievedData
     const featured = catalogOverview.topDeals?.length > 0 ? catalogOverview.topDeals.slice(0, 3) : (catalogOverview.topRated || []).slice(0, 3);
     return {
       text,
-      spokenSummary: `Haggle currently has ${stats.totalProducts} verified products across 12 connected Indian platforms.`,
+      spokenSummary: `Haggle currently has ${stats.totalProducts} verified products across top connected Indian platforms.`,
       cards: buildProductCards(featured),
       miniChart: null,
       specTable: [],
@@ -409,7 +409,7 @@ export function generateDeterministicResponse(intent, entity = {}, retrievedData
       };
     }
     return {
-      text: `Haggle tracks live prices and deals across **12 verified Indian stores**. Open the **Deals** page or ask me for a category like *"smartphones under ₹20,000"*, *"laptops"*, or *"running shoes"*!`,
+      text: `Haggle tracks live prices and deals across **top verified Indian stores**. Open the **Deals** page or ask me for a category like *"smartphones under ₹20,000"*, *"laptops"*, or *"running shoes"*!`,
       spokenSummary: 'Open the Deals page or ask me for any category or product.',
       cards: [],
       miniChart: null,
@@ -422,7 +422,7 @@ export function generateDeterministicResponse(intent, entity = {}, retrievedData
 
   // 6. No matching products found
   if (!p1) {
-    text = `I checked Haggle's verified catalog and live connected stores for **"${query}"**, but didn't find a matching listing right now.\n\n**Tips:**\n• Try a shorter brand or model name (e.g., *"realme"*, *"Acer laptop"*, *"earbuds"*, *"stroller"*)\n• Or browse one of our **12 supported retailers** directly.`;
+    text = `I checked Haggle's verified catalog and live connected stores for **"${query}"**, but didn't find a matching listing right now.\n\n**Tips:**\n• Try a shorter brand or model name (e.g., *"realme"*, *"Acer laptop"*, *"earbuds"*, *"stroller"*)\n• Or browse one of our **top supported retailers** directly.`;
     spokenSummary = `I couldn't find verified listings for ${query} right now. Try a shorter name or browse Deals.`;
     return {
       text,

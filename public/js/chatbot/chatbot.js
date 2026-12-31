@@ -11,7 +11,7 @@ import { proxyImg } from '../img.js';
 const DEFAULT_STARTERS = [
   { label: 'Best deals', desc: 'Lowest observed prices today', msg: 'What are the best deals right now?' },
   { label: 'Catalog overview', desc: 'Browse stores & categories', msg: 'How many products are in Haggle?' },
-  { label: 'Supported stores', desc: 'All 12 Indian retailers', msg: 'Which stores does Haggle support?' },
+  { label: 'Supported stores', desc: 'Top Indian retailers', msg: 'Which stores does Haggle support?' },
   { label: 'How Haggle works', desc: 'Alerts, extension & web app', msg: 'How do I use Haggle?' }
 ];
 
@@ -262,7 +262,7 @@ class HaggleAssistant {
       : 'Ask anything about Haggle';
     const sub = ctx.productTitle
       ? `Ask for verified specs, store comparisons, price history, or similar alternatives for ${shortLabel(ctx.productTitle, 52)}.`
-      : 'Compare real prices across 12 Indian retailers, inspect specs, or learn how Haggle works.';
+      : 'Compare real prices across top Indian retailers, inspect specs, or learn how Haggle works.';
 
     const wrap = document.createElement('div');
     wrap.className = 'chat-welcome';

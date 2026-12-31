@@ -88,7 +88,7 @@ export async function renderExtensionPage(container) {
                 <h1 class="ext-title">Haggle Companion</h1>
                 <span class="ext-version">v${escapeHtml(version)}</span>
               </div>
-              <p class="ext-meta">Chrome, Edge &amp; Brave &middot; ${escapeHtml(zipSize)} archive &middot; 12 Indian stores</p>
+              <p class="ext-meta">Chrome, Edge &amp; Brave &middot; ${escapeHtml(zipSize)} archive &middot; Top Indian stores</p>
             </div>
           </div>
           <p class="ext-lead">
@@ -110,7 +110,7 @@ export async function renderExtensionPage(container) {
         <div class="ext-stat-card">
           <div class="ext-stat-label">Verified listings</div>
           <div class="ext-stat-value">${catalogTotal.toLocaleString('en-IN')}</div>
-          <div class="ext-stat-sub is-positive">${activePlatformCount} of 12 stores active</div>
+          <div class="ext-stat-sub is-positive">${activePlatformCount} top stores active</div>
         </div>
 
         <div class="ext-stat-card">
@@ -148,7 +148,7 @@ export async function renderExtensionPage(container) {
           <h2 class="ext-panel-title">Included in v${escapeHtml(version)}</h2>
           <ul class="ext-list">
             <li><strong>Cross-category Turbo rotation:</strong> Cycles unseen products across different categories and stores with per-store spacing and automatic 3m &rarr; 10m &rarr; 20m challenge backoff.</li>
-            <li><strong>12-store parser:</strong> Reads real prices from embedded JSON, server-rendered state, and structured metadata while filtering non-product UI icons.</li>
+            <li><strong>Multi-store parser:</strong> Reads real prices from embedded JSON, server-rendered state, and structured metadata while filtering non-product UI icons.</li>
             <li><strong>Accurate challenge handling:</strong> Distinguishes real CAPTCHA gates from normal scripts and flags client-rendered pages for browser-tab sync.</li>
             <li><strong>Minimal permissions:</strong> Only inspects supported retail pages and never records unrelated browsing history or account data.</li>
           </ul>

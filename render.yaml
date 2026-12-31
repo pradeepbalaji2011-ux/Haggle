@@ -57,5 +57,25 @@ services:
         sync: false
       - key: OLLAMA_MODEL
         sync: false
+      - key: SERPAPI_KEY
+        sync: false
+      - key: HYBRID_SKIP_SCRAPE_WHEN_SERP_OK
+        value: "true"
+      - key: HYBRID_MIN_SERP_PLATFORMS
+        value: "5"
+      - key: IMAGE_PROXY_MODE
+        value: redirect
+      - key: ENABLE_PRICE_SCHEDULER
+        value: "false"
+      - key: PRICE_SCHEDULER_INTERVAL_MS
+        value: "43200000"
+      - key: ENABLE_AUTO_REFRESH
+        value: "false"
+      - key: ENABLE_STARTUP_WARMUP
+        value: "true"
+      - key: CATALOG_REMOTE_KEY
+        value: haggle:catalog:v1
+      - key: PRICE_HISTORY_REMOTE_KEY
+        value: haggle:price_history:v1
       - key: JIOMART_PINCODE
         sync: false

@@ -169,7 +169,7 @@ export async function renderDealsPage(container) {
           <div class="deals-filters">
             <span id="dealsResultCount" class="deals-result-count"></span>
             <select id="dealsStoreSelect" class="deals-select" aria-label="Filter by store">
-              <option value="all">All 12 stores</option>
+              <option value="all">All top stores</option>
               ${PLATFORM_META.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('')}
             </select>
             <select id="dealsSortSelect" class="deals-select" aria-label="Sort deals">

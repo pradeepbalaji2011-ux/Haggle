@@ -47,8 +47,41 @@ const MAX_REDIRECTS = 2;
 const MEM_CACHE_MAX = 400;                  // hot-image memory LRU
 const DISK_MAX_ENTRIES = 500;               // cap disk cache growth
 const DISK_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // evict disk entries after 30d
-const SEND_MAX_AGE = 'public, max-age=2592000, immutable'; // 30d browser cache
+const SEND_MAX_AGE = 'public, max-age=2592000, s-maxage=2592000, immutable'; // 30d browser + CDN cache
+const REDIRECT_MAX_AGE = 'public, max-age=604800, s-maxage=2592000, immutable'; // 7d browser, 30d CDN cache
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif']);
+
+// Strict allowlist of trusted retailer & Google Shopping CDNs safe for direct 302 browser loading
+// (avoids Render paying outbound image bandwidth while preventing open redirects)
+const DIRECT_REDIRECT_CDN_SUFFIXES = [
+  'media-amazon.com',
+  'ssl-images-amazon.com',
+  'flixcart.com',
+  'fkcdn.com',
+  'ajio.com',
+  'myntassets.com',
+  'fcglcdn.com',
+  'imimg.com',
+  'nykaa.com',
+  'meesho.com',
+  'tatacliq.com',
+  'jiomart.com',
+  'jiostore.online',
+  'sdlcdn.com',
+  'gstatic.com',
+  'googleusercontent.com'
+];
+
+export function getImageProxyMode() {
+  const raw = String(process.env.IMAGE_PROXY_MODE || 'redirect').trim().toLowerCase();
+  return raw === 'proxy' ? 'proxy' : 'redirect';
+}
+
+export function isDirectRedirectSafeCdn(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
+  if (!host || net.isIP(host)) return false;
+  return DIRECT_REDIRECT_CDN_SUFFIXES.some(suffix => host === suffix || host.endsWith('.' + suffix));
+}
 
 const imgRateLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -476,6 +509,16 @@ router.get('/', imgRateLimiter, async (req, res) => {
   const check = validateUrl(rawUrl);
   if (!check.ok) {
     return sendPlaceholder(res, check.reason, 400);
+  }
+
+  // Zero-bandwidth fast path: redirect allowlisted retailer/Google CDNs straight to the browser
+  const forceProxy = String(req.query.proxy || '') === '1';
+  if (!forceProxy && getImageProxyMode() === 'redirect' && isDirectRedirectSafeCdn(check.url.hostname)) {
+    res.setHeader('Cache-Control', REDIRECT_MAX_AGE);
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Haggle-Img-Mode', 'redirect');
+    return res.redirect(302, check.url.toString());
   }
 
   try {

@@ -10,17 +10,17 @@ import wishlistRouter from './routes/wishlist.js';
 import alertsRouter from './routes/alerts.js';
 import chatRouter from './routes/chat.js';
 import ttsRouter from './routes/tts.js';
-import imagesRouter from './routes/images.js';
+import imagesRouter, { getImageProxyMode } from './routes/images.js';
 import contactRouter from './routes/contact.js';
 import { getFeaturedProducts, getCrossStoreDealsPayload } from './featured.js';
 import { getScrapersHealth } from './providers/html-scraper.js';
-import { getHybridProviderStatus, searchPlatformProducts } from './providers/hybrid.js';
+import { getHybridProviderStatus, searchPlatformProducts, hasSerpApiKey, SERP_FIRST_PLATFORMS } from './providers/hybrid.js';
 import { TOP_PLATFORMS } from './platforms.js';
 import { ensureDataDirectory, hydrateUsersFromRemote, getUsersPersistenceStatus, flushUsersRemotePush } from './users.js';
 import { startTrendingUpdater } from './chatbot/trending-updater.js';
-import { startPriceScheduler } from './chatbot/scheduler.js';
+import { startPriceScheduler, getPriceSchedulerStatus } from './chatbot/scheduler.js';
 import { isMailerConfigured, getMailerStatus } from './mailer.js';
-import { getPriceHistoryStats, hydratePriceHistoryFromRemote, flushPriceHistoryRemotePush } from './db.js';
+import { getPriceHistoryStats, getPriceHistoryPersistenceStatus, hydratePriceHistoryFromRemote, flushPriceHistoryRemotePush } from './db.js';
 import { getCatalogStats, upsertCatalogProducts, hydrateCatalogFromRemote, exportCatalogEntries, findCatalogEntry, getCatalogByPlatform, flushCatalogNow, pushCatalogToRemoteNow } from './catalog.js';
 import { startAutoRefreshScheduler, getRefreshStatus } from './refresh-queue.js';
 import { resolveSiteOrigin, buildRobotsTxt, buildSitemapXml, isAlternateHostRequest, buildInitialRouteHtml, injectSeoHead, parseProductPath } from './seo.js';
@@ -271,13 +271,22 @@ app.get('/api/health', (_req, res) => {
   const responding = entries.filter(([_, s]) => s.status === 'ok').map(([id]) => id);
 
   const providerStatus = getHybridProviderStatus();
+  const catalogStats = getCatalogStats();
+  const zeroItemPlatforms = TOP_PLATFORMS
+    .map(p => p.id)
+    .filter(id => !(catalogStats.byPlatform?.[id] > 0));
 
   res.json({
     ok: true,
     engine: 'haggle-modular',
     provider: providerStatus.mode,
     providerStatus,
+    scheduler: getPriceSchedulerStatus(),
+    imageProxyMode: getImageProxyMode(),
     usersPersistence: getUsersPersistenceStatus(),
+    catalogPersistence: catalogStats.persistence,
+    priceHistoryPersistence: getPriceHistoryPersistenceStatus(),
+    zeroItemPlatforms,
     emailConfigured: isMailerConfigured(),
     emailStatus: getMailerStatus(),
     affiliateCoverage: {
@@ -444,7 +453,12 @@ app.use((err, _req, res, _next) => {
 
 const port = Number(process.env.PORT || 3000);
 
-const LIVE_WARMUP_PLATFORMS = ['amazon', 'flipkart', 'ajio', 'shopsy', 'firstcry', 'indiamart', 'myntra', 'tatacliq'];
+// Prioritize the 5 SerpApi-first stores that previously had 0/stub coverage, then the rest
+const LIVE_WARMUP_PLATFORMS = [
+  'nykaa', 'meesho', 'jiomart', 'snapdeal', 'tatacliq',
+  'amazon', 'flipkart', 'ajio', 'shopsy', 'firstcry', 'indiamart', 'myntra'
+];
+const MAX_WARMUP_PER_BOOT = 5;
 
 function sleep(ms) {
   return new Promise(resolve => {
@@ -454,10 +468,19 @@ function sleep(ms) {
 }
 
 function scheduleCatalogWarmup() {
+  if (String(process.env.ENABLE_STARTUP_WARMUP || 'true').trim().toLowerCase() === 'false') {
+    console.log('[warmup] Startup catalog warmup disabled via ENABLE_STARTUP_WARMUP=false.');
+    return;
+  }
+
   const timer = setTimeout(async () => {
     try {
       const stats = getCatalogStats();
-      const missing = LIVE_WARMUP_PLATFORMS.filter(id => !(stats.byPlatform?.[id] > 0));
+      const canUseSerp = hasSerpApiKey() && !getHybridProviderStatus().serpApiCooldownActive;
+      const missing = LIVE_WARMUP_PLATFORMS
+        .filter(id => !(stats.byPlatform?.[id] > 0))
+        .filter(id => !SERP_FIRST_PLATFORMS.has(id) || canUseSerp)
+        .slice(0, MAX_WARMUP_PER_BOOT);
       if (missing.length === 0) return;
 
       let warmed = 0;
@@ -473,7 +496,7 @@ function scheduleCatalogWarmup() {
           // Non-fatal: continue warming remaining platforms
         }
         if (i < missing.length - 1) {
-          await sleep(2000);
+          await sleep(2500);
         }
       }
 

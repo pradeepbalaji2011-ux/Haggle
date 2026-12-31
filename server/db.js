@@ -28,7 +28,10 @@ import { resolveDataDir } from './data-dir.js';
 
 const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 const PRICES_FILE = path.join(DATA_DIR, 'price_history.json');
-const MAX_PRICE_RECORDS = 5000;
+const MAX_PRICE_RECORDS = Math.max(
+  1000,
+  Math.min(25000, Number.parseInt(process.env.MAX_PRICE_RECORDS || '5000', 10) || 5000)
+);
 const DEDUPE_WINDOW_MS = 30 * 60 * 1000; // Suppress identical (product_key, store, price) within 30m
 const REMOTE_PUSH_MIN_INTERVAL_MS = Math.max(
   60 * 1000,
@@ -61,6 +64,14 @@ export function setPriceHistoryRemoteForTests(cfg) {
   }
 }
 
+function stripWrappingQuotes(value) {
+  const s = String(value || '').trim();
+  if (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
+
 function getRemoteConfig() {
   const source = remoteConfigOverride || {
     url: process.env.UPSTASH_REDIS_REST_URL,
@@ -68,9 +79,9 @@ function getRemoteConfig() {
     key: process.env.PRICE_HISTORY_REMOTE_KEY || 'haggle:price_history:v1',
     fetchFn: globalThis.fetch
   };
-  const rawUrl = String(source.url || '').trim().replace(/\/+$/, '');
-  const token = String(source.token || '').trim();
-  const key = String(source.key || 'haggle:price_history:v1').replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 120) || 'haggle:price_history:v1';
+  const rawUrl = stripWrappingQuotes(source.url).replace(/\/+$/, '');
+  const token = stripWrappingQuotes(source.token);
+  const key = stripWrappingQuotes(source.key || 'haggle:price_history:v1').replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 120) || 'haggle:price_history:v1';
   if (!rawUrl || !token || typeof source.fetchFn !== 'function') return null;
   try {
     const parsed = new URL(rawUrl);
@@ -79,6 +90,16 @@ function getRemoteConfig() {
   } catch {
     return null;
   }
+}
+
+export function getPriceHistoryPersistenceStatus() {
+  const remoteConfigured = Boolean(getRemoteConfig());
+  return {
+    mode: remoteConfigured ? 'remote-redis' : 'local-file',
+    remoteConfigured,
+    remoteLastSyncedAt,
+    maxCapacity: MAX_PRICE_RECORDS
+  };
 }
 
 function sanitizeHttpUrl(raw) {

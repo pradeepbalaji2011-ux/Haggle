@@ -403,7 +403,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
       : `${shortTitle} — Compare Prices | Haggle`;
     const seoDesc = lowestPrice != null
       ? `Compare ${title}${cleanBrand ? ` by ${cleanBrand}` : ''} live prices starting at ${formatPrice(lowestPrice)} across ${stores.length || 1} verified Indian store${stores.length === 1 ? '' : 's'}. Track price history & set drop alerts on Haggle.`
-      : `Compare live offers, specs, and observed price history for ${title} across 12 Indian stores on Haggle.`;
+      : `Compare live offers, specs, and observed price history for ${title} across top Indian stores on Haggle.`;
     const storeNames = [...new Set(stores.map(s => s?.store).filter(Boolean))];
     const stopWords = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'your', 'pack', 'pcs', 'set', 'new', 'best', 'only', 'all']);
     const titleTokens = title.replace(/[^\w\s+-]/g, ' ').split(/\s+/).filter(t => t.length >= 3 && !stopWords.has(t.toLowerCase())).slice(0, 8);
@@ -642,11 +642,11 @@ async function renderProductContent(container, data, productId, opts = {}) {
 
   const missingTop12Html = missingTop12Platforms.length > 0
     ? `
-      <section class="pdp-section-card pdp-availability-card" aria-label="Check remaining Top 12 platforms">
+      <section class="pdp-section-card pdp-availability-card" aria-label="Check remaining top platforms">
         <div class="pdp-section-head">
           <div>
             <h2 class="pdp-section-title">Check availability on other stores</h2>
-            <p class="pdp-section-sub">${top12MatchedCount} of ${totalPlatforms} top Indian stores matched live · search remaining stores directly</p>
+            <p class="pdp-section-sub">${top12MatchedCount} top Indian stores matched live · search remaining stores directly</p>
           </div>
         </div>
         <div class="top12-coverage-grid">
@@ -966,8 +966,8 @@ async function renderProductContent(container, data, productId, opts = {}) {
                 <h2 class="pdp-section-title">Compare Prices</h2>
                 <p id="pdpHydrateStatus" class="pdp-section-sub ${hydrating ? 'is-hydrating' : ''}">${
                   hydrating
-                    ? 'Checking live prices across 12 Indian stores…'
-                    : `${top12MatchedCount} of ${totalPlatforms} top Indian stores matched · one best offer per store`
+                    ? 'Checking live prices across top Indian stores…'
+                    : `${top12MatchedCount} top Indian stores matched · one best offer per store`
                 }</p>
               </div>
             </div>

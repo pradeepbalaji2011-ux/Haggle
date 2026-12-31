@@ -97,9 +97,15 @@ function getRemoteConfig() {
     key: process.env.CATALOG_REMOTE_KEY || 'haggle:catalog:v1',
     fetchFn: globalThis.fetch
   };
-  const rawUrl = String(source.url || '').trim().replace(/\/+$/, '');
-  const token = String(source.token || '').trim();
-  const key = cleanText(source.key || 'haggle:catalog:v1', 120) || 'haggle:catalog:v1';
+  const stripQuotes = (v) => {
+    const s = String(v || '').trim();
+    return s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))
+      ? s.slice(1, -1).trim()
+      : s;
+  };
+  const rawUrl = stripQuotes(source.url).replace(/\/+$/, '');
+  const token = stripQuotes(source.token);
+  const key = cleanText(stripQuotes(source.key || 'haggle:catalog:v1'), 120) || 'haggle:catalog:v1';
   if (!rawUrl || !token || typeof source.fetchFn !== 'function') {
     return null;
   }

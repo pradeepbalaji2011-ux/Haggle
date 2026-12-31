@@ -117,7 +117,7 @@ export function buildKnowledgeResponse(topic, stats = null, userQuery = '') {
   switch (topic) {
     case 'greeting':
       return {
-        text: `Hi! I'm **Haggle Assistant**, your shopping guide for comparing real prices across **12 Indian stores**.\n\nI can help you:\n• Check live & catalog prices (${countText} tracked listings right now)\n• Inspect real product specifications, RAM, storage, battery, material & colors\n• Compare offers across stores and spot price history trends\n• Answer anything about Haggle — alerts, wishlist, extension, web app, or support\n\nWhat are you looking for today?`,
+        text: `Hi! I'm **Haggle Assistant**, your shopping guide for comparing real prices across **top Indian stores**.\n\nI can help you:\n• Check live & catalog prices (${countText} tracked listings right now)\n• Inspect real product specifications, RAM, storage, battery, material & colors\n• Compare offers across stores and spot price history trends\n• Answer anything about Haggle — alerts, wishlist, extension, web app, or support\n\nWhat are you looking for today?`,
         spokenSummary: "Hi, I'm Haggle Assistant. Ask me about any product, price, spec, or Haggle feature.",
         actionLinks: [
           { label: 'Browse Deals', href: '#/deals' },
@@ -153,8 +153,8 @@ export function buildKnowledgeResponse(topic, stats = null, userQuery = '') {
 
     case 'about_haggle':
       return {
-        text: `**Haggle** is a free Indian price-comparison and tracking platform covering **12 major retailers** — with zero ads, zero sponsored rankings, and zero fake prices.\n\n**How to use Haggle:**\n1. **Search** any product, brand, or model (or browse a store directly from the homepage).\n2. **Compare Prices** side-by-side across retailers that carry the same listing.\n3. **Inspect Specs & Price Assessment** on every product page, including observed price history and real savings.\n4. **Set a Price Alert** to get an email notification when the price drops to your target.\n5. **Buy Directly** on the official retailer site via the store link.\n\nRight now, the verified catalog holds **${countText} priced listings**, and search checks live retailers in real time.`,
-        spokenSummary: 'Haggle compares real prices, specs, and observed price history across 12 major Indian retailers for free.',
+        text: `**Haggle** is a free Indian price-comparison and tracking platform covering **top Indian retailers** — with zero ads, zero sponsored rankings, and zero fake prices.\n\n**How to use Haggle:**\n1. **Search** any product, brand, or model (or browse a store directly from the homepage).\n2. **Compare Prices** side-by-side across retailers that carry the same listing.\n3. **Inspect Specs & Price Assessment** on every product page, including observed price history and real savings.\n4. **Set a Price Alert** to get an email notification when the price drops to your target.\n5. **Buy Directly** on the official retailer site via the store link.\n\nRight now, the verified catalog holds **${countText} priced listings**, and search checks live retailers in real time.`,
+        spokenSummary: 'Haggle compares real prices, specs, and observed price history across top Indian retailers for free.',
         actionLinks: [
           { label: 'Browse Deals', href: '#/deals' },
           { label: 'Chrome Extension', href: '#/extension' },
@@ -169,8 +169,8 @@ export function buildKnowledgeResponse(topic, stats = null, userQuery = '') {
 
     case 'platforms':
       return {
-        text: `**12 Supported Indian Retailers on Haggle:**\n\n${buildPlatformSummaryLines(stats)}\n\nClick any retailer below to browse its verified catalog directly, or ask me like *"Show products on Flipkart"* or *"Cheapest item on IndiaMART"*.`,
-        spokenSummary: 'Haggle supports 12 Indian retailers including Amazon India, Flipkart, Myntra, AJIO, Tata CLiQ, JioMart, Nykaa, Meesho, Shopsy, Snapdeal, FirstCry, and IndiaMART.',
+        text: `**Top Supported Indian Retailers on Haggle:**\n\n${buildPlatformSummaryLines(stats)}\n\nClick any retailer below to browse its verified catalog directly, or ask me like *"Show products on Flipkart"* or *"Cheapest item on IndiaMART"*.`,
+        spokenSummary: 'Haggle supports top Indian retailers including Amazon India, Flipkart, Myntra, AJIO, Tata CLiQ, JioMart, Nykaa, Meesho, Shopsy, Snapdeal, FirstCry, and IndiaMART.',
         actionLinks: [
           { label: 'Amazon India', href: '#/platform/amazon' },
           { label: 'Flipkart', href: '#/platform/flipkart' },
@@ -188,8 +188,8 @@ export function buildKnowledgeResponse(topic, stats = null, userQuery = '') {
 
     case 'extension':
       return {
-        text: `**Haggle Price Sync Companion (v${EXTENSION_VERSION})** is our Chrome/Edge extension that helps verify real store prices as you browse:\n\n• **One-click page sync** — capture the live price on any of the 12 supported Indian retailers\n• **Automatic round-robin queue** — checks queued catalog products with store-safe spacing and CAPTCHA pause\n• **Catalog counters** — displays both price checks synced by you and unique listings in the Haggle catalog\n\n**How to install:**\n1. Open **Extension** in Haggle's top menu and download the ZIP.\n2. Unzip the folder, open \`chrome://extensions\`, and turn on **Developer mode**.\n3. Click **Load unpacked** and select the unzipped folder.`,
-        spokenSummary: `Haggle Price Sync Companion version ${EXTENSION_VERSION} syncs real store prices from the 12 supported Indian retailers.`,
+        text: `**Haggle Price Sync Companion (v${EXTENSION_VERSION})** is our Chrome/Edge extension that helps verify real store prices as you browse:\n\n• **One-click page sync** — capture the live price on any of our top supported Indian retailers\n• **Automatic round-robin queue** — checks queued catalog products with store-safe spacing and CAPTCHA pause\n• **Catalog counters** — displays both price checks synced by you and unique listings in the Haggle catalog\n\n**How to install:**\n1. Open **Extension** in Haggle's top menu and download the ZIP.\n2. Unzip the folder, open \`chrome://extensions\`, and turn on **Developer mode**.\n3. Click **Load unpacked** and select the unzipped folder.`,
+        spokenSummary: `Haggle Price Sync Companion version ${EXTENSION_VERSION} syncs real store prices from top supported Indian retailers.`,
         actionLinks: [
           { label: 'Open Extension Page', href: '#/extension' }
         ],
@@ -344,7 +344,7 @@ export function buildKnowledgeResponse(topic, stats = null, userQuery = '') {
 
     case 'preferences':
       return {
-        text: `**Display & Language Settings:**\n• **Light / Dark mode:** Click the moon/sun toggle in the top header bar anytime — Haggle remembers your preference.\n• **Currency:** All prices on Haggle are shown in **Indian Rupees (₹ / INR)** matching the 12 Indian stores.\n• **Chat language:** You can ask me in English or simple Hinglish (like *"iPhone 16 ka price batao"* or *"Flipkart pe cheapest laptop"*).`,
+        text: `**Display & Language Settings:**\n• **Light / Dark mode:** Click the moon/sun toggle in the top header bar anytime — Haggle remembers your preference.\n• **Currency:** All prices on Haggle are shown in **Indian Rupees (₹ / INR)** matching top Indian stores.\n• **Chat language:** You can ask me in English or simple Hinglish (like *"iPhone 16 ka price batao"* or *"Flipkart pe cheapest laptop"*).`,
         spokenSummary: 'Toggle Light or Dark mode in the top bar. All prices are in INR, and you can chat in English or Hinglish.',
         actionLinks: [],
         chips: [

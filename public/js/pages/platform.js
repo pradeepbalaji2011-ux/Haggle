@@ -46,7 +46,7 @@ export async function renderPlatformPage(container, platformId, query = '') {
       <div class="search-page-container">
         <div class="search-empty-box">
           <h3>Retailer not found</h3>
-          <p>Select one of Haggle’s 12 connected Indian retailers to browse live products.</p>
+          <p>Select one of Haggle’s top connected Indian retailers to browse live products.</p>
           <a href="#/" class="back-home-btn">← Back to Home</a>
         </div>
       </div>

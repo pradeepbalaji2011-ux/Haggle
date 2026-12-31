@@ -868,183 +868,25 @@ export async function scrapeMyntra(query) {
 
 // ─── Nykaa Scraper ──────────────────────────────────────────────────────────
 
-export async function scrapeNykaa(query) {
-  try {
-    const cleanQ = String(query || '').trim();
-    if (!cleanQ) return [];
+// Direct HTML scraping for Nykaa, Meesho, and Tata CLiQ cannot extract reliable prices
+// without rendering client-side JS or fetching individual PDPs. These platforms are
+// served via SerpApi (Google Shopping + site: organic lookups) in hybrid.js instead.
+export const NON_WORKING_DIRECT_SCRAPERS = new Set(['nykaa', 'meesho', 'tatacliq']);
 
-    const url = `https://www.nykaa.com/search/result/?q=${encodeURIComponent(cleanQ)}`;
-    let html = '';
-    try {
-      const res = await fetch(url, {
-        signal: AbortSignal.timeout(5000),
-        headers: {
-          'User-Agent': nextUserAgent(),
-          'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
-          'Referer': 'https://www.google.com/'
-        }
-      });
-      if (res.ok) html = await res.text();
-    } catch {
-      html = '';
-    }
-
-    const products = [];
-
-    // Parse product card links from Nykaa HTML if returned
-    if (html && html.includes('/p/')) {
-      const matches = [...html.matchAll(/href="(\/[^"]*\/p\/[^"?#]+)"/g)];
-      const seen = new Set();
-      for (const m of matches) {
-        if (products.length >= MAX_PER_STORE) break;
-        const path = m[1];
-        if (seen.has(path)) continue;
-        seen.add(path);
-
-        const fullUrl = `https://www.nykaa.com${path}`;
-        const linkCheck = validateAndCleanBuyUrl(fullUrl, 'Nykaa');
-        if (!linkCheck.valid || !linkCheck.cleanUrl) continue;
-
-        const slugTitle = path.split('/p/')[0].replace(/^\//, '').replace(/-/g, ' ');
-        const brand = detectBrand(slugTitle);
-
-        // No price can be reliably extracted from slug alone — skip products without a real price
-        // Real price extraction requires the product detail page; skip stub-only links
-      }
-    }
-
-    return products;
-  } catch (err) {
-    console.warn('[html-scraper] Nykaa query failed:', err.message);
-    return [];
-  }
+export async function scrapeNykaa(_query) {
+  return [];
 }
 
 // ─── Meesho Scraper ─────────────────────────────────────────────────────────
 
-export async function scrapeMeesho(query) {
-  try {
-    const cleanQ = String(query || '').trim();
-    if (!cleanQ) return [];
-
-    const url = `https://www.meesho.com/search?q=${encodeURIComponent(cleanQ)}`;
-    let html = '';
-    try {
-      const res = await fetch(url, {
-        signal: AbortSignal.timeout(5000),
-        headers: {
-          'User-Agent': nextUserAgent(),
-          'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
-          'Referer': 'https://www.google.com/'
-        }
-      });
-      if (res.ok) html = await res.text();
-    } catch {
-      html = '';
-    }
-
-    const products = [];
-
-    // Parse product listings from Meesho HTML if returned
-    if (html && (html.includes('/s/p/') || html.includes('/p/'))) {
-      const matches = [...html.matchAll(/href="(\/(?:s\/)?p\/[^"?#]+)"/g)];
-      const seen = new Set();
-      for (const m of matches) {
-        if (products.length >= MAX_PER_STORE) break;
-        const path = m[1];
-        if (seen.has(path)) continue;
-        seen.add(path);
-
-        const fullUrl = `https://www.meesho.com${path}`;
-        const linkCheck = validateAndCleanBuyUrl(fullUrl, 'Meesho');
-        if (!linkCheck.valid || !linkCheck.cleanUrl) continue;
-
-        const slugTitle = path.replace(/^\/(?:s\/)?p\//, '').replace(/[-_]/g, ' ');
-
-        // No real price is available from slug alone — skip stub links without prices
-        // Real price extraction requires the Meesho product detail page
-      }
-    }
-
-    return products;
-  } catch (err) {
-    console.warn('[html-scraper] Meesho query failed:', err.message);
-    return [];
-  }
+export async function scrapeMeesho(_query) {
+  return [];
 }
 
 // ─── Tata CLiQ Scraper ──────────────────────────────────────────────────────
 
-export async function scrapeTataCLiQ(query) {
-  try {
-    const cleanQ = String(query || '').trim();
-    if (!cleanQ) return [];
-
-    const url = `https://www.tatacliq.com/search/?searchCategory=all&text=${encodeURIComponent(cleanQ)}`;
-    let html = '';
-    try {
-      const res = await fetch(url, {
-        signal: AbortSignal.timeout(5000),
-        headers: {
-          'User-Agent': nextUserAgent(),
-          'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8',
-          'Referer': 'https://www.google.com/'
-        }
-      });
-      if (res.ok) html = await res.text();
-    } catch {
-      html = '';
-    }
-
-    const products = [];
-
-    // Parse product listings from Tata CLiQ HTML if returned
-    if (html && (html.includes('/p-mp') || html.includes('/p-'))) {
-      const matches = [...html.matchAll(/href="(\/[^"]*\/p-[^"?#]+)"/g)];
-      const seen = new Set();
-      for (const m of matches) {
-        if (products.length >= MAX_PER_STORE) break;
-        const path = m[1];
-        if (seen.has(path)) continue;
-        seen.add(path);
-
-        const fullUrl = `https://www.tatacliq.com${path}`;
-        const linkCheck = validateAndCleanBuyUrl(fullUrl, 'Tata CLiQ');
-        if (!linkCheck.valid || !linkCheck.cleanUrl) continue;
-
-        const slugTitle = path.split('/p-')[0].replace(/^\//, '').replace(/-/g, ' ');
-        if (!slugTitle || slugTitle.length < 3) continue;
-
-        products.push({
-          id: `tatacliq-${Math.random().toString(36).slice(2, 10)}`,
-          productId: path.split('/p-')[1] || cleanQ,
-          pageToken: null,
-          name: slugTitle,
-          brand: detectBrand(slugTitle),
-          image: null,
-          price: null,
-          currency: 'INR',
-          store: 'Tata CLiQ',
-          platformId: 'tatacliq',
-          badgeColor: '#0F172A',
-          buyUrl: linkCheck.cleanUrl,
-          rating: null,
-          reviews: null,
-          delivery: 'Tata CLiQ Express / 100% Genuine Warranty',
-          inStock: true,
-          lowestPrice: null,
-          highestPrice: null,
-          storeCount: 1,
-          stores: []
-        });
-      }
-    }
-
-    return products;
-  } catch (err) {
-    console.warn('[html-scraper] Tata CLiQ query failed:', err.message);
-    return [];
-  }
+export async function scrapeTataCLiQ(_query) {
+  return [];
 }
 
 // ─── Snapdeal Scraper ───────────────────────────────────────────────────────
@@ -1305,58 +1147,76 @@ export async function searchShopping(query, options = {}) {
     };
   }
 
-  // Scrape all 12 platforms concurrently with a soft deadline so one slow store never stalls results
+  // Scrape targeted working platforms concurrently (respecting options.onlyPlatforms
+  // and skipping non-working stub scrapers that belong on SerpApi)
   const deadlineMs = Number.isFinite(Number(options?.deadlineMs))
     ? Math.max(500, Number(options.deadlineMs))
     : SEARCH_DEADLINE_MS;
-  const run = (fn) => withTimeoutReject(fn(cleanQuery), deadlineMs, `scraper timeout after ${deadlineMs}ms`);
+  const allowSet = options?.onlyPlatforms
+    ? new Set(Array.from(options.onlyPlatforms, id => String(id).toLowerCase().trim()))
+    : null;
+  const shouldRun = (id) => {
+    if (NON_WORKING_DIRECT_SCRAPERS.has(id)) return false;
+    if (allowSet && !allowSet.has(id)) return false;
+    return true;
+  };
+  const runIfEnabled = (id, fn) => {
+    if (!shouldRun(id)) return Promise.resolve({ skipped: true, value: [] });
+    return withTimeoutReject(fn(cleanQuery), deadlineMs, `scraper timeout after ${deadlineMs}ms`);
+  };
   const [
     amzResult, fkResult, ajioResult, jioResult, imResult,
     shopsyResult, myntraResult, nykaaResult, meeshoResult, tatacliqResult,
     fcResult, snapResult
   ] = await Promise.allSettled([
-    run(scrapeAmazonIndia),
-    run(scrapeFlipkart),
-    run(scrapeAJIO),
-    run(scrapeJioMart),
-    run(scrapeIndiaMART),
-    run(scrapeShopsy),
-    run(scrapeMyntra),
-    run(scrapeNykaa),
-    run(scrapeMeesho),
-    run(scrapeTataCLiQ),
-    run(scrapeFirstCry),
-    run(scrapeSnapdeal)
+    runIfEnabled('amazon', scrapeAmazonIndia),
+    runIfEnabled('flipkart', scrapeFlipkart),
+    runIfEnabled('ajio', scrapeAJIO),
+    runIfEnabled('jiomart', scrapeJioMart),
+    runIfEnabled('indiamart', scrapeIndiaMART),
+    runIfEnabled('shopsy', scrapeShopsy),
+    runIfEnabled('myntra', scrapeMyntra),
+    runIfEnabled('nykaa', scrapeNykaa),
+    runIfEnabled('meesho', scrapeMeesho),
+    runIfEnabled('tatacliq', scrapeTataCLiQ),
+    runIfEnabled('firstcry', scrapeFirstCry),
+    runIfEnabled('snapdeal', scrapeSnapdeal)
   ]);
 
-  const amzItems = amzResult.status === 'fulfilled' ? amzResult.value : [];
-  const fkItems = fkResult.status === 'fulfilled' ? fkResult.value : [];
-  const ajioItems = ajioResult.status === 'fulfilled' ? ajioResult.value : [];
-  const jioItems = jioResult.status === 'fulfilled' ? jioResult.value : [];
-  const imItems = imResult.status === 'fulfilled' ? imResult.value : [];
-  const shopsyItems = shopsyResult.status === 'fulfilled' ? shopsyResult.value : [];
-  const myntraItems = myntraResult.status === 'fulfilled' ? myntraResult.value : [];
-  const nykaaItems = nykaaResult.status === 'fulfilled' ? nykaaResult.value : [];
-  const meeshoItems = meeshoResult.status === 'fulfilled' ? meeshoResult.value : [];
-  const tatacliqItems = tatacliqResult.status === 'fulfilled' ? tatacliqResult.value : [];
-  const fcItems = fcResult.status === 'fulfilled' ? fcResult.value : [];
-  const snapItems = snapResult.status === 'fulfilled' ? snapResult.value : [];
+  const unpack = (res) => (res.status === 'fulfilled' && Array.isArray(res.value) ? res.value : []);
+  const wasSkipped = (res) => res.status === 'fulfilled' && res.value && res.value.skipped === true;
 
-  // Record per-scraper health after every search
-  _recordScraperHealth([
-    { id: 'amazon',   result: amzResult,      items: amzItems },
-    { id: 'flipkart', result: fkResult,        items: fkItems },
-    { id: 'ajio',     result: ajioResult,      items: ajioItems },
-    { id: 'jiomart',  result: jioResult,       items: jioItems },
-    { id: 'indiamart',result: imResult,        items: imItems },
-    { id: 'shopsy',   result: shopsyResult,    items: shopsyItems },
-    { id: 'myntra',   result: myntraResult,    items: myntraItems },
-    { id: 'nykaa',    result: nykaaResult,     items: nykaaItems },
-    { id: 'meesho',   result: meeshoResult,    items: meeshoItems },
-    { id: 'tatacliq', result: tatacliqResult,  items: tatacliqItems },
-    { id: 'firstcry', result: fcResult,        items: fcItems },
-    { id: 'snapdeal', result: snapResult,       items: snapItems },
-  ]);
+  const amzItems = unpack(amzResult);
+  const fkItems = unpack(fkResult);
+  const ajioItems = unpack(ajioResult);
+  const jioItems = unpack(jioResult);
+  const imItems = unpack(imResult);
+  const shopsyItems = unpack(shopsyResult);
+  const myntraItems = unpack(myntraResult);
+  const nykaaItems = unpack(nykaaResult);
+  const meeshoItems = unpack(meeshoResult);
+  const tatacliqItems = unpack(tatacliqResult);
+  const fcItems = unpack(fcResult);
+  const snapItems = unpack(snapResult);
+
+  // Record per-scraper health only for scrapers that actually executed this request
+  const executedHealth = [
+    { id: 'amazon',    result: amzResult,     items: amzItems },
+    { id: 'flipkart',  result: fkResult,      items: fkItems },
+    { id: 'ajio',      result: ajioResult,    items: ajioItems },
+    { id: 'jiomart',   result: jioResult,     items: jioItems },
+    { id: 'indiamart', result: imResult,      items: imItems },
+    { id: 'shopsy',    result: shopsyResult,  items: shopsyItems },
+    { id: 'myntra',    result: myntraResult,  items: myntraItems },
+    { id: 'nykaa',     result: nykaaResult,   items: nykaaItems },
+    { id: 'meesho',    result: meeshoResult,  items: meeshoItems },
+    { id: 'tatacliq',  result: tatacliqResult,items: tatacliqItems },
+    { id: 'firstcry',  result: fcResult,      items: fcItems },
+    { id: 'snapdeal',  result: snapResult,    items: snapItems }
+  ].filter(entry => !wasSkipped(entry.result));
+  if (executedHealth.length > 0) {
+    _recordScraperHealth(executedHealth);
+  }
 
   // Interleave results so all platforms are represented across top positions
   const sources = [
@@ -1374,7 +1234,7 @@ export async function searchShopping(query, options = {}) {
   }
 
   console.log(
-    `[html-scraper] "${cleanQuery}": ` +
+    `[html-scraper] "${cleanQuery}" (${executedHealth.length} active stores): ` +
     `${amzItems.length} Amz + ${fkItems.length} FK + ` +
     `${ajioItems.length} AJIO + ${jioItems.length} Jio + ` +
     `${shopsyItems.length} Shopsy + ${myntraItems.length} Myntra + ` +

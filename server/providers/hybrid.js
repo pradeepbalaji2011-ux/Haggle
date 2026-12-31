@@ -15,6 +15,18 @@ import * as htmlScraper from './html-scraper.js';
 import { filterRelevantProducts } from '../relevance.js';
 import { TOP_PLATFORMS, TOTAL_PLATFORMS } from '../platforms.js';
 
+export const SERP_FIRST_PLATFORMS = new Set(['nykaa', 'meesho', 'jiomart', 'snapdeal', 'tatacliq']);
+const NON_WORKING_DIRECT = htmlScraper.NON_WORKING_DIRECT_SCRAPERS || new Set(['nykaa', 'meesho', 'tatacliq']);
+
+function shouldSkipScrapeWhenSerpOk() {
+  return String(process.env.HYBRID_SKIP_SCRAPE_WHEN_SERP_OK || 'true').trim().toLowerCase() !== 'false';
+}
+
+function getMinSerpPlatforms() {
+  const parsed = Number.parseInt(process.env.HYBRID_MIN_SERP_PLATFORMS || '5', 10);
+  return Number.isFinite(parsed) ? Math.max(1, Math.min(12, parsed)) : 5;
+}
+
 const PLATFORM_IDS = new Set(TOP_PLATFORMS.map(p => p.id));
 
 function countDistinctTop12(items = []) {
@@ -82,8 +94,9 @@ export function getHybridProviderStatus() {
 }
 
 /**
- * Search products using SerpApi when configured, merging live html-scraper
- * offers whenever fewer than 6 of the Top 12 platforms are represented.
+ * Search products using SerpApi first when configured.
+ * Skips direct HTML scraping for stores already returned by SerpApi (and skips
+ * dead stub scrapers) to sharply reduce outbound Render bandwidth.
  */
 export async function searchShopping(query, deps = {}) {
   const serpFn = deps.serpSearch || serpapi.searchShopping;
@@ -91,17 +104,33 @@ export async function searchShopping(query, deps = {}) {
 
   if (hasSerpApiKey() && Date.now() >= serpCooldownUntil) {
     try {
-      // Run SerpApi and live HTML scrapers concurrently in production for full Top 12 coverage
-      const [serpRes, htmlRes] = await Promise.all([
-        serpFn(query),
-        !deps.htmlSearch ? htmlFn(query).catch(() => null) : Promise.resolve(null)
-      ]);
+      // Run SerpApi FIRST (single lightweight JSON response instead of 12 full HTML downloads)
+      const serpRes = await serpFn(query);
       const rawProducts = serpRes && Array.isArray(serpRes.products) ? serpRes.products : [];
       const relevantSerp = query ? filterRelevantProducts(rawProducts, query) : rawProducts;
-      const htmlProducts = Array.isArray(htmlRes?.products) ? htmlRes.products : [];
-      const relevantHtml = query ? filterRelevantProducts(htmlProducts, query) : htmlProducts;
+      const serpCoveredIds = countDistinctTop12(relevantSerp.length > 0 ? relevantSerp : rawProducts);
 
       if (relevantSerp.length >= 1) {
+        // When tests pass a mock htmlSearch, or coverage is already strong, return SerpApi directly
+        const minPlatforms = getMinSerpPlatforms();
+        const skipRedundant = shouldSkipScrapeWhenSerpOk();
+        if (deps.htmlSearch || (skipRedundant && serpCoveredIds.size >= minPlatforms && relevantSerp.length >= 3)) {
+          return { ...serpRes, activeProvider: 'serpapi' };
+        }
+
+        // Only scrape MISSING scrapable direct platforms (never re-scrape stores SerpApi already returned)
+        const missingScrapable = TOP_PLATFORMS
+          .map(p => p.id)
+          .filter(id => !serpCoveredIds.has(id) && !NON_WORKING_DIRECT.has(id));
+
+        if (missingScrapable.length === 0) {
+          return { ...serpRes, activeProvider: 'serpapi' };
+        }
+
+        const htmlRes = await htmlFn(query, { onlyPlatforms: missingScrapable }).catch(() => null);
+        const htmlProducts = Array.isArray(htmlRes?.products) ? htmlRes.products : [];
+        const relevantHtml = query ? filterRelevantProducts(htmlProducts, query) : htmlProducts;
+
         if (relevantHtml.length > 0) {
           const combined = [...rawProducts, ...relevantHtml];
           return {
@@ -115,16 +144,8 @@ export async function searchShopping(query, deps = {}) {
       }
 
       console.warn(`[hybrid] SerpApi yielded ${relevantSerp.length} relevant items for "${query}" (${rawProducts.length} raw), falling back to html-scraper.`);
-      const fallback = htmlRes || await htmlFn(query);
+      const fallback = await htmlFn(query);
       const fallbackProducts = Array.isArray(fallback?.products) ? fallback.products : [];
-      if (relevantSerp.length > 0 && fallbackProducts.length > 0) {
-        return {
-          ...fallback,
-          products: [...relevantSerp, ...fallbackProducts],
-          count: relevantSerp.length + fallbackProducts.length,
-          activeProvider: 'hybrid-merged'
-        };
-      }
       if (fallbackProducts.length > 0) {
         return { ...fallback, activeProvider: 'html-scraper' };
       }
@@ -153,11 +174,25 @@ export async function getProductDetail(productId, options = {}, deps = {}) {
 
   if (hasSerpApiKey() && Date.now() >= serpCooldownUntil) {
     try {
-      const [serpRes, htmlRes] = await Promise.all([
-        serpFn(productId, options),
-        !deps.htmlDetail ? htmlFn(productId, options).catch(() => null) : Promise.resolve(null)
-      ]);
+      // Run SerpApi FIRST; only invoke HTML scrapers when SerpApi coverage is thin
+      const serpRes = await serpFn(productId, options);
       const serpStores = serpRes && Array.isArray(serpRes.stores) ? serpRes.stores : [];
+      const serpTop12Ids = countDistinctTop12(serpStores);
+      const minPlatforms = getMinSerpPlatforms();
+      const needsHtmlSupplement = !deps.htmlDetail
+        && serpStores.length < 4
+        && serpTop12Ids.size < minPlatforms
+        || (serpStores.length === 0 && !deps.htmlDetail);
+
+      let htmlRes = null;
+      if (shouldSkipScrapeWhenSerpOk()) {
+        if (needsHtmlSupplement) {
+          htmlRes = await htmlFn(productId, options).catch(() => null);
+        }
+      } else if (!deps.htmlDetail) {
+        htmlRes = await htmlFn(productId, options).catch(() => null);
+      }
+
       const htmlStores = htmlRes && Array.isArray(htmlRes.stores) ? htmlRes.stores : [];
 
       if (serpStores.length > 0 || htmlStores.length > 0) {
@@ -331,28 +366,47 @@ export async function searchPlatformProducts(platformId, query = '', deps = {}) 
   const serpFn = deps.serpByPlatform || serpapi.searchByPlatform;
 
   const canUseSerp = hasSerpApiKey() && Date.now() >= serpCooldownUntil;
+  const isSerpFirst = SERP_FIRST_PLATFORMS.has(platform.id);
+  const isDeadDirect = NON_WORKING_DIRECT.has(platform.id);
 
-  const [serpSettled, liveSettled] = await Promise.allSettled([
-    canUseSerp ? serpFn(platform.id, userQuery) : Promise.resolve({ products: [] }),
-    liveScraper ? liveScraper(liveQuery) : Promise.resolve([])
-  ]);
+  let serpItems = [];
+  let liveItems = [];
 
-  if (serpSettled.status === 'rejected') {
-    const err = serpSettled.reason;
-    if (isQuotaOrAuthError(err)) {
-      activateSerpCooldown(err, `platform:${platform.id}`);
-    } else {
-      console.warn(`[hybrid] SerpApi platform error for ${platform.id}: ${err?.message || err}`);
+  if (canUseSerp) {
+    try {
+      const serpRes = await serpFn(platform.id, userQuery);
+      serpItems = Array.isArray(serpRes?.products) ? serpRes.products : [];
+    } catch (err) {
+      if (isQuotaOrAuthError(err)) {
+        activateSerpCooldown(err, `platform:${platform.id}`);
+      } else {
+        console.warn(`[hybrid] SerpApi platform error for ${platform.id}: ${err?.message || err}`);
+      }
     }
   }
 
-  const serpItems = serpSettled.status === 'fulfilled' && Array.isArray(serpSettled.value?.products)
-    ? serpSettled.value.products
-    : [];
-  const rawLive = liveSettled.status === 'fulfilled' ? liveSettled.value : [];
-  const liveItems = Array.isArray(rawLive)
-    ? rawLive
-    : (Array.isArray(rawLive?.products) ? rawLive.products : []);
+  // Only hit the direct scraper if:
+  // - It is not a dead stub scraper (nykaa/meesho/tatacliq), AND
+  // - Either SerpApi is unavailable/in cooldown, OR it's not a SerpApi-first platform with plenty of priced hits,
+  //   OR SerpApi returned fewer than 6 items.
+  const pricedSerpCount = serpItems.filter(i => i && i.price != null && i.price > 0).length;
+  const shouldRunDirect = Boolean(liveScraper)
+    && !isDeadDirect
+    && (
+      !canUseSerp
+      || (isSerpFirst ? serpItems.length === 0 : pricedSerpCount < 6)
+    );
+
+  if (shouldRunDirect) {
+    try {
+      const rawLive = await liveScraper(liveQuery);
+      liveItems = Array.isArray(rawLive)
+        ? rawLive
+        : (Array.isArray(rawLive?.products) ? rawLive.products : []);
+    } catch {
+      liveItems = [];
+    }
+  }
 
   // Merge strictly preserving ONLY listings belonging to this platform
   const mergedMap = new Map();

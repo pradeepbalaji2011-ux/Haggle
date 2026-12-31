@@ -409,23 +409,56 @@ export async function runPriceTrackerCycle() {
   }
 }
 
-/**
- * Starts the scheduled price history background job
- * @param {number} intervalMs Defaults to 30 minutes
- */
-export function startPriceScheduler(intervalMs = 30 * 60 * 1000) {
-  // Run once shortly after startup (after 5 seconds)
-  const startupTimer = setTimeout(() => {
-    runPriceTrackerCycle();
-  }, 5000);
-  if (startupTimer.unref) startupTimer.unref();
+export const DEFAULT_SCHEDULER_INTERVAL_MS = 12 * 60 * 60 * 1000; // 12 hours
+const MIN_SCHEDULER_INTERVAL_MS = 60 * 60 * 1000; // 1 hour hard floor
 
-  // Set recurring timer
+export function isPriceSchedulerEnabled() {
+  return String(process.env.ENABLE_PRICE_SCHEDULER || 'false').trim().toLowerCase() === 'true';
+}
+
+export function resolveSchedulerIntervalMs(overrideMs) {
+  const envVal = Number.parseInt(process.env.PRICE_SCHEDULER_INTERVAL_MS || '', 10);
+  const candidate = Number.isFinite(Number(overrideMs)) && Number(overrideMs) > 0
+    ? Number(overrideMs)
+    : (Number.isFinite(envVal) && envVal > 0 ? envVal : DEFAULT_SCHEDULER_INTERVAL_MS);
+  return Math.max(MIN_SCHEDULER_INTERVAL_MS, candidate);
+}
+
+export function getPriceSchedulerStatus() {
+  const enabled = isPriceSchedulerEnabled();
+  const intervalMs = resolveSchedulerIntervalMs();
+  return {
+    enabled,
+    intervalMinutes: Math.round(intervalMs / 60000),
+    running: isCycleRunning
+  };
+}
+
+/**
+ * Starts the scheduled price history background job.
+ * Disabled by default to prevent excessive outbound bandwidth on Render;
+ * opt in with ENABLE_PRICE_SCHEDULER=true (defaults to a 12h interval, min 1h).
+ * Trending data still refreshes locally from disk on startup (0 outbound bytes).
+ * @param {number} [intervalMs] Optional interval override (floored to 1 hour)
+ */
+export function startPriceScheduler(intervalMs) {
+  // Always refresh trending stats locally from existing disk records (zero network usage)
+  const trendingBootTimer = setTimeout(() => {
+    refreshTrendingData();
+  }, 3000);
+  if (trendingBootTimer.unref) trendingBootTimer.unref();
+
+  if (!isPriceSchedulerEnabled()) {
+    console.log('[scheduler] Background live price scraping disabled by default (set ENABLE_PRICE_SCHEDULER=true to enable, or use GitHub Actions cron).');
+    return null;
+  }
+
+  const effectiveIntervalMs = resolveSchedulerIntervalMs(intervalMs);
   const timer = setInterval(() => {
     runPriceTrackerCycle();
-  }, intervalMs);
+  }, effectiveIntervalMs);
   if (timer.unref) timer.unref();
 
-  console.log('[scheduler] Price history background scheduler started (30m interval)');
+  console.log(`[scheduler] Price history background scheduler started (${Math.round(effectiveIntervalMs / 60000)}m interval, no startup scrape burst)`);
   return timer;
 }
