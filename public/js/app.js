@@ -500,8 +500,18 @@ document.addEventListener('DOMContentLoaded', async () => {
       compareBtn.setAttribute('aria-expanded', String(willOpen));
     });
     compareMenu.querySelectorAll('a').forEach(link => {
-      link.addEventListener('click', closeCompareMenu);
+      link.addEventListener('click', (e) => {
+        const href = link.getAttribute('href') || '';
+        if (href.startsWith('#/')) {
+          e.preventDefault();
+          closeCompareMenu();
+          window.location.hash = href;
+          return;
+        }
+        setTimeout(closeCompareMenu, 0);
+      });
     });
+    window.addEventListener('hashchange', closeCompareMenu);
     document.addEventListener('click', (e) => {
       if (!compareMenu.hidden && !compareMenu.contains(e.target) && !compareBtn.contains(e.target)) {
         closeCompareMenu();

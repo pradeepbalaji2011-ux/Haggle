@@ -19,7 +19,7 @@ import path from 'node:path';
 import { rateLimit } from 'express-rate-limit';
 import { resolveDataDir } from '../data-dir.js';
 import { hasSerpApiKey, getHybridProviderStatus } from '../providers/hybrid.js';
-import { enrichGroceryItemMeta, enrichGroceryItemsBatch } from '../providers/grocery-scraper.js';
+import { enrichGroceryItemMeta, enrichGroceryItemsBatch, fetchLiveQuickCommercePrices } from '../providers/grocery-scraper.js';
 
 const router = express.Router();
 const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
@@ -354,7 +354,31 @@ async function fetchSerpApiGroceryOffers(query) {
     if (!res.ok || data.error) return [];
 
     const organic = Array.isArray(data.organic_results) ? data.organic_results : [];
+    const shopping = [
+      ...(Array.isArray(data.shopping_results) ? data.shopping_results : []),
+      ...(Array.isArray(data.inline_shopping_results) ? data.inline_shopping_results : [])
+    ];
     const items = [];
+
+    for (const s of shopping) {
+      const store = matchGroceryStore(s.link || s.product_link || '', s.source || '');
+      if (!store) continue;
+      const price = Number(s.extracted_price) > 0 ? Number(s.extracted_price) : parsePriceFromText(s.price || '');
+      if (!price) continue;
+      const cleanName = String(s.title || query).trim();
+      if (!cleanName) continue;
+      items.push({
+        storeId: store.id,
+        name: cleanName,
+        price,
+        mrp: null,
+        unit: '',
+        image: typeof s.thumbnail === 'string' && /^https:\/\//i.test(s.thumbnail) ? s.thumbnail : null,
+        buyUrl: s.link || store.searchUrl(cleanName),
+        updatedAt: new Date().toISOString()
+      });
+    }
+
     for (const r of organic) {
       const store = matchGroceryStore(r.link, r.source || '');
       if (!store) continue;
@@ -452,10 +476,18 @@ router.get('/search', groceryLimiter, async (req, res) => {
   const selectedCategory = GROCERY_CATEGORIES.find(c => c.slug === categorySlug) || null;
   const effectiveQuery = q || selectedCategory?.query || '';
 
-  // 1. Live SerpApi lookup (when configured and not in quota cooldown)
+  // 1. Live quick-commerce prices (direct store APIs + SerpApi when available) in parallel
   let serpOffers = [];
+  let liveQuickOffers = [];
   if (effectiveQuery) {
-    serpOffers = await fetchSerpApiGroceryOffers(effectiveQuery);
+    [serpOffers, liveQuickOffers] = await Promise.all([
+      fetchSerpApiGroceryOffers(effectiveQuery),
+      fetchLiveQuickCommercePrices(effectiveQuery, pincode)
+    ]);
+    if (liveQuickOffers.length > 0) {
+      _groceryItems = [..._groceryItems, ...liveQuickOffers].slice(-2000);
+      saveGroceryCatalog();
+    }
   }
 
   // 2. Match synced/cached real offers strictly from Zepto, Blinkit, Swiggy Instamart
@@ -473,7 +505,7 @@ router.get('/search', groceryLimiter, async (req, res) => {
     return qTokens.some(t => hay.includes(t));
   });
 
-  const allLiveOffers = [...serpOffers, ...localMatches].filter(o =>
+  const allLiveOffers = [...liveQuickOffers, ...serpOffers, ...localMatches].filter(o =>
     storeFilter === 'all' || !GROCERY_STORE_MAP.has(storeFilter) || o.storeId === storeFilter
   );
   const liveProducts = groupOffersIntoProducts(allLiveOffers).slice(0, 30);
@@ -564,12 +596,18 @@ router.get('/item/:id', groceryLimiter, async (req, res) => {
   const searchQuery = matchedEntry?.query || queryParam || name;
 
   // Check real observed offers strictly across Zepto, Blinkit, Swiggy Instamart
-  let serpOffers = [];
-  if (hasSerpApiKey() && !getHybridProviderStatus().serpApiCooldownActive) {
-    serpOffers = await fetchSerpApiGroceryOffers(searchQuery);
+  const [serpOffers, liveQuickOffers] = await Promise.all([
+    (hasSerpApiKey() && !getHybridProviderStatus().serpApiCooldownActive)
+      ? fetchSerpApiGroceryOffers(searchQuery)
+      : Promise.resolve([]),
+    fetchLiveQuickCommercePrices(searchQuery, pincode)
+  ]);
+  if (liveQuickOffers.length > 0) {
+    _groceryItems = [..._groceryItems, ...liveQuickOffers].slice(-2000);
+    saveGroceryCatalog();
   }
   const qTokens = searchQuery.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(t => t.length >= 2);
-  const observedOffers = [...serpOffers, ..._groceryItems].filter(o => {
+  const observedOffers = [...liveQuickOffers, ...serpOffers, ..._groceryItems].filter(o => {
     if (!GROCERY_STORE_MAP.has(o.storeId)) return false;
     const hay = `${o.name}`.toLowerCase();
     const hits = qTokens.filter(t => hay.includes(t)).length;

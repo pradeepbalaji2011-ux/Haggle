@@ -15879,14 +15879,26 @@ body {
     padding: 7px 11px;
     font-size: 0.78rem;
     gap: 4px;
+    touch-action: manipulation;
+  }
+  .hg-compare-dropdown-wrap {
+    z-index: 900;
   }
   .hg-compare-menu {
-    position: fixed;
-    left: 12px;
-    right: 12px;
-    top: 158px;
-    width: auto;
+    position: absolute;
+    top: calc(100% + 10px);
+    left: -96px;
+    right: auto;
+    width: min(328px, calc(100vw - 24px));
     max-width: calc(100vw - 24px);
+    z-index: 950;
+    pointer-events: auto;
+  }
+  .hg-compare-card {
+    pointer-events: auto;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: rgba(13, 48, 40, 0.12);
   }
   .groc-page {
     padding: 12px 14px 48px;
