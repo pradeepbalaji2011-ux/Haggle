@@ -24,10 +24,22 @@
     { id: 'indiamart', name: 'IndiaMART', hosts: ['indiamart.com'] }
   ];
 
-  function detectPlatform(hostname) {
+  const QUICK_COMMERCE_PLATFORMS = [
+    { id: 'zepto', name: 'Zepto', hosts: ['zeptonow.com', 'zepto.com'], channel: 'grocery' },
+    { id: 'blinkit', name: 'Blinkit', hosts: ['blinkit.com'], channel: 'grocery' },
+    { id: 'instamart', name: 'Swiggy Instamart', hosts: ['swiggy.com'], pathPrefix: '/instamart', channel: 'grocery' }
+  ];
+
+  function detectPlatform(hostname, pathname = window.location.pathname) {
     const clean = String(hostname || '').toLowerCase().replace(/^www\./, '');
-    return PLATFORMS.find(p =>
+    const retail = PLATFORMS.find(p =>
       p.hosts.some(h => clean === h || clean.endsWith('.' + h))
+    );
+    if (retail) return retail;
+    const pathClean = String(pathname || '').toLowerCase();
+    return QUICK_COMMERCE_PLATFORMS.find(p =>
+      p.hosts.some(h => clean === h || clean.endsWith('.' + h)) &&
+      (!p.pathPrefix || pathClean.startsWith(p.pathPrefix))
     ) || null;
   }
 
@@ -166,7 +178,8 @@
               inStock,
               buyUrl,
               store: platform.name,
-              platformId: platform.id
+              platformId: platform.id,
+              ...(platform.channel ? { channel: platform.channel } : {})
             };
           }
         }
@@ -238,6 +251,18 @@
     } else if (platform.id === 'indiamart') {
       name = firstText(['h1']);
       price = parseINR(firstText(['.price-unit', '.prc']));
+    } else if (platform.id === 'zepto') {
+      name = firstText(['h1[data-testid="pdp-product-name"]', 'h1']);
+      price = parseINR(firstText(['span[data-testid="product-price"]', 'p[data-testid="product-price"]', '[class*="selling-price"]']));
+      image = firstAttr(['img[data-testid="pdp-image"]', 'meta[property="og:image"]'], 'src');
+    } else if (platform.id === 'blinkit') {
+      name = firstText(['div[class*="ProductInfoCard__ProductName"]', 'h1']);
+      price = parseINR(firstText(['div[class*="ProductVariants__PriceContainer"]', 'span[class*="price"]']));
+      image = firstAttr(['img[src*="grofers.com"]', 'img[src*="blinkit.com"]'], 'src');
+    } else if (platform.id === 'instamart') {
+      name = firstText(['div[data-testid="item-name"]', 'h1']);
+      price = parseINR(firstText(['div[data-testid="item-price"]', 'span[data-testid="item-price"]', 'div[data-testid="offer-price"]']));
+      image = firstAttr(['img[src*="instamart"]', 'img[src*="swiggy.com"]'], 'src');
     }
 
     if (!name) {
@@ -268,7 +293,8 @@
       inStock: true,
       buyUrl: window.location.href,
       store: platform.name,
-      platformId: platform.id
+      platformId: platform.id,
+      ...(platform.channel ? { channel: platform.channel } : {})
     };
   }
 
@@ -284,7 +310,10 @@
     meesho: /\/p\/[a-z0-9]{4,}/i,
     snapdeal: /\/product\/[^/]+\/\d+/i,
     firstcry: /\/\d{5,}\/product-detail/i,
-    indiamart: /\/proddetail\//i
+    indiamart: /\/proddetail\//i,
+    zepto: /\/(pn|pvid)\//i,
+    blinkit: /\/(prn|prid)\//i,
+    instamart: /\/instamart\/item\//i
   };
 
   function isRealProductUrl(url, platformId) {
@@ -357,7 +386,8 @@
         inStock: true,
         buyUrl,
         store: platform.name,
-        platformId: platform.id
+        platformId: platform.id,
+        ...(platform.channel ? { channel: platform.channel } : {})
       });
     }
 
@@ -381,7 +411,10 @@
       nykaa: ['div.productWrapper', 'div.css-d5z3ro'],
       meesho: ['a[href*="/p/"]'],
       tatacliq: ['div.ProductModule__dummyDiv', 'div[class*="ProductModule"]', 'div[class*="Grid__element"]'],
-      indiamart: ['div.card', 'div[class*="prd-card"]']
+      indiamart: ['div.card', 'div[class*="prd-card"]'],
+      zepto: ['a[data-testid="product-card"]', 'div[data-testid="product-card"]', 'a[href*="/pn/"]', 'a[href*="/pvid/"]'],
+      blinkit: ['div[role="button"][id]', 'a[href*="/prn/"]', 'a[href*="/prid/"]', 'div[class*="Product__UpdatedPlpGrid"] > div', 'div[class*="plp-product"]'],
+      instamart: ['div[data-testid="ItemWidgetContainer"]', 'div[data-testid*="item-collection-card"]', 'div[data-testid*="default_container"]', 'a[href*="/instamart/item/"]']
     };
 
     const cardSelectors = selectorsByPlatform[platform.id] || [];
@@ -390,17 +423,21 @@
       for (const card of cards) {
         if (results.length >= 30) break;
         const linkEl = card.tagName === 'A' ? card : card.querySelector('a[href]');
-        const buyUrl = safeAbsUrl(linkEl?.getAttribute('href'));
-        if (!buyUrl || seen.has(buyUrl)) continue;
+        const rawBuyUrl = safeAbsUrl(linkEl?.getAttribute('href'));
+        const buyUrl = rawBuyUrl || (platform.channel === 'grocery' ? window.location.href : null);
+        if (!buyUrl) continue;
 
         const imgEl = card.querySelector('img');
         const image = safeAbsUrl(imgEl?.getAttribute('src') || imgEl?.getAttribute('data-src'));
 
         const titleEl = card.querySelector(
-          'h2, h3, .product-product, .nameCls, .product-title, .li_txt1 a, .KzDlHZ, .WKTcLC, .s1Q9rs, [class*="name"], [class*="title"], [class*="Title"], [class*="Name"]'
+          'h2, h3, h4, h5, [data-testid="product-card-name"], [data-testid="item-name"], .product-product, .nameCls, .product-title, .li_txt1 a, .KzDlHZ, .WKTcLC, .s1Q9rs, [class*="name"], [class*="title"], [class*="Title"], [class*="Name"]'
         );
         const title = cleanText(titleEl?.textContent || linkEl?.getAttribute('title') || imgEl?.getAttribute('alt') || '', 200);
         if (!title || title.length < 5) continue;
+
+        const dedupeId = rawBuyUrl || `${buyUrl}|${title.toLowerCase()}`;
+        if (seen.has(dedupeId)) continue;
 
         // Extract visible ₹ price inside card text
         const text = card.textContent || '';
@@ -408,7 +445,7 @@
         const price = priceMatch ? parseINR(priceMatch[1]) : null;
         if (!price) continue;
 
-        seen.add(buyUrl);
+        seen.add(dedupeId);
         results.push({
           name: title,
           brand: '',
@@ -419,7 +456,8 @@
           inStock: true,
           buyUrl,
           store: platform.name,
-          platformId: platform.id
+          platformId: platform.id,
+          ...(platform.channel ? { channel: platform.channel } : {})
         });
       }
       if (results.length > 0) return results;
@@ -581,7 +619,7 @@
 
   function maybeCheckInlineComparison(products) {
     const platform = detectPlatform(window.location.hostname);
-    if (!platform || !Array.isArray(products) || products.length !== 1) return;
+    if (!platform || platform.channel === 'grocery' || !Array.isArray(products) || products.length !== 1) return;
     const item = products[0];
     if (!item || !item.name || !item.price) return;
     if (dismissedHref === window.location.href) return;

@@ -433,6 +433,51 @@ const PINCODE_COORDS = {
 
 const _livePriceCache = new Map();
 const LIVE_PRICE_TTL_MS = 10 * 60 * 1000;
+const WAF_COOLDOWN_MS = 30 * 60 * 1000;
+const _storeStatus = {
+  zepto: { status: 'idle', cooldownUntil: 0, lastError: null, lastChecked: null },
+  blinkit: { status: 'idle', cooldownUntil: 0, lastError: null, lastChecked: null },
+  instamart: { status: 'idle', cooldownUntil: 0, lastError: null, lastChecked: null }
+};
+
+function isStoreCooling(storeId) {
+  const st = _storeStatus[storeId];
+  return Boolean(st && Date.now() < st.cooldownUntil);
+}
+
+function recordStoreResult(storeId, status, errMsg = null, cooldownMs = 0) {
+  const st = _storeStatus[storeId];
+  if (!st) return;
+  st.status = status;
+  st.lastChecked = new Date().toISOString();
+  st.lastError = errMsg;
+  st.cooldownUntil = cooldownMs > 0 ? Date.now() + cooldownMs : 0;
+}
+
+function isWafBlockedResponse(res) {
+  if (!res) return false;
+  if (res.status === 403 || res.status === 202 || res.status === 429) return true;
+  if (res.headers?.get?.('x-amzn-waf-action')) return true;
+  const ct = String(res.headers?.get?.('content-type') || '').toLowerCase();
+  if (ct.includes('text/html') && res.status >= 400) return true;
+  return false;
+}
+
+export function getQuickCommerceStatus() {
+  const now = Date.now();
+  const out = {};
+  for (const [id, st] of Object.entries(_storeStatus)) {
+    const cooling = now < st.cooldownUntil;
+    out[id] = {
+      status: st.status,
+      cooldownActive: cooling,
+      cooldownRemainingMinutes: cooling ? Math.ceil((st.cooldownUntil - now) / 60000) : 0,
+      lastError: st.lastError,
+      lastChecked: st.lastChecked
+    };
+  }
+  return out;
+}
 
 function coordsForPincode(pincode = '560102') {
   const prefix = String(pincode || '560102').replace(/\D/g, '').slice(0, 3);
@@ -489,6 +534,7 @@ function extractJsonLdProducts(html = '', storeId, baseUrl) {
 }
 
 async function fetchBlinkitLiveOffers(query, pincode) {
+  if (isStoreCooling('blinkit')) return [];
   const { lat, lng } = coordsForPincode(pincode);
   const url = `https://blinkit.com/v1/layout/search?q=${encodeURIComponent(query)}&search_type=type_to_search`;
   try {
@@ -505,9 +551,24 @@ async function fetchBlinkitLiveOffers(query, pincode) {
         'Referer': 'https://blinkit.com/'
       },
       body: JSON.stringify({}),
-      signal: AbortSignal.timeout(5500)
+      signal: AbortSignal.timeout(4500)
     });
-    if (!res.ok) return [];
+    if (isWafBlockedResponse(res)) {
+      res.body?.cancel?.().catch(() => {});
+      recordStoreResult('blinkit', 'waf_blocked', `HTTP ${res.status} bot protection`, WAF_COOLDOWN_MS);
+      return [];
+    }
+    if (!res.ok) {
+      res.body?.cancel?.().catch(() => {});
+      recordStoreResult('blinkit', 'error', `HTTP ${res.status}`, 5 * 60 * 1000);
+      return [];
+    }
+    const ct = String(res.headers?.get?.('content-type') || '').toLowerCase();
+    if (!ct.includes('json')) {
+      res.body?.cancel?.().catch(() => {});
+      recordStoreResult('blinkit', 'waf_blocked', 'non-JSON challenge response', WAF_COOLDOWN_MS);
+      return [];
+    }
     const data = await res.json();
     const out = [];
     const walk = (node) => {
@@ -537,13 +598,16 @@ async function fetchBlinkitLiveOffers(query, pincode) {
       }
     };
     walk(data);
+    recordStoreResult('blinkit', 'ok', null, 0);
     return out.slice(0, 12);
-  } catch {
+  } catch (err) {
+    recordStoreResult('blinkit', 'unreachable', err?.message || 'fetch failed', 5 * 60 * 1000);
     return [];
   }
 }
 
 async function fetchInstamartLiveOffers(query, pincode) {
+  if (isStoreCooling('instamart')) return [];
   const { lat, lng } = coordsForPincode(pincode);
   const url = `https://www.swiggy.com/api/instamart/search/v2?offset=0&ageConsent=false&layoutId=4987&pageType=INSTAMART_SEARCH_PAGE&isPreSearchTag=false&highConfidencePageNo=0&lowConfidencePageNo=0&voiceSearchTrackingId=&storeId=&primaryStoreId=&secondaryStoreId=&str=${encodeURIComponent(query)}`;
   try {
@@ -554,9 +618,24 @@ async function fetchInstamartLiveOffers(query, pincode) {
         'Referer': 'https://www.swiggy.com/instamart/search',
         'Cookie': `userLocation=${encodeURIComponent(JSON.stringify({ lat: Number(lat), lng: Number(lng), address: 'India' }))}`
       },
-      signal: AbortSignal.timeout(5500)
+      signal: AbortSignal.timeout(4500)
     });
-    if (!res.ok) return [];
+    if (isWafBlockedResponse(res)) {
+      res.body?.cancel?.().catch(() => {});
+      recordStoreResult('instamart', 'waf_blocked', `HTTP ${res.status} AWS WAF challenge`, WAF_COOLDOWN_MS);
+      return [];
+    }
+    if (!res.ok) {
+      res.body?.cancel?.().catch(() => {});
+      recordStoreResult('instamart', 'error', `HTTP ${res.status}`, 5 * 60 * 1000);
+      return [];
+    }
+    const ct = String(res.headers?.get?.('content-type') || '').toLowerCase();
+    if (!ct.includes('json')) {
+      res.body?.cancel?.().catch(() => {});
+      recordStoreResult('instamart', 'waf_blocked', 'non-JSON challenge response', WAF_COOLDOWN_MS);
+      return [];
+    }
     const data = await res.json();
     const out = [];
     const walk = (node) => {
@@ -567,7 +646,6 @@ async function fetchInstamartLiveOffers(query, pincode) {
       if (name && v0?.price) {
         const rawOffer = v0.price.offer_price ?? v0.price.offerPrice;
         const rawMrp = v0.price.mrp;
-        // Swiggy often returns paise (units * 100) in { units } or plain rupees
         const price = rawOffer?.units != null
           ? parsePositivePrice(Number(rawOffer.units))
           : parsePositivePrice(rawOffer);
@@ -596,13 +674,16 @@ async function fetchInstamartLiveOffers(query, pincode) {
       }
     };
     walk(data);
+    recordStoreResult('instamart', 'ok', null, 0);
     return out.slice(0, 12);
-  } catch {
+  } catch (err) {
+    recordStoreResult('instamart', 'unreachable', err?.message || 'fetch failed', 5 * 60 * 1000);
     return [];
   }
 }
 
 async function fetchZeptoLiveOffers(query) {
+  if (isStoreCooling('zepto')) return [];
   const searchUrl = `https://www.zeptonow.com/search?query=${encodeURIComponent(query)}`;
   try {
     const res = await fetch(searchUrl, {
@@ -611,12 +692,28 @@ async function fetchZeptoLiveOffers(query) {
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'en-IN,en;q=0.9'
       },
-      signal: AbortSignal.timeout(5500)
+      signal: AbortSignal.timeout(4500)
     });
-    if (!res.ok) return [];
+    if (isWafBlockedResponse(res)) {
+      res.body?.cancel?.().catch(() => {});
+      recordStoreResult('zepto', 'waf_blocked', `HTTP ${res.status} AWS WAF challenge`, WAF_COOLDOWN_MS);
+      return [];
+    }
+    if (!res.ok) {
+      res.body?.cancel?.().catch(() => {});
+      recordStoreResult('zepto', 'error', `HTTP ${res.status}`, 5 * 60 * 1000);
+      return [];
+    }
     const html = await res.text();
+    if (/awsWafCookieDomainList|challenge\.js/i.test(html)) {
+      recordStoreResult('zepto', 'waf_blocked', 'AWS WAF JS challenge', WAF_COOLDOWN_MS);
+      return [];
+    }
     const ld = extractJsonLdProducts(html, 'zepto', searchUrl);
-    if (ld.length > 0) return ld.slice(0, 12);
+    if (ld.length > 0) {
+      recordStoreResult('zepto', 'ok', null, 0);
+      return ld.slice(0, 12);
+    }
 
     const out = [];
     const nextMatch = html.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/i);
@@ -630,7 +727,6 @@ async function fetchZeptoLiveOffers(query) {
           const name = String(prod.product?.name || prod.name || '').trim();
           const rawSell = prod.discountedSellingPrice ?? prod.sellingPrice ?? prod.price;
           const rawMrp = prod.mrp;
-          // Zepto APIs commonly store prices in paise (e.g. 2900 = ₹29)
           let price = parsePositivePrice(rawSell);
           let mrp = parsePositivePrice(rawMrp);
           if (price && price >= 500 && Number.isInteger(price) && (!mrp || mrp >= price)) {
@@ -658,8 +754,10 @@ async function fetchZeptoLiveOffers(query) {
       };
       walk(data);
     }
+    recordStoreResult('zepto', out.length > 0 ? 'ok' : 'zero_results', null, out.length > 0 ? 0 : 2 * 60 * 1000);
     return out.slice(0, 12);
-  } catch {
+  } catch (err) {
+    recordStoreResult('zepto', 'unreachable', err?.message || 'fetch failed', 5 * 60 * 1000);
     return [];
   }
 }

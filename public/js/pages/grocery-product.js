@@ -204,7 +204,7 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
               <div class="gpdp-price-row">
                 <strong class="gpdp-best-price is-direct">Check live prices</strong>
               </div>
-              <div class="gpdp-price-sub">Live prices for pincode <strong>${escapeHtml(pincode)}</strong> are temporarily limited by store bot protection${data.serpQuotaPaused ? ' and search quota' : ''}. Tap any store below to view exact live pricing.</div>
+              <div class="gpdp-price-sub">Zepto &amp; Swiggy Instamart block server requests with AWS WAF, and Blinkit blocks them with Cloudflare 403${data.serpQuotaPaused ? ' (plus SerpApi quota is exhausted)' : ''}. Tap any store below for exact live pricing in pincode <strong>${escapeHtml(pincode)}</strong>, or sync real prices via <a href="#/extension">Haggle Companion →</a></div>
             `}
           </div>
 

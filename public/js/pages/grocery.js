@@ -451,7 +451,7 @@ export async function renderGroceryPage(container, queryParams = {}) {
       <div class="groc-notice is-direct">
         <div>
           <strong>Direct Compare Mode</strong>
-          <span>Live server lookups for Zepto, Blinkit &amp; Instamart are currently limited by store bot protection${data.serpQuotaPaused ? ' and search quota' : ''}. Tap any store pill below to check exact live prices for pincode <strong>${escapeHtml(pincode)}</strong>.</span>
+          <span>Zepto &amp; Swiggy Instamart block server requests with AWS WAF, and Blinkit blocks them with Cloudflare 403${data.serpQuotaPaused ? ' (plus SerpApi search quota is currently exhausted)' : ''}. Open any store below for live prices in pincode <strong>${escapeHtml(pincode)}</strong>, or sync real prices from your browser via <a href="#/extension">Haggle Companion →</a></span>
         </div>
         <div class="groc-notice-links">
           ${activeStores.map(st => `<a href="${escapeHtml(safeExternalUrl(st.searchUrl))}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(storeLogoUrl(st))}" alt="" class="groc-notice-logo" decoding="async" />Open ${escapeHtml(st.name.replace('Swiggy ', ''))} ↗</a>`).join('')}

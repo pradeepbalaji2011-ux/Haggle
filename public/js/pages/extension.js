@@ -62,7 +62,7 @@ export async function renderExtensionPage(container) {
     status = null;
   }
 
-  const version = status?.version || '1.2.3';
+  const version = status?.version || '1.2.4';
   const downloadUrl = status?.downloadUrl || '/downloads/haggle-companion-extension.zip';
   const zipSize = formatKb(status?.zipSizeBytes);
   const catalogTotal = Number(status?.catalogTotal || 0);
@@ -99,7 +99,7 @@ export async function renderExtensionPage(container) {
             </div>
           </div>
           <p class="ext-lead">
-            Compare live prices directly inside Amazon, Flipkart, and Myntra product pages, feed verified snapshots into price history and drop alerts, and choose Gentle (5m), Balanced (10s), or Turbo (1/sec) cross-category checks.
+            Compare live prices directly inside Amazon, Flipkart, and Myntra product pages, sync real grocery prices from Zepto, Blinkit, and Swiggy Instamart, and feed verified snapshots into price history and drop alerts.
           </p>
         </div>
 

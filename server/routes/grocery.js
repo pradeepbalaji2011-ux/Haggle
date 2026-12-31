@@ -19,7 +19,7 @@ import path from 'node:path';
 import { rateLimit } from 'express-rate-limit';
 import { resolveDataDir } from '../data-dir.js';
 import { hasSerpApiKey, getHybridProviderStatus } from '../providers/hybrid.js';
-import { enrichGroceryItemMeta, enrichGroceryItemsBatch, fetchLiveQuickCommercePrices } from '../providers/grocery-scraper.js';
+import { enrichGroceryItemMeta, enrichGroceryItemsBatch, fetchLiveQuickCommercePrices, getQuickCommerceStatus } from '../providers/grocery-scraper.js';
 
 const router = express.Router();
 const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
@@ -271,12 +271,88 @@ function parsePriceFromText(text = '') {
 function normalizeTitleKey(name = '') {
   return String(name || '')
     .toLowerCase()
-    .replace(/\b(buy|online|price|zepto|blinkit|swiggy|instamart|india|best|at|on|delivery)\b/g, ' ')
+    .replace(/\b(buy|online|price|zepto|blinkit|swiggy|instamart|india|best|at|on|delivery|pouch|fresh|tetra|pack|packet|carton|bottle|jar|box)\b/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()
     .split(/\s+/)
     .slice(0, 6)
     .join(' ');
+}
+
+function getCoreTokens(text = '') {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\b(buy|online|price|zepto|blinkit|swiggy|instamart|india|best|at|on|delivery|pouch|fresh|tetra|pack|packet|carton|bottle|jar|box|standard)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(t => t.length >= 2);
+}
+
+function offerMatchesItem(offerName, itemName, itemQuery = '') {
+  const offerTokens = new Set(getCoreTokens(offerName));
+  const targetTokens = getCoreTokens(itemQuery || itemName);
+  if (offerTokens.size === 0 || targetTokens.length === 0) return false;
+  const targetKey = normalizeTitleKey(itemName);
+  const offerKey = normalizeTitleKey(offerName);
+  if (targetKey && offerKey && targetKey === offerKey) return true;
+  const nonUnit = targetTokens.filter(t => !/^\d+(g|kg|ml|l|pcs|pc)?$/.test(t));
+  const required = nonUnit.length > 0 ? nonUnit : targetTokens;
+  const hits = required.filter(t => offerTokens.has(t)).length;
+  return hits >= required.length || (required.length >= 3 && hits >= required.length - 1 && hits / required.length >= 0.7);
+}
+
+function buildDirectCompareItem(item, categorySlug = null, matchingOffers = [], storeFilter = 'all') {
+  const prices = {};
+  const allowedStores = GROCERY_STORES.filter(s => storeFilter === 'all' || !GROCERY_STORE_MAP.has(storeFilter) || s.id === storeFilter);
+  let matchedImage = null;
+
+  for (const store of allowedStores) {
+    const storeMatches = matchingOffers
+      .filter(o => o.storeId === store.id && Number.isFinite(Number(o.price)) && Number(o.price) > 0)
+      .sort((a, b) => Number(a.price) - Number(b.price));
+    const best = storeMatches[0] || null;
+    if (best && !matchedImage && best.image) matchedImage = best.image;
+    prices[store.id] = best
+      ? {
+          storeId: store.id,
+          price: Number(best.price),
+          mrp: best.mrp ? Number(best.mrp) : null,
+          buyUrl: best.buyUrl || store.searchUrl(item.query || item.name),
+          updatedAt: best.updatedAt || new Date().toISOString(),
+          directSearchOnly: false
+        }
+      : {
+          storeId: store.id,
+          price: null,
+          mrp: null,
+          buyUrl: store.searchUrl(item.query || item.name),
+          directSearchOnly: true
+        };
+  }
+
+  const pricedVals = Object.values(prices).map(p => p.price).filter(n => Number.isFinite(n) && n > 0);
+  const lowestPrice = pricedVals.length > 0 ? Math.min(...pricedVals) : null;
+  const highestPrice = pricedVals.length > 0 ? Math.max(...pricedVals) : null;
+  const cheapestStoreId = lowestPrice != null
+    ? Object.entries(prices).find(([, v]) => v.price === lowestPrice)?.[0] || null
+    : null;
+
+  return {
+    id: `dir-${encodeURIComponent(item.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')).slice(0, 48)}`,
+    name: item.name,
+    unit: item.unit || 'Standard pack',
+    image: matchedImage,
+    category: categorySlug,
+    hasLivePrice: pricedVals.length > 0,
+    prices,
+    lowestPrice,
+    highestPrice,
+    savings: (lowestPrice != null && highestPrice != null && highestPrice > lowestPrice) ? (highestPrice - lowestPrice) : 0,
+    cheapestStoreId,
+    storeCount: allowedStores.length
+  };
 }
 
 function groupOffersIntoProducts(offers = []) {
@@ -346,12 +422,17 @@ async function fetchSerpApiGroceryOffers(query) {
     url.searchParams.set('gl', 'in');
     url.searchParams.set('hl', 'en');
     url.searchParams.set('num', '20');
-    url.searchParams.set('q', `${query} (site:zeptonow.com OR site:blinkit.com OR site:swiggy.com/instamart)`);
+    url.searchParams.set('q', `${query} (site:zeptonow.com OR site:zepto.com OR site:blinkit.com OR site:swiggy.com/instamart)`);
     url.searchParams.set('api_key', process.env.SERPAPI_KEY);
 
     const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
     const data = await res.json();
-    if (!res.ok || data.error) return [];
+    if (!res.ok || data.error) {
+      if (data?.error) {
+        console.warn(`[grocery] SerpApi unavailable: ${data.error}`);
+      }
+      return [];
+    }
 
     const organic = Array.isArray(data.organic_results) ? data.organic_results : [];
     const shopping = [
@@ -421,33 +502,6 @@ async function fetchSerpApiGroceryOffers(query) {
   }
 }
 
-function buildDirectCompareItem(item, categorySlug = null) {
-  const prices = {};
-  for (const store of GROCERY_STORES) {
-    prices[store.id] = {
-      storeId: store.id,
-      price: null,
-      mrp: null,
-      buyUrl: store.searchUrl(item.query || item.name),
-      directSearchOnly: true
-    };
-  }
-  return {
-    id: `dir-${encodeURIComponent(item.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')).slice(0, 48)}`,
-    name: item.name,
-    unit: item.unit || 'Standard pack',
-    image: null,
-    category: categorySlug,
-    hasLivePrice: false,
-    prices,
-    lowestPrice: null,
-    highestPrice: null,
-    savings: 0,
-    cheapestStoreId: null,
-    storeCount: GROCERY_STORES.length
-  };
-}
-
 // GET /api/grocery/meta
 router.get('/meta', (_req, res) => {
   res.json({
@@ -462,6 +516,22 @@ router.get('/meta', (_req, res) => {
       image: `/images/grocery-cats/${slug}.jpg`,
       itemCount: items.length
     }))
+  });
+});
+
+// GET /api/grocery/status — live quick-commerce sync & WAF status
+router.get('/status', (_req, res) => {
+  ensureLoaded();
+  const storeCounts = { zepto: 0, blinkit: 0, instamart: 0 };
+  for (const item of _groceryItems) {
+    if (storeCounts[item.storeId] !== undefined) storeCounts[item.storeId]++;
+  }
+  res.json({
+    ok: true,
+    liveOfferCount: _groceryItems.length,
+    storeCounts,
+    quickCommerceStatus: getQuickCommerceStatus(),
+    serpQuotaPaused: getHybridProviderStatus().serpApiCooldownActive || !hasSerpApiKey()
   });
 });
 
@@ -497,38 +567,57 @@ router.get('/search', groceryLimiter, async (req, res) => {
     .split(/\s+/)
     .filter(t => t.length >= 2);
 
+  const storeAllowed = (o) => storeFilter === 'all' || !GROCERY_STORE_MAP.has(storeFilter) || o.storeId === storeFilter;
+  const allStoreScopedOffers = [...liveQuickOffers, ...serpOffers, ..._groceryItems].filter(storeAllowed);
+
   const localMatches = _groceryItems.filter(item => {
-    if (storeFilter !== 'all' && GROCERY_STORE_MAP.has(storeFilter) && item.storeId !== storeFilter) return false;
+    if (!storeAllowed(item)) return false;
     if (selectedCategory && item.category === selectedCategory.slug && !q) return true;
     if (qTokens.length === 0) return true;
     const hay = `${item.name} ${item.category || ''}`.toLowerCase();
     return qTokens.some(t => hay.includes(t));
   });
+  const allLiveOffers = [...liveQuickOffers, ...serpOffers, ...localMatches].filter(storeAllowed);
 
-  const allLiveOffers = [...liveQuickOffers, ...serpOffers, ...localMatches].filter(o =>
-    storeFilter === 'all' || !GROCERY_STORE_MAP.has(storeFilter) || o.storeId === storeFilter
-  );
-  const liveProducts = groupOffersIntoProducts(allLiveOffers).slice(0, 30);
-
-  // 3. Always include honest direct-compare shortcuts for the selected category or search query when live prices aren't available yet
-  let directItems = [];
-  if (liveProducts.length < 6) {
-    if (selectedCategory && !q) {
-      directItems = selectedCategory.items.map(it => buildDirectCompareItem(it, selectedCategory.slug));
-    } else if (q) {
-      const catHits = [];
-      for (const cat of GROCERY_CATEGORIES) {
-        for (const it of cat.items) {
-          const hay = `${it.name} ${it.query} ${cat.name}`.toLowerCase();
-          if (qTokens.some(t => hay.includes(t))) {
-            catHits.push(buildDirectCompareItem(it, cat.slug));
-          }
+  // 3. Merge live/synced prices directly onto curated category items so all 3 stores share one row
+  const matchedOfferSet = new Set();
+  const curatedCandidates = [];
+  if (selectedCategory && !q) {
+    for (const it of selectedCategory.items) {
+      const matched = allStoreScopedOffers.filter(o => offerMatchesItem(o.name, it.name, it.query));
+      for (const o of matched) matchedOfferSet.add(o);
+      curatedCandidates.push(buildDirectCompareItem(it, selectedCategory.slug, matched, storeFilter));
+    }
+  } else if (q) {
+    const catHits = [];
+    for (const cat of GROCERY_CATEGORIES) {
+      for (const it of cat.items) {
+        const hay = `${it.name} ${it.query} ${cat.name}`.toLowerCase();
+        if (qTokens.some(t => hay.includes(t))) {
+          const matched = allStoreScopedOffers.filter(o => offerMatchesItem(o.name, it.name, it.query));
+          for (const o of matched) matchedOfferSet.add(o);
+          catHits.push(buildDirectCompareItem(it, cat.slug, matched, storeFilter));
         }
       }
-      directItems = catHits.length > 0
-        ? catHits.slice(0, 12)
-        : [buildDirectCompareItem({ name: q, unit: 'Compare live pack prices', query: q }, null)];
     }
+    curatedCandidates.push(...catHits.slice(0, 12));
+  }
+
+  // Group any remaining live offers that didn't map onto a curated item
+  const unmatchedLiveOffers = allLiveOffers.filter(o => !matchedOfferSet.has(o));
+  const extraLiveProducts = groupOffersIntoProducts(unmatchedLiveOffers).slice(0, 20);
+
+  const pricedCurated = curatedCandidates.filter(it => it.hasLivePrice);
+  const unpricedCurated = curatedCandidates.filter(it => !it.hasLivePrice);
+  const liveProducts = [...pricedCurated, ...extraLiveProducts];
+
+  let combinedItems;
+  if (pricedCurated.length > 0 || extraLiveProducts.length > 0 || unpricedCurated.length > 0) {
+    combinedItems = [...pricedCurated, ...extraLiveProducts, ...unpricedCurated].slice(0, 30);
+  } else if (q) {
+    combinedItems = [buildDirectCompareItem({ name: q, unit: 'Compare live pack prices', query: q }, null, [], storeFilter)];
+  } else {
+    combinedItems = [];
   }
 
   const liveAvailable = liveProducts.length > 0;
@@ -545,10 +634,6 @@ router.get('/search', groceryLimiter, async (req, res) => {
       searchUrl: effectiveQuery ? s.searchUrl(effectiveQuery) : s.searchUrl('groceries')
     }));
 
-  const combinedItems = liveProducts.length > 0
-    ? [...liveProducts, ...directItems.slice(0, Math.max(0, 6 - liveProducts.length))]
-    : directItems;
-
   // Enrich with real product images & metadata (zero SerpApi quota; never fabricates prices)
   await enrichGroceryItemsBatch(combinedItems, { concurrency: 2, timeBudgetMs: 6500 });
 
@@ -561,6 +646,7 @@ router.get('/search', groceryLimiter, async (req, res) => {
     stores: storesOut,
     liveAvailable,
     liveCount: liveProducts.length,
+    quickCommerceStatus: getQuickCommerceStatus(),
     serpQuotaPaused: getHybridProviderStatus().serpApiCooldownActive || !hasSerpApiKey(),
     items: combinedItems
   });
@@ -606,12 +692,9 @@ router.get('/item/:id', groceryLimiter, async (req, res) => {
     _groceryItems = [..._groceryItems, ...liveQuickOffers].slice(-2000);
     saveGroceryCatalog();
   }
-  const qTokens = searchQuery.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(t => t.length >= 2);
   const observedOffers = [...liveQuickOffers, ...serpOffers, ..._groceryItems].filter(o => {
     if (!GROCERY_STORE_MAP.has(o.storeId)) return false;
-    const hay = `${o.name}`.toLowerCase();
-    const hits = qTokens.filter(t => hay.includes(t)).length;
-    return qTokens.length > 0 && hits >= Math.min(2, qTokens.length);
+    return offerMatchesItem(o.name, name, searchQuery);
   });
 
   // Build strict 3-store comparison rows (Zepto, Blinkit, Swiggy Instamart ONLY)
@@ -681,6 +764,7 @@ router.get('/item/:id', groceryLimiter, async (req, res) => {
     nutriscore: meta?.nutriscore || null,
     imageSource: meta?.source || null,
     liveAvailable: priced.length > 0,
+    quickCommerceStatus: getQuickCommerceStatus(),
     serpQuotaPaused: getHybridProviderStatus().serpApiCooldownActive || !hasSerpApiKey(),
     lowestPrice,
     highestPrice,
@@ -705,7 +789,7 @@ router.post('/ingest', groceryLimiter, (req, res) => {
   ensureLoaded();
   let accepted = 0;
   for (const raw of incoming.slice(0, 200)) {
-    const store = matchGroceryStore(raw.buyUrl || '', raw.store || raw.storeId || '');
+    const store = matchGroceryStore(raw.buyUrl || '', raw.store || raw.storeId || raw.platformId || '');
     if (!store) continue;
     const price = Number(raw.price);
     if (!Number.isFinite(price) || price <= 0) continue;

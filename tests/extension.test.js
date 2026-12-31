@@ -9,8 +9,11 @@ const REQUIRED_DOMAINS = [
   'tatacliq.com', 'jiomart.com', 'nykaa.com', 'meesho.com',
   'shopsy.in', 'snapdeal.com', 'firstcry.com', 'indiamart.com'
 ];
+const QUICK_COMMERCE_DOMAINS = [
+  'zeptonow.com', 'zepto.com', 'blinkit.com', 'swiggy.com'
+];
 
-test('Extension: manifest.json is valid Manifest V3 covering all 12 Indian retailers', () => {
+test('Extension: manifest.json is valid Manifest V3 covering all 12 Indian retailers + quick-commerce stores', () => {
   const manifestPath = path.join(EXT_DIR, 'manifest.json');
   assert.ok(existsSync(manifestPath), 'extension/manifest.json must exist');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
@@ -27,7 +30,7 @@ test('Extension: manifest.json is valid Manifest V3 covering all 12 Indian retai
 
   const hosts = manifest.host_permissions || [];
   const matches = manifest.content_scripts?.[0]?.matches || [];
-  for (const domain of REQUIRED_DOMAINS) {
+  for (const domain of [...REQUIRED_DOMAINS, ...QUICK_COMMERCE_DOMAINS]) {
     assert.ok(hosts.some(h => h.includes(domain)), `host_permissions missing ${domain}`);
     assert.ok(matches.some(m => m.includes(domain)), `content_scripts.matches missing ${domain}`);
   }

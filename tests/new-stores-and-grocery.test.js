@@ -110,3 +110,97 @@ test('product.js "Check availability on other stores" lists strictly original 12
     assert.ok(!ids.includes(excluded), `${excluded} must NOT be in Check availability on other stores`);
   }
 });
+
+test('GET /api/grocery/status and authenticated POST /api/grocery/ingest merge 3 stores into one curated row', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { resolveDataDir } = await import('../server/data-dir.js');
+  const catalogPath = path.join(resolveDataDir(process.env.DATA_DIR), 'grocery-catalog.json');
+  const hadCatalog = fs.existsSync(catalogPath);
+  const prevCatalog = hadCatalog ? fs.readFileSync(catalogPath, 'utf8') : null;
+  const prevToken = process.env.CATALOG_INGEST_TOKEN;
+  process.env.CATALOG_INGEST_TOKEN = 'test-grocery-ingest-token-12345';
+
+  const { server, baseUrl } = await startTestServer(groceryRouter, '/api/grocery');
+  try {
+    const statusRes = await fetch(`${baseUrl}/api/grocery/status`);
+    assert.equal(statusRes.status, 200);
+    const status = await statusRes.json();
+    assert.equal(status.ok, true);
+    assert.equal(typeof status.liveOfferCount, 'number');
+    assert.ok(status.storeCounts && 'zepto' in status.storeCounts && 'blinkit' in status.storeCounts && 'instamart' in status.storeCounts);
+    assert.ok(status.quickCommerceStatus && 'zepto' in status.quickCommerceStatus && 'blinkit' in status.quickCommerceStatus && 'instamart' in status.quickCommerceStatus);
+
+    const ingestRes = await fetch(`${baseUrl}/api/grocery/ingest`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer test-grocery-ingest-token-12345'
+      },
+      body: JSON.stringify({
+        source: 'chrome-extension-test',
+        items: [
+          {
+            storeId: 'zepto',
+            name: 'Amul Taaza Toned Milk 500 ml Pouch',
+            price: 27,
+            buyUrl: 'https://www.zeptonow.com/pn/amul-taaza-toned-milk/pvid/1'
+          },
+          {
+            storeId: 'blinkit',
+            name: 'Amul Taaza Toned Fresh Milk 500 ml',
+            price: 28,
+            buyUrl: 'https://blinkit.com/prn/amul-taaza-toned-milk/prid/2'
+          },
+          {
+            storeId: 'instamart',
+            name: 'Amul Taaza Toned Milk Tetra Pack 500 ml',
+            price: 29,
+            buyUrl: 'https://www.swiggy.com/instamart/item/amul-taaza-3'
+          },
+          {
+            storeId: 'zepto',
+            name: 'Amul Gold Full Cream Milk 500 ml',
+            price: 34,
+            buyUrl: 'https://www.zeptonow.com/pn/amul-gold-milk/pvid/4'
+          }
+        ]
+      })
+    });
+    assert.equal(ingestRes.status, 200);
+    const ingest = await ingestRes.json();
+    assert.equal(ingest.ok, true);
+    assert.equal(ingest.accepted, 4);
+
+    const searchRes = await fetch(`${baseUrl}/api/grocery/search?category=dairy-bread-eggs`);
+    assert.equal(searchRes.status, 200);
+    const data = await searchRes.json();
+    const taazaRows = data.items.filter(it => it.name === 'Amul Taaza Toned Milk');
+    assert.equal(taazaRows.length, 1, 'Expected Amul Taaza Toned Milk to appear exactly once');
+    const taaza = taazaRows[0];
+    assert.equal(taaza.hasLivePrice, true);
+    assert.equal(taaza.prices.zepto.price, 27);
+    assert.equal(taaza.prices.blinkit.price, 28);
+    assert.equal(taaza.prices.instamart.price, 29);
+    assert.equal(taaza.lowestPrice, 27);
+    assert.equal(taaza.cheapestStoreId, 'zepto');
+    assert.equal(taaza.savings, 2);
+
+    const detailRes = await fetch(`${baseUrl}/api/grocery/item/dir-amul-taaza-toned-milk?name=Amul%20Taaza%20Toned%20Milk&unit=500%20ml&category=dairy-bread-eggs`);
+    assert.equal(detailRes.status, 200);
+    const detail = await detailRes.json();
+    assert.equal(detail.liveAvailable, true);
+    assert.equal(detail.lowestPrice, 27);
+    assert.equal(detail.savings, 2);
+    const byStore = Object.fromEntries(detail.stores.map(s => [s.storeId, s]));
+    assert.equal(byStore.zepto.price, 27, 'Amul Gold must not override Amul Taaza');
+    assert.equal(byStore.blinkit.price, 28);
+    assert.equal(byStore.instamart.price, 29);
+  } finally {
+    await new Promise((res) => server.close(res));
+    if (prevToken === undefined) delete process.env.CATALOG_INGEST_TOKEN;
+    else process.env.CATALOG_INGEST_TOKEN = prevToken;
+    if (hadCatalog) fs.writeFileSync(catalogPath, prevCatalog);
+    else if (fs.existsSync(catalogPath)) fs.unlinkSync(catalogPath);
+  }
+});

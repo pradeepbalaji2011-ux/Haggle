@@ -606,6 +606,12 @@ async function getLocalState() {
   return data;
 }
 
+const GROCERY_PLATFORM_IDS = new Set(['zepto', 'blinkit', 'instamart']);
+
+function isGroceryItem(p) {
+  return Boolean(p && (p.channel === 'grocery' || GROCERY_PLATFORM_IDS.has(String(p.platformId || '').toLowerCase())));
+}
+
 function dedupeKey(p) {
   return `${p.platformId || p.store}::${p.buyUrl || p.name}::${p.price ?? 'null'}`;
 }
@@ -640,41 +646,84 @@ async function syncProducts(products, source = 'extension', force = false) {
     return { ok: true, skipped: true, accepted: 0, message: 'Already synced recently.' };
   }
 
-  try {
-    const endpoint = `${config.serverUrl}/api/products/catalog/ingest`;
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${config.ingestToken}`
-      },
-      body: JSON.stringify({
-        source,
-        products: toSend.slice(0, 100)
-      })
-    });
+  const retailItems = toSend.filter(p => !isGroceryItem(p));
+  const groceryItems = toSend.filter(p => isGroceryItem(p));
+  const authHeaders = {
+    'Content-Type': 'application/json',
+    'Authorization': `Bearer ${config.ingestToken}`
+  };
 
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok || !body.ok) {
-      const errMsg = body.error || `Server returned HTTP ${res.status}`;
+  try {
+    let accepted = 0;
+    let pricePointsRecorded = 0;
+    let alertsTriggered = 0;
+    const syncedItems = [];
+    const errors = [];
+    let lastHttpStatus = 200;
+
+    if (retailItems.length > 0) {
+      const res = await fetch(`${config.serverUrl}/api/products/catalog/ingest`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ source, products: retailItems.slice(0, 100) })
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.ok) {
+        lastHttpStatus = res.status;
+        errors.push(body.error || `Server returned HTTP ${res.status}`);
+      } else {
+        accepted += Number(body.accepted || 0);
+        pricePointsRecorded += Number(body.pricePointsRecorded || 0);
+        alertsTriggered += Number(body.alertsTriggered || 0);
+        syncedItems.push(...retailItems);
+      }
+    }
+
+    if (groceryItems.length > 0) {
+      const res = await fetch(`${config.serverUrl}/api/grocery/ingest`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          source,
+          items: groceryItems.slice(0, 100).map(p => ({
+            storeId: p.platformId,
+            store: p.store,
+            name: p.name,
+            price: p.price,
+            mrp: p.mrp || null,
+            unit: p.unit || '',
+            image: p.image || null,
+            buyUrl: p.buyUrl || ''
+          }))
+        })
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.ok) {
+        lastHttpStatus = res.status;
+        errors.push(body.error || `Grocery sync returned HTTP ${res.status}`);
+      } else {
+        accepted += Number(body.accepted || 0);
+        syncedItems.push(...groceryItems);
+      }
+    }
+
+    if (syncedItems.length === 0 && errors.length > 0) {
+      const errMsg = errors.join(' | ');
       await chrome.storage.local.set({
         lastStatus: 'error',
         lastMessage: errMsg
       });
-      return { ok: false, error: errMsg, httpStatus: res.status };
+      return { ok: false, error: errMsg, httpStatus: lastHttpStatus };
     }
 
     const now = Date.now();
-    for (const p of toSend) {
+    for (const p of syncedItems) {
       recentlySent.set(dedupeKey(p), now);
     }
 
     const state = await getLocalState();
-    const accepted = Number(body.accepted || 0);
-    const pricePointsRecorded = Number(body.pricePointsRecorded || 0);
-    const alertsTriggered = Number(body.alertsTriggered || 0);
     const updatedRecent = [
-      ...toSend.slice(0, 10).map(p => ({
+      ...syncedItems.slice(0, 10).map(p => ({
         name: p.name,
         store: p.store,
         platformId: p.platformId,
@@ -688,7 +737,9 @@ async function syncProducts(products, source = 'extension', force = false) {
     const extras = [];
     if (pricePointsRecorded > 0) extras.push(`${pricePointsRecorded} price point${pricePointsRecorded === 1 ? '' : 's'} logged`);
     if (alertsTriggered > 0) extras.push(`${alertsTriggered} alert email${alertsTriggered === 1 ? '' : 's'} sent`);
-    const summaryMsg = `Synced ${accepted} verified listing${accepted === 1 ? '' : 's'}${extras.length ? ` (${extras.join(', ')})` : ''}.`;
+    if (errors.length > 0) extras.push(`partial issue: ${errors.join('; ')}`);
+    const label = groceryItems.length > 0 && retailItems.length === 0 ? 'grocery price' : 'verified listing';
+    const summaryMsg = `Synced ${accepted} ${label}${accepted === 1 ? '' : 's'}${extras.length ? ` (${extras.join(', ')})` : ''}.`;
 
     await chrome.storage.local.set({
       totalSynced: (Number(state.totalSynced) || 0) + accepted,
@@ -697,7 +748,7 @@ async function syncProducts(products, source = 'extension', force = false) {
       lastMessage: summaryMsg
     });
 
-    return { ok: true, accepted, received: toSend.length, pricePointsRecorded, alertsTriggered };
+    return { ok: true, accepted, received: syncedItems.length, pricePointsRecorded, alertsTriggered };
   } catch (err) {
     const errMsg = err?.message || 'Network error reaching Haggle server.';
     await chrome.storage.local.set({
