@@ -17,7 +17,7 @@ import {
 } from '../api.js';
 import { Wishlist } from '../wishlist.js';
 import { PriceAlerts } from '../alerts.js';
-import { escapeHtml, formatPrice } from '../product-card.js';
+import { escapeHtml, formatPrice } from '../product-card.js?v=2';
 import { proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from '../img.js';
 
 const PROFILE_ICONS = {

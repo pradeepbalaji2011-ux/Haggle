@@ -16,7 +16,7 @@
 import { fetchProductDetail, hasCachedProductDetail, searchProducts, buildAffiliateGoUrl } from '../api.js';
 import { Wishlist } from '../wishlist.js';
 import { PriceAlerts } from '../alerts.js';
-import { escapeHtml, decodeEntities, renderProductCard, initGlassDashboardGrid } from '../product-card.js';
+import { escapeHtml, decodeEntities, renderProductCard, initGlassDashboardGrid } from '../product-card.js?v=2';
 import { proxyImg, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from '../img.js';
 import { formatPrice } from '../config.js';
 import { recordRecentlyViewed, renderRecentlyViewedStrip } from '../recently-viewed.js';
@@ -64,7 +64,14 @@ const PLATFORM_SEARCH_URLS = {
   tatacliq: (q) => `https://www.tatacliq.com/search/?searchCategory=all&text=${encodeURIComponent(q)}`,
   jiomart: (q) => `https://www.jiomart.com/search/${encodeURIComponent(q)}`,
   firstcry: (q) => `https://www.firstcry.com/search?q=${encodeURIComponent(q)}`,
-  snapdeal: (q) => `https://www.snapdeal.com/search?keyword=${encodeURIComponent(q)}`
+  snapdeal: (q) => `https://www.snapdeal.com/search?keyword=${encodeURIComponent(q)}`,
+  vijaysales: (q) => `https://www.vijaysales.com/search/${encodeURIComponent(q)}`,
+  bigbasket: (q) => `https://www.bigbasket.com/ps/?q=${encodeURIComponent(q)}`,
+  vivo: (q) => `https://shop.vivo.com/in/search?keyword=${encodeURIComponent(q)}`,
+  snapmint: (q) => `https://snapmint.com/search?q=${encodeURIComponent(q)}`,
+  paiinternational: (q) => `https://www.paiinternational.in/search?q=${encodeURIComponent(q)}`,
+  poorvika: (q) => `https://www.poorvika.com/s?q=${encodeURIComponent(q)}`,
+  sangeetha: (q) => `https://www.sangeethamobiles.com/search?q=${encodeURIComponent(q)}`
 };
 
 const TOP_12_PLATFORMS = [
@@ -79,7 +86,14 @@ const TOP_12_PLATFORMS = [
   { id: 'tatacliq', name: 'Tata CLiQ', badgeColor: '#0F172A' },
   { id: 'jiomart', name: 'JioMart', badgeColor: '#0078AD' },
   { id: 'firstcry', name: 'FirstCry', badgeColor: '#FF6F61' },
-  { id: 'snapdeal', name: 'Snapdeal', badgeColor: '#E40046' }
+  { id: 'snapdeal', name: 'Snapdeal', badgeColor: '#E40046' },
+  { id: 'vijaysales', name: 'Vijay Sales', badgeColor: '#E11D48' },
+  { id: 'bigbasket', name: 'BigBasket', badgeColor: '#689F38' },
+  { id: 'vivo', name: 'Vivo', badgeColor: '#415FFF' },
+  { id: 'snapmint', name: 'Snapmint', badgeColor: '#16A34A' },
+  { id: 'paiinternational', name: 'Pai International', badgeColor: '#DC2626' },
+  { id: 'poorvika', name: 'Poorvika Mobiles', badgeColor: '#EA580C' },
+  { id: 'sangeetha', name: 'Sangeetha Mobiles', badgeColor: '#0F172A' }
 ];
 
 function isGoogleUrl(urlStr) {
@@ -113,6 +127,13 @@ function resolveStoreBuyUrl(store, productTitle) {
   if (lower.includes('jiomart') || lower.includes('jio mart')) return PLATFORM_SEARCH_URLS.jiomart(query);
   if (lower.includes('firstcry') || lower.includes('first cry')) return PLATFORM_SEARCH_URLS.firstcry(query);
   if (lower.includes('snapdeal')) return PLATFORM_SEARCH_URLS.snapdeal(query);
+  if (lower.includes('vijay sales') || lower.includes('vijaysales')) return PLATFORM_SEARCH_URLS.vijaysales(query);
+  if (lower.includes('bigbasket') || lower.includes('big basket')) return PLATFORM_SEARCH_URLS.bigbasket(query);
+  if (lower.includes('snapmint')) return PLATFORM_SEARCH_URLS.snapmint(query);
+  if (lower.includes('pai international') || lower.includes('paiinternational')) return PLATFORM_SEARCH_URLS.paiinternational(query);
+  if (lower.includes('poorvika')) return PLATFORM_SEARCH_URLS.poorvika(query);
+  if (lower.includes('sangeetha')) return PLATFORM_SEARCH_URLS.sangeetha(query);
+  if (lower === 'vivo' || lower.includes('vivo store') || lower.includes('vivo india') || lower.includes('shop.vivo')) return PLATFORM_SEARCH_URLS.vivo(query);
   if (lower.includes('desertcart')) {
     const host = /^[a-z0-9.-]*desertcart\.[a-z.]+$/i.test(name) ? name : 'www.desertcart.in';
     return `https://${host}/search?q=${encodeURIComponent(query)}`;

@@ -3,7 +3,7 @@
  */
 
 import { fetchExtensionStatus } from '../api.js';
-import { escapeHtml } from '../product-card.js';
+import { escapeHtml } from '../product-card.js?v=2';
 
 const PLATFORM_LABELS = [
   { id: 'amazon', name: 'Amazon India', color: '#FF9900' },
@@ -17,7 +17,14 @@ const PLATFORM_LABELS = [
   { id: 'tatacliq', name: 'Tata CLiQ', color: '#0F172A' },
   { id: 'nykaa', name: 'Nykaa', color: '#FC2779' },
   { id: 'firstcry', name: 'FirstCry', color: '#FF6F61' },
-  { id: 'indiamart', name: 'IndiaMART', color: '#00A699' }
+  { id: 'indiamart', name: 'IndiaMART', color: '#00A699' },
+  { id: 'vijaysales', name: 'Vijay Sales', color: '#E11D48' },
+  { id: 'bigbasket', name: 'BigBasket', color: '#689F38' },
+  { id: 'vivo', name: 'Vivo', color: '#415FFF' },
+  { id: 'snapmint', name: 'Snapmint', color: '#16A34A' },
+  { id: 'paiinternational', name: 'Pai International', color: '#DC2626' },
+  { id: 'poorvika', name: 'Poorvika Mobiles', color: '#EA580C' },
+  { id: 'sangeetha', name: 'Sangeetha Mobiles', color: '#0F172A' }
 ];
 
 function formatKb(bytes) {

@@ -23,7 +23,14 @@ const PLATFORM_PARAM_MAP = {
   snapdeal: { param: 'aff_id', env: 'SNAPDEAL_AFFILIATE_TAG' },
   firstcry: { param: 'aff', env: 'FIRSTCRY_AFFILIATE_TAG' },
   jiomart: { param: 'aff', env: 'JIOMART_AFFILIATE_TAG' },
-  indiamart: { param: 'aff', env: 'INDIAMART_AFFILIATE_TAG' }
+  indiamart: { param: 'aff', env: 'INDIAMART_AFFILIATE_TAG' },
+  vijaysales: { param: 'aff', env: 'VIJAYSALES_AFFILIATE_TAG' },
+  bigbasket: { param: 'aff', env: 'BIGBASKET_AFFILIATE_TAG' },
+  vivo: { param: 'aff', env: 'VIVO_AFFILIATE_TAG' },
+  snapmint: { param: 'aff', env: 'SNAPMINT_AFFILIATE_TAG' },
+  paiinternational: { param: 'aff', env: 'PAIINTERNATIONAL_AFFILIATE_TAG' },
+  poorvika: { param: 'aff', env: 'POORVIKA_AFFILIATE_TAG' },
+  sangeetha: { param: 'aff', env: 'SANGEETHA_AFFILIATE_TAG' }
 };
 
 // Bounded in-memory outbound click counters per approved platform (reset on restart)

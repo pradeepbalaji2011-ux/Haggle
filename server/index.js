@@ -456,7 +456,8 @@ const port = Number(process.env.PORT || 3000);
 // Prioritize the 5 SerpApi-first stores that previously had 0/stub coverage, then the rest
 const LIVE_WARMUP_PLATFORMS = [
   'nykaa', 'meesho', 'jiomart', 'snapdeal', 'tatacliq',
-  'amazon', 'flipkart', 'ajio', 'shopsy', 'firstcry', 'indiamart', 'myntra'
+  'amazon', 'flipkart', 'ajio', 'shopsy', 'firstcry', 'indiamart', 'myntra',
+  'vijaysales', 'bigbasket', 'vivo', 'snapmint', 'paiinternational', 'poorvika', 'sangeetha'
 ];
 const MAX_WARMUP_PER_BOOT = 5;
 

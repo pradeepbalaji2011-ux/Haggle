@@ -15,7 +15,10 @@ import * as htmlScraper from './html-scraper.js';
 import { filterRelevantProducts } from '../relevance.js';
 import { TOP_PLATFORMS, TOTAL_PLATFORMS } from '../platforms.js';
 
-export const SERP_FIRST_PLATFORMS = new Set(['nykaa', 'meesho', 'jiomart', 'snapdeal', 'tatacliq']);
+export const SERP_FIRST_PLATFORMS = new Set([
+  'nykaa', 'meesho', 'jiomart', 'snapdeal', 'tatacliq',
+  'vijaysales', 'bigbasket', 'vivo', 'snapmint', 'paiinternational', 'poorvika', 'sangeetha'
+]);
 const NON_WORKING_DIRECT = htmlScraper.NON_WORKING_DIRECT_SCRAPERS || new Set(['nykaa', 'meesho', 'tatacliq']);
 
 function shouldSkipScrapeWhenSerpOk() {
@@ -24,7 +27,7 @@ function shouldSkipScrapeWhenSerpOk() {
 
 function getMinSerpPlatforms() {
   const parsed = Number.parseInt(process.env.HYBRID_MIN_SERP_PLATFORMS || '5', 10);
-  return Number.isFinite(parsed) ? Math.max(1, Math.min(12, parsed)) : 5;
+  return Number.isFinite(parsed) ? Math.max(1, Math.min(TOTAL_PLATFORMS, parsed)) : 5;
 }
 
 const PLATFORM_IDS = new Set(TOP_PLATFORMS.map(p => p.id));

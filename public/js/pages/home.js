@@ -9,7 +9,7 @@
  */
 
 import { fetchFeaturedProducts, fetchCatalogStats } from '../api.js';
-import { escapeHtml } from '../product-card.js';
+import { escapeHtml } from '../product-card.js?v=2';
 import { formatPrice } from '../config.js';
 import { proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from '../img.js';
 
@@ -158,7 +158,14 @@ const RETAILER_ITEMS = [
   { id: 'shopsy', name: 'Shopsy', short: 'SH', color: '#6D28D9' },
   { id: 'snapdeal', name: 'Snapdeal', short: 'SD', color: '#DC2626' },
   { id: 'firstcry', name: 'FirstCry', short: 'FC', color: '#EA580C' },
-  { id: 'indiamart', name: 'IndiaMART', short: 'IM', color: '#0D9488' }
+  { id: 'indiamart', name: 'IndiaMART', short: 'IM', color: '#0D9488' },
+  { id: 'vijaysales', name: 'Vijay Sales', short: 'VS', color: '#E11D48' },
+  { id: 'bigbasket', name: 'BigBasket', short: 'BB', color: '#689F38' },
+  { id: 'vivo', name: 'Vivo', short: 'VV', color: '#415FFF' },
+  { id: 'snapmint', name: 'Snapmint', short: 'SM', color: '#16A34A' },
+  { id: 'paiinternational', name: 'Pai International', short: 'PI', color: '#DC2626' },
+  { id: 'poorvika', name: 'Poorvika Mobiles', short: 'PM', color: '#EA580C' },
+  { id: 'sangeetha', name: 'Sangeetha Mobiles', short: 'SG', color: '#0F172A' }
 ];
 
 const POPULAR_QUERIES = [

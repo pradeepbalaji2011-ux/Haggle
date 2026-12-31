@@ -1,5 +1,5 @@
 /* Haggle Progressive Web App Service Worker */
-const CACHE_VERSION = 'haggle-shell-v1';
+const CACHE_VERSION = 'haggle-shell-v2';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -48,23 +48,29 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/downloads/')) return;
 
-  // HTML navigations: network-first with cached app shell fallback for offline use
-  if (req.mode === 'navigate' || (req.headers.get('accept') || '').includes('text/html')) {
+  const isHtml = req.mode === 'navigate' || (req.headers.get('accept') || '').includes('text/html');
+  const isCodeOrManifest = /\.(?:js|mjs|css|webmanifest)$/i.test(url.pathname) || req.destination === 'script' || req.destination === 'style';
+
+  // HTML navigations, JS, CSS, and manifest: network-first with cached fallback for offline use
+  if (isHtml || isCodeOrManifest) {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res && res.status === 200) {
+          if (res && res.status === 200 && (isHtml || res.type === 'basic')) {
             const copy = res.clone();
             caches.open(CACHE_VERSION).then((cache) => cache.put(req, copy)).catch(() => {});
           }
           return res;
         })
-        .catch(() => caches.match(req).then((cached) => cached || caches.match('/index.html') || caches.match('/')))
+        .catch(() => caches.match(req).then((cached) => {
+          if (cached) return cached;
+          return isHtml ? (caches.match('/index.html') || caches.match('/')) : Response.error();
+        }))
     );
     return;
   }
 
-  // Static assets (CSS, JS, images, manifest): stale-while-revalidate
+  // Static media assets (images, icons, fonts): stale-while-revalidate
   event.respondWith(
     caches.match(req).then((cached) => {
       const networkFetch = fetch(req)

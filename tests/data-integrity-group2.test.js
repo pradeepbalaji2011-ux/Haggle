@@ -49,10 +49,10 @@ describe('Group 2 - Data Integrity Tests', () => {
     assert.ok(!existsSync(fcPath), 'server/fallback-catalog.js should be deleted');
   });
 
-  it('Platform count is exactly 12', async () => {
+  it('Platform count is exactly 19', async () => {
     const { TOP_PLATFORMS, TOTAL_PLATFORMS } = await import('../server/platforms.js');
-    assert.strictEqual(TOP_PLATFORMS.length, 12, `Expected 12 platforms, got ${TOP_PLATFORMS.length}`);
-    assert.strictEqual(TOTAL_PLATFORMS, 12);
+    assert.strictEqual(TOP_PLATFORMS.length, 19, `Expected 19 platforms, got ${TOP_PLATFORMS.length}`);
+    assert.strictEqual(TOTAL_PLATFORMS, 19);
   });
 
   it('products.js does not import fallback-catalog.js', async () => {

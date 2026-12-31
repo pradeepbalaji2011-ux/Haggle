@@ -210,7 +210,8 @@ function normalizeShoppingItem(item) {
 const TOP12_ORGANIC_GROUPS = [
   ['amazon', 'flipkart'],
   ['jiomart', 'tatacliq', 'myntra', 'ajio'],
-  ['nykaa', 'meesho', 'shopsy', 'firstcry', 'snapdeal', 'indiamart']
+  ['vijaysales', 'poorvika', 'sangeetha', 'paiinternational', 'vivo', 'snapmint'],
+  ['nykaa', 'meesho', 'shopsy', 'firstcry', 'snapdeal', 'indiamart', 'bigbasket']
 ];
 
 function buildCoreSearchQuery(rawTitle = '') {
@@ -278,7 +279,7 @@ function extractRichSnippetPrice(r) {
 
 function cleanOrganicTitle(rawTitle, fallback) {
   return String(rawTitle || fallback)
-    .replace(/\s*[-|:–—]\s*(Amazon\.in|Amazon India|Flipkart\.com|Flipkart|Myntra|AJIO\.com|AJIO|Nykaa|Tata CLiQ|JioMart|Snapdeal|Meesho|Shopsy|FirstCry|IndiaMART).*$/i, '')
+    .replace(/\s*[-|:–—]\s*(Amazon\.in|Amazon India|Flipkart\.com|Flipkart|Myntra|AJIO\.com|AJIO|Nykaa|Tata CLiQ|JioMart|Snapdeal|Meesho|Shopsy|FirstCry|IndiaMART|Vijay Sales|BigBasket|Vivo India|Vivo Store|Vivo|Snapmint|Pai International|Poorvika Mobiles?|Sangeetha Mobiles?).*$/i, '')
     .replace(/\s*Buy Online.*$/i, '')
     .trim() || fallback;
 }

@@ -7,7 +7,7 @@
  */
 
 import { fetchPlatformProducts } from '../api.js';
-import { renderProductCard, initGlassDashboardGrid, escapeHtml } from '../product-card.js';
+import { renderProductCard, initGlassDashboardGrid, escapeHtml } from '../product-card.js?v=2';
 
 export const PLATFORM_META = [
   { id: 'amazon', name: 'Amazon India', domain: 'amazon.in', category: 'General Marketplace', color: '#FF9900', chips: ['Smartphones', 'Laptops', 'Headphones', 'Smartwatches', 'Smart TVs'] },
@@ -21,7 +21,14 @@ export const PLATFORM_META = [
   { id: 'shopsy', name: 'Shopsy', domain: 'shopsy.in', category: 'Budget Marketplace', color: '#7C3AED', chips: ['Earbuds', 'Smartwatches', 'Shoes', 'Kurtas', 'Backpacks'] },
   { id: 'snapdeal', name: 'Snapdeal', domain: 'snapdeal.com', category: 'Value Marketplace', color: '#E40046', chips: ['Smartwatches', 'Running Shoes', 'Earbuds', 'Trimmers', 'Jackets'] },
   { id: 'firstcry', name: 'FirstCry', domain: 'firstcry.com', category: 'Baby, Kids & Toys', color: '#FF6F61', chips: ['Baby Toys', 'Strollers', 'Diapers', 'Kids Wear', 'Feeding Bottles'] },
-  { id: 'indiamart', name: 'IndiaMART', domain: 'indiamart.com', category: 'B2B Marketplace', color: '#00A699', chips: ['Mixer Grinder', 'LED Light', 'Water Purifier', 'Power Tools', 'Solar Panel'] }
+  { id: 'indiamart', name: 'IndiaMART', domain: 'indiamart.com', category: 'B2B Marketplace', color: '#00A699', chips: ['Mixer Grinder', 'LED Light', 'Water Purifier', 'Power Tools', 'Solar Panel'] },
+  { id: 'vijaysales', name: 'Vijay Sales', domain: 'vijaysales.com', category: 'Electronics & Appliances', color: '#E11D48', chips: ['Smartphones', 'Laptops', 'Smart TVs', 'ACs', 'Washing Machines'] },
+  { id: 'bigbasket', name: 'BigBasket', domain: 'bigbasket.com', category: 'Groceries & Electronics', color: '#689F38', chips: ['Smartphones', 'Cooking Oil', 'Coffee', 'Detergent', 'Personal Care'] },
+  { id: 'vivo', name: 'Vivo', domain: 'shop.vivo.com', category: 'Official Brand Store', color: '#415FFF', chips: ['Vivo X200', 'Vivo V40', 'Vivo T3', 'Vivo Y200', 'Earbuds'] },
+  { id: 'snapmint', name: 'Snapmint', domain: 'snapmint.com', category: 'Electronics & EMI Store', color: '#16A34A', chips: ['Smartphones', 'Smartwatches', 'Earbuds', 'Speakers', 'Tablets'] },
+  { id: 'paiinternational', name: 'Pai International', domain: 'paiinternational.in', category: 'Electronics & Appliances', color: '#DC2626', chips: ['Smartphones', 'Smart TVs', 'Refrigerators', 'Laptops', 'Kitchen Appliances'] },
+  { id: 'poorvika', name: 'Poorvika Mobiles', domain: 'poorvika.com', category: 'Mobiles & Electronics', color: '#EA580C', chips: ['Smartphones', 'Tablets', 'Laptops', 'Smartwatches', 'Earbuds'] },
+  { id: 'sangeetha', name: 'Sangeetha Mobiles', domain: 'sangeethamobiles.com', category: 'Mobiles & Electronics', color: '#0F172A', chips: ['Smartphones', 'Accessories', 'Smartwatches', 'Earbuds', 'Tablets'] }
 ];
 
 const PLATFORM_MAP = new Map(PLATFORM_META.map(p => [p.id, p]));

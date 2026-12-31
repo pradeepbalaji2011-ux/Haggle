@@ -37,8 +37,15 @@ const STORE_COLORS = [
   [/snapdeal/i, '#E40046'],
   [/nykaa/i,    '#FC2779'],
   [/firstcry/i, '#FF6F61'],
-  [/tata/i,     '#0F172A'],
-  [/indiamart/i,'#00A699']
+  [/tata/i,         '#0F172A'],
+  [/indiamart/i,    '#00A699'],
+  [/vijay\s*sales/i,'#E11D48'],
+  [/bigbasket/i,    '#689F38'],
+  [/vivo/i,         '#415FFF'],
+  [/snapmint/i,     '#16A34A'],
+  [/pai\s*international/i, '#DC2626'],
+  [/poorvika/i,     '#EA580C'],
+  [/sangeetha/i,    '#0F172A']
 ];
 
 export function storeColor(storeName = '') {

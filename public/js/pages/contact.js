@@ -2,7 +2,7 @@
  * public/js/pages/contact.js — Contact & Support Page (#/contact)
  */
 
-import { escapeHtml } from '../product-card.js';
+import { escapeHtml } from '../product-card.js?v=2';
 
 export function renderContactPage(container) {
   if (!container) return;
@@ -124,7 +124,7 @@ export function renderContactPage(container) {
               <span class="faq-arrow" aria-hidden="true">▾</span>
             </button>
             <div class="faq-accordion-body" style="display: block;">
-              <p>Haggle compares real-time verified product pricing strictly across India's top authorized platforms: Amazon India, Flipkart, AJIO, JioMart, Shopsy, Myntra, Snapdeal, FirstCry, Nykaa, Meesho, Tata CLiQ, and IndiaMART. We filter out unverified third-party search listings to ensure genuine offers.</p>
+              <p>Haggle compares real-time verified product pricing strictly across India's top authorized platforms: Amazon India, Flipkart, AJIO, JioMart, Shopsy, Myntra, Snapdeal, FirstCry, Nykaa, Meesho, Tata CLiQ, IndiaMART, Vijay Sales, BigBasket, Vivo, Snapmint, Pai International, Poorvika Mobiles, and Sangeetha Mobiles. We filter out unverified third-party search listings to ensure genuine offers.</p>
             </div>
           </div>
 

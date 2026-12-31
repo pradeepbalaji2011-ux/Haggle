@@ -135,7 +135,8 @@ export function isExactProductPath(parsedUrl, platformId) {
       return pathname.includes('/p/') || (segments.length >= 2 && !pathname.startsWith('/search'));
 
     case 'bigbasket':
-      return pathname.includes('/pd/') || pathname.includes('/ps/') || (segments.length >= 2 && !pathname.startsWith('/search'));
+      // BigBasket product pages use /pd/<id>/<slug>; /ps/ is product search
+      return pathname.includes('/pd/') || (segments.length >= 2 && !/^\/(ps|search)\b/i.test(pathname));
 
     case 'firstcry':
       return pathname.includes('/product-detail') || (segments.length >= 2 && !pathname.startsWith('/search'));
@@ -160,6 +161,24 @@ export function isExactProductPath(parsedUrl, platformId) {
 
     case 'indiamart':
       return pathname.includes('/proddetail') || pathname.includes('/impcat') || (segments.length >= 1 && !pathname.startsWith('/search'));
+
+    case 'vijaysales':
+      return pathname.includes('/p/') || pathname.includes('/product') || (segments.length >= 2 && !/^\/(search|category|collections?)\b/i.test(pathname));
+
+    case 'vivo':
+      return pathname.includes('/product') || pathname.includes('/p/') || (segments.length >= 3 && !/^\/(in\/)?(search|category|support|where-to-buy)\b/i.test(pathname));
+
+    case 'snapmint':
+      return pathname.includes('/p/') || pathname.includes('/product') || (segments.length >= 2 && !pathname.toLowerCase().startsWith('/search'));
+
+    case 'paiinternational':
+      return pathname.includes('/product') || pathname.includes('/p/') || (segments.length >= 2 && !pathname.toLowerCase().startsWith('/search'));
+
+    case 'poorvika':
+      return pathname.endsWith('/p') || pathname.includes('/p/') || pathname.includes('/product') || (segments.length >= 2 && !pathname.toLowerCase().startsWith('/search'));
+
+    case 'sangeetha':
+      return pathname.includes('/product') || pathname.includes('/p/') || (segments.length >= 2 && !pathname.toLowerCase().startsWith('/search'));
 
     default:
       // General rule: must have at least 1 significant slug segment and not be a bare search

@@ -68,6 +68,16 @@ const DIRECT_REDIRECT_CDN_SUFFIXES = [
   'jiomart.com',
   'jiostore.online',
   'sdlcdn.com',
+  'vijaysales.com',
+  'bigbasket.com',
+  'bbassets.com',
+  'vivo.com',
+  'vivoglobal.com',
+  'snapmint.com',
+  'paiinternational.in',
+  'poorvika.com',
+  'poorvikamobile.com',
+  'sangeethamobiles.com',
   'gstatic.com',
   'googleusercontent.com'
 ];

@@ -8,7 +8,7 @@
  */
 
 import { searchProducts } from '../api.js';
-import { renderProductCard, initGlassDashboardGrid, escapeHtml, buildDetailUrl } from '../product-card.js';
+import { renderProductCard, initGlassDashboardGrid, escapeHtml, buildDetailUrl } from '../product-card.js?v=2';
 import { renderRecentlyViewedStrip } from '../recently-viewed.js';
 import { proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, PRODUCT_NO_IMG_HTML } from '../img.js';
 import { formatPrice } from '../config.js';
@@ -144,7 +144,9 @@ export async function renderSearchPage(container, query) {
 
     const TOP_12_NAMES = new Set([
       'Amazon India', 'Flipkart', 'Meesho', 'Shopsy', 'IndiaMART', 'Myntra',
-      'AJIO', 'Nykaa', 'Tata CLiQ', 'JioMart', 'FirstCry', 'Snapdeal'
+      'AJIO', 'Nykaa', 'Tata CLiQ', 'JioMart', 'FirstCry', 'Snapdeal',
+      'Vijay Sales', 'BigBasket', 'Vivo', 'Snapmint', 'Pai International',
+      'Poorvika Mobiles', 'Sangeetha Mobiles'
     ]);
 
     // Extract unique stores from current products
@@ -159,7 +161,7 @@ export async function renderSearchPage(container, query) {
     const top12Stores = storeOptions.filter(s => TOP_12_NAMES.has(s));
     const otherStores = storeOptions.filter(s => !TOP_12_NAMES.has(s));
     const matchedTop12Count = data.top12Coverage?.matchedCount ?? top12Stores.length;
-    const totalTop12 = data.top12Coverage?.total ?? 12;
+    const totalTop12 = data.top12Coverage?.total ?? TOP_12_NAMES.size;
 
     if (statusText) {
       const baseText = matchedTop12Count > 0

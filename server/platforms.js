@@ -1,7 +1,7 @@
 /**
- * server/platforms.js — The Top 12 Indian Platforms Configuration
+ * server/platforms.js — Approved Top Indian Platforms Configuration
  *
- * Haggle strictly filters offers across only these 12 designated Indian platforms.
+ * Haggle strictly filters offers across only these designated Indian platforms.
  * Every offer from any other store is dropped.
  */
 
@@ -113,10 +113,73 @@ export const TOP_PLATFORMS = [
     aliases: ['snapdeal', 'snapdeal.com'],
     category: 'Value Marketplace',
     badgeColor: '#E40046'
+  },
+  {
+    id: 'vijaysales',
+    name: 'Vijay Sales',
+    domain: 'vijaysales.com',
+    domains: ['vijaysales.com', 'www.vijaysales.com'],
+    aliases: ['vijay sales', 'vijaysales', 'vijaysales.com', 'my vs'],
+    category: 'Electronics & Appliances',
+    badgeColor: '#E11D48'
+  },
+  {
+    id: 'bigbasket',
+    name: 'BigBasket',
+    domain: 'bigbasket.com',
+    domains: ['bigbasket.com', 'www.bigbasket.com'],
+    aliases: ['bigbasket', 'big basket', 'bigbasket.com'],
+    category: 'Groceries & Electronics',
+    badgeColor: '#689F38'
+  },
+  {
+    id: 'vivo',
+    name: 'Vivo',
+    domain: 'shop.vivo.com',
+    domains: ['shop.vivo.com', 'vivo.com', 'www.vivo.com'],
+    aliases: ['vivo india', 'vivo official', 'vivo store', 'shop.vivo.com', 'vivo'],
+    category: 'Official Brand Store',
+    badgeColor: '#415FFF'
+  },
+  {
+    id: 'snapmint',
+    name: 'Snapmint',
+    domain: 'snapmint.com',
+    domains: ['snapmint.com', 'www.snapmint.com'],
+    aliases: ['snapmint', 'snapmint.com'],
+    category: 'Electronics & EMI Store',
+    badgeColor: '#16A34A'
+  },
+  {
+    id: 'paiinternational',
+    name: 'Pai International',
+    domain: 'paiinternational.in',
+    domains: ['paiinternational.in', 'www.paiinternational.in'],
+    aliases: ['pai international', 'paiinternational', 'paiinternational.in'],
+    category: 'Electronics & Appliances',
+    badgeColor: '#DC2626'
+  },
+  {
+    id: 'poorvika',
+    name: 'Poorvika Mobiles',
+    domain: 'poorvika.com',
+    domains: ['poorvika.com', 'www.poorvika.com', 'poorvikamobile.com', 'www.poorvikamobile.com'],
+    aliases: ['poorvika', 'poorvika mobile', 'poorvika mobiles', 'poorvikamobile.com', 'poorvika.com'],
+    category: 'Mobiles & Electronics',
+    badgeColor: '#EA580C'
+  },
+  {
+    id: 'sangeetha',
+    name: 'Sangeetha Mobiles',
+    domain: 'sangeethamobiles.com',
+    domains: ['sangeethamobiles.com', 'www.sangeethamobiles.com'],
+    aliases: ['sangeetha', 'sangeetha mobiles', 'sangeetha mobile', 'sangeethamobiles.com'],
+    category: 'Mobiles & Electronics',
+    badgeColor: '#0F172A'
   }
 ];
 
-export const TOTAL_PLATFORMS = TOP_PLATFORMS.length; // 12
+export const TOTAL_PLATFORMS = TOP_PLATFORMS.length;
 
 /**
  * Normalizes store name string for fuzzy matching

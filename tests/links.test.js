@@ -9,9 +9,13 @@ import assert from 'node:assert/strict';
 import { validateAndCleanBuyUrl, unwrapTrackingUrl, isExactProductPath } from '../server/links.js';
 import { matchPlatform, TOP_PLATFORMS, TOTAL_PLATFORMS } from '../server/platforms.js';
 
-test('Platforms: Exactly 12 platforms configured', () => {
-  assert.equal(TOP_PLATFORMS.length, 12);
-  assert.equal(TOTAL_PLATFORMS, 12);
+test('Platforms: Exactly 19 platforms configured including newly added Indian retailers', () => {
+  assert.equal(TOP_PLATFORMS.length, 19);
+  assert.equal(TOTAL_PLATFORMS, 19);
+  const ids = new Set(TOP_PLATFORMS.map(p => p.id));
+  for (const id of ['vijaysales', 'bigbasket', 'vivo', 'snapmint', 'paiinternational', 'poorvika', 'sangeetha']) {
+    assert.ok(ids.has(id), `Expected platform ${id} to be registered`);
+  }
 });
 
 test('Links: Valid Amazon India product page passes validation and receives affiliate tag', () => {
@@ -51,9 +55,9 @@ test('Links: Bare search URLs are rejected and dropped', () => {
   assert.equal(flipkartSearch.valid, false, 'Flipkart search URL must be rejected');
 });
 
-test('Links: Non-approved stores outside Top 12 are rejected', () => {
+test('Links: Non-approved stores outside approved platforms are rejected', () => {
   const foreignStore = validateAndCleanBuyUrl('https://www.ebay.com/itm/123456', 'eBay');
-  assert.equal(foreignStore.valid, false, 'eBay is not in the Top 12 Indian platforms');
+  assert.equal(foreignStore.valid, false, 'eBay is not in approved Indian platforms');
 });
 
 test('Links: Google redirects are unwrapped to destination retailer URL', () => {
@@ -64,4 +68,47 @@ test('Links: Google redirects are unwrapped to destination retailer URL', () => 
   const result = validateAndCleanBuyUrl(redirect, 'Amazon India');
   assert.equal(result.valid, true);
   assert.ok(result.cleanUrl.includes('amazon.in/dp/B0DGJ9B5DX'));
+});
+
+test('Links: All 7 new Indian retailers accept valid product URLs and reject bare home/search URLs', () => {
+  const validCases = [
+    ['https://www.vijaysales.com/p/228140/vivo-v40-5g-256gb', 'Vijay Sales', 'vijaysales'],
+    ['https://www.bigbasket.com/pd/40328910/apple-iphone-16-128gb/', 'BigBasket', 'bigbasket'],
+    ['https://shop.vivo.com/in/product/10275', 'Vivo', 'vivo'],
+    ['https://snapmint.com/p/vivo-v40-5g-256gb', 'Snapmint', 'snapmint'],
+    ['https://www.paiinternational.in/products/vivo-v40-5g-8gb-256gb', 'Pai International', 'paiinternational'],
+    ['https://www.poorvika.com/vivo-v40-5g-titanium-grey-8gb-256gb/p', 'Poorvika Mobiles', 'poorvika'],
+    ['https://www.sangeethamobiles.com/product-details/vivo-v40-5g/12345', 'Sangeetha Mobiles', 'sangeetha']
+  ];
+  for (const [url, store, expectedId] of validCases) {
+    const res = validateAndCleanBuyUrl(url, store);
+    assert.equal(res.valid, true, `Expected valid product URL for ${expectedId}: ${url}`);
+    assert.equal(res.platform.id, expectedId);
+  }
+
+  const invalidCases = [
+    ['https://www.vijaysales.com/', 'Vijay Sales'],
+    ['https://www.vijaysales.com/search/vivo', 'Vijay Sales'],
+    ['https://www.bigbasket.com/', 'BigBasket'],
+    ['https://www.bigbasket.com/ps/?q=vivo', 'BigBasket'],
+    ['https://shop.vivo.com/in/search?keyword=v40', 'Vivo'],
+    ['https://snapmint.com/', 'Snapmint'],
+    ['https://snapmint.com/search?q=vivo', 'Snapmint'],
+    ['https://www.paiinternational.in/', 'Pai International'],
+    ['https://www.paiinternational.in/search?q=vivo', 'Pai International'],
+    ['https://www.poorvika.com/', 'Poorvika Mobiles'],
+    ['https://www.poorvika.com/search?q=vivo', 'Poorvika Mobiles'],
+    ['https://www.sangeethamobiles.com/', 'Sangeetha Mobiles'],
+    ['https://www.sangeethamobiles.com/search?q=vivo', 'Sangeetha Mobiles']
+  ];
+  for (const [url, store] of invalidCases) {
+    const res = validateAndCleanBuyUrl(url, store);
+    assert.equal(res.valid, false, `Expected invalid homepage/search URL to be rejected: ${url}`);
+  }
+});
+
+test('Platforms: Pai International alias does not falsely match unrelated words like paint or repair', () => {
+  assert.equal(matchPlatform('https://www.asianpaints.com/product/wall-paint', 'Asian Paints'), null);
+  assert.equal(matchPlatform('https://www.repairshop.in/phone/fix', 'Phone Repair'), null);
+  assert.equal(matchPlatform('https://www.paiinternational.in/products/tv', 'Pai International')?.id, 'paiinternational');
 });

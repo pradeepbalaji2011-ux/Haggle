@@ -1,7 +1,7 @@
 /**
  * public/js/recently-viewed.js — LocalStorage-backed Recently Viewed Products strip
  */
-import { escapeHtml } from './product-card.js';
+import { escapeHtml } from './product-card.js?v=2';
 import { proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from './img.js';
 import { formatPrice } from './config.js';
 

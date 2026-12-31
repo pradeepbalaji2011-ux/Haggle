@@ -7,9 +7,9 @@
  */
 
 import { fetchCrossStoreDeals } from '../api.js';
-import { renderProductCard, initGlassDashboardGrid, escapeHtml } from '../product-card.js';
+import { renderProductCard, initGlassDashboardGrid, escapeHtml } from '../product-card.js?v=2';
 import { formatPrice } from '../config.js';
-import { PLATFORM_META } from './platform.js';
+import { PLATFORM_META } from './platform.js?v=2';
 
 let activeTab = 'all';
 let activeStore = 'all';
