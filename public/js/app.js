@@ -12,7 +12,7 @@
  */
 
 import { AuthState } from './auth.js';
-import { renderHomePage } from './pages/home.js?v=3';
+import { renderHomePage } from './pages/home.js?v=4';
 import { renderSearchPage } from './pages/search.js?v=2';
 import { renderProductPage } from './pages/product.js?v=4';
 import { renderProfilePage } from './pages/profile.js';

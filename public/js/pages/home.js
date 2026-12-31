@@ -55,7 +55,6 @@ function buildProductDetailUrl(p) {
 
 const HERO_SLIDES = [
   {
-    key: 'lifestyle',
     headline: 'Compare Smarter,\nPay Less',
     subtitle: 'Discover verified live prices across top Indian stores — real history and drop alerts built for smart shoppers.',
     ctaLabel: 'Explore Deals',
@@ -67,7 +66,6 @@ const HERO_SLIDES = [
     alt: 'Curated lifestyle essentials on warm linen background'
   },
   {
-    key: 'home',
     headline: 'Track Every\nPrice Drop',
     subtitle: 'Set exact target prices or quick percentage drops on any product and get notified when retailers lower their offer.',
     ctaLabel: 'Set Drop Alerts',
@@ -79,7 +77,6 @@ const HERO_SLIDES = [
     alt: 'Minimalist cream armchair and olive vase on warm sand background'
   },
   {
-    key: 'tech',
     headline: 'Compare Right\non Store Pages',
     subtitle: 'Install the Haggle Chrome Companion extension to see cheaper stores and sync fresh live prices while you browse.',
     ctaLabel: 'Get Extension',
@@ -204,7 +201,7 @@ export async function renderHomePage(container) {
       <!-- 1. Editorial Rounded Hero Banner Carousel -->
       <section class="hg-ed-hero-wrap" aria-label="Featured Haggle highlights">
         <div class="hg-ed-container">
-          <div class="hg-ed-hero-card" id="heroCard" data-hero-slide="${HERO_SLIDES[0].key}">
+          <div class="hg-ed-hero-card" id="heroCard">
             <div class="hg-ed-hero-media" aria-hidden="true">
               <img id="heroSlideImg" src="${HERO_SLIDES[0].image}" alt="${escapeHtml(HERO_SLIDES[0].alt)}" class="hg-ed-hero-img" />
               <div class="hg-ed-hero-fade"></div>
@@ -437,7 +434,6 @@ export async function renderHomePage(container) {
   `;
 
   // Hero carousel controls
-  const cardEl = container.querySelector('#heroCard');
   const titleEl = container.querySelector('#heroSlideTitle');
   const subEl = container.querySelector('#heroSlideSub');
   const ctaEl = container.querySelector('#heroSlideCta');
@@ -449,7 +445,6 @@ export async function renderHomePage(container) {
     const idx = ((index % HERO_SLIDES.length) + HERO_SLIDES.length) % HERO_SLIDES.length;
     activeSlide = idx;
     const s = HERO_SLIDES[idx];
-    if (cardEl) cardEl.setAttribute('data-hero-slide', s.key);
     if (titleEl) titleEl.innerHTML = escapeHtml(s.headline).replace(/\n/g, '<br>');
     if (subEl) subEl.textContent = s.subtitle;
     if (ctaEl) {
