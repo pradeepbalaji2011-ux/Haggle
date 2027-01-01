@@ -115,7 +115,15 @@ export function extractStorage(title = '') {
 /**
  * Extracts color from product title (normalizing grey/gray)
  */
+const hindiColors = new Map(Object.entries({
+  नीला: 'blue', नीली: 'blue', ब्लू: 'blue', हरा: 'green', हरी: 'green', ग्रीन: 'green',
+  काला: 'black', ब्लैक: 'black', सफेद: 'white', व्हाइट: 'white', लाल: 'red', गुलाबी: 'pink'
+}));
+
 export function extractColor(title = '') {
+  for (const word of String(title).split(/[^\u0900-\u097f]+/)) {
+    if (hindiColors.has(word)) return hindiColors.get(word);
+  }
   const text = ` ${String(title).toLowerCase().replace(/[^\w\s]/g, ' ')} `;
   for (const col of KNOWN_COLORS) {
     if (text.includes(` ${col} `)) {
@@ -350,6 +358,7 @@ export function deduplicateProducts(products = []) {
   // Secondary cross-store clustering: merge groups from DIFFERENT stores that
   // represent the exact same brand/storage/variant/model with strong token overlap.
   const clusterList = [];
+  const clustersByBrand = new Map();
   for (const [key, items] of groups.entries()) {
     const sample = items[0] || {};
     const title = sample.name || sample.title || '';
@@ -376,7 +385,10 @@ export function deduplicateProducts(products = []) {
     };
 
     let mergedInto = null;
-    for (const existing of clusterList) {
+    // Cross-store clustering never matches different brands or storage sizes.
+    const bucketKey = brand && `${brand}|${storage}`;
+    const peers = clustersByBrand.get(bucketKey) || [];
+    for (const existing of peers) {
       if (canClusterGroupsCrossStore(existing, meta)) {
         mergedInto = existing;
         break;
@@ -392,6 +404,10 @@ export function deduplicateProducts(products = []) {
       mergedInto.price = getGroupMedianPrice(mergedInto.items);
     } else {
       clusterList.push(meta);
+      if (bucketKey) {
+        peers.push(meta);
+        clustersByBrand.set(bucketKey, peers);
+      }
     }
   }
 

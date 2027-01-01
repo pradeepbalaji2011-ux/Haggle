@@ -301,7 +301,7 @@ export async function router() {
       description: `Compare ${itemParams.name || 'grocery essentials'} across Zepto, Blinkit, and Swiggy Instamart on Haggle.`,
       path: `/grocery/item/${encodeURIComponent(itemId)}`
     });
-    const { renderGroceryProductPage } = await import('./pages/grocery-product.js?v=5');
+    const { renderGroceryProductPage } = await import('./pages/grocery-product.js?v=6');
     await renderGroceryProductPage(appRoot, itemId, itemParams);
     return;
   }

@@ -14,7 +14,7 @@ import { searchShopping } from './providers/hybrid.js';
 import { filterRelevantProducts, queryHasAccessory, isProductAccessory } from './relevance.js';
 import { deduplicateProducts } from './dedupe.js';
 import { validateAndCleanBuyUrl } from './links.js';
-import { exportCatalogEntries } from './catalog.js';
+import { exportCatalogEntries, catalogRevision } from './catalog.js';
 import { resolveDataDir } from './data-dir.js';
 import {
   classifyProductCategory,
@@ -80,14 +80,28 @@ let featuredInFlight = null;
 let featuredQueryCursor = 0;
 let recentlyServedKeys = [];
 
+// Avoid rebuilding the same full catalogue on every request. Keep the
+// selection/rotation per shopper and invalidate on catalogue or feed changes.
+let poolSnapshot;
+let dealsSnapshot;
+function reusable(snapshot) {
+  return snapshot && snapshot.revision === catalogRevision() &&
+    snapshot.feed === featuredCache.products && Date.now() - snapshot.time < 30000;
+}
+function snapshot(value) {
+  return { value, time: Date.now(), revision: catalogRevision(), feed: featuredCache.products };
+}
+
 function buildCombinedCandidatePool() {
+  if (reusable(poolSnapshot)) return poolSnapshot.value;
   const catalogEntries = exportCatalogEntries().filter(isAvailableListing);
   const liveEntries = Array.isArray(featuredCache.products)
     ? featuredCache.products.filter(isAvailableListing)
     : [];
   const combined = [...liveEntries, ...catalogEntries];
   if (combined.length === 0) return [];
-  return deduplicateProducts(combined);
+  poolSnapshot = snapshot(deduplicateProducts(combined));
+  return poolSnapshot.value;
 }
 
 function pickRotatingFeaturedBatch(pool, { count = 16, excludeKeys = [] } = {}) {
@@ -434,6 +448,7 @@ export function buildCrossStoreDeals({ catalogItems = [], featuredItems = [], tr
  * and real observed drops in trending.json.
  */
 export function getCrossStoreDealsPayload() {
+  if (reusable(dealsSnapshot)) return dealsSnapshot.value;
   const catalogItems = exportCatalogEntries();
   const featuredItems = Array.isArray(featuredCache.products) ? featuredCache.products : [];
   let trendingDrops = [];
@@ -443,11 +458,12 @@ export function getCrossStoreDealsPayload() {
     if (Array.isArray(parsed?.biggestDrops)) trendingDrops = parsed.biggestDrops;
   } catch {}
 
-  return {
+  dealsSnapshot = snapshot({
     ok: true,
     updatedAt: new Date().toISOString(),
     ...buildCrossStoreDeals({ catalogItems, featuredItems, trendingDrops })
-  };
+  });
+  return dealsSnapshot.value;
 }
 
 /**

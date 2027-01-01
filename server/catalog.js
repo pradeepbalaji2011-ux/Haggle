@@ -45,6 +45,9 @@ const REMOTE_CHUNK_CHAR_LIMIT = 650 * 1024;
 
 const PLATFORM_BY_ID = new Map(TOP_PLATFORMS.map(p => [p.id, p]));
 
+let revision = 0;
+export function catalogRevision() { return revision; }
+
 let catalogMap = null; // Map<canonicalKey, entry>
 let flushTimer = null;
 let writeQueue = Promise.resolve();
@@ -72,6 +75,7 @@ export function setCatalogFileForTests(customPath, seedPath = null) {
     remotePushTimer = null;
   }
   dirty = false;
+  revision++;
   catalogMap = null;
   loadedSeedCount = 0;
   remoteLastSyncedAt = null;
@@ -733,6 +737,7 @@ async function flushCatalogAsync() {
 }
 
 function scheduleFlush() {
+  revision++;
   dirty = true;
   if (flushTimer) return;
   flushTimer = setTimeout(() => {

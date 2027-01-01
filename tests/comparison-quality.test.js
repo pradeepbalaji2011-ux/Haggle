@@ -110,3 +110,10 @@ test('A missing RAM label can match a consistent card, while explicit RAM confli
   assert.equal(supplementDetailOffers(anchor, [], [other]).length, 2);
   assert.equal(supplementDetailOffers({ ...anchor, name: anchor.name + ' (6 GB RAM)' }, [], [other]).length, 1);
 });
+
+test('A translated colour conflict or unspecified capacity cannot win a phone comparison', () => {
+  const title = 'realme P4 Lite 5G (Mosaic Green, 128 GB)';
+  assert.equal(eligibleDetailOffer(title, { ...amazon, title: 'realme P4 Lite 5G (मोज़ेक नीला, 128GB स्टोरेज)' }), false);
+  assert.equal(eligibleDetailOffer(title, { ...amazon, title: 'realme P4 Lite 5G' }), false);
+  assert.equal(eligibleDetailOffer(title, { ...amazon, title: 'realme P4 Lite 5G (मोज़ेक हरा, 128GB स्टोरेज)' }), true);
+});

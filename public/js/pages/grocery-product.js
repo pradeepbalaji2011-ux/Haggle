@@ -13,6 +13,7 @@
 
 import { refreshGroceryResults, fetchGroceryItemDetail } from '../api.js?v=grocery2';
 import { escapeHtml } from '../product-card.js?v=2';
+import { GROCERY_STORES } from '../grocery-stores.js';
 import { formatPrice } from '../config.js';
 import { proxyImg, isValidProductImageUrl, IMG_FALLBACK } from '../img.js';
 
@@ -110,11 +111,24 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
   const seq = ++latestDetailSeq;
   const pincode = readPincode();
 
-  container.innerHTML = `
-    <div class="gpdp-page">
-      <div class="groc-loading">Loading grocery details &amp; comparing Zepto, Blinkit &amp; Swiggy Instamart…</div>
-    </div>
-  `;
+  // Render the directory snapshot or clicked product before making any network
+  // request. Search links stay usable even when the price service times out.
+  let initial;
+  try {
+    const snapshot = JSON.parse(document.getElementById('haggleInitialProduct')?.textContent || 'null');
+    if (snapshot?.grocery && snapshot.id === itemId) initial = snapshot;
+  } catch {}
+  const name = initial?.itemName || queryParams.name || queryParams.query || 'Grocery item';
+  const unit = initial?.unit || queryParams.unit || '';
+  const query = [name, unit].filter(Boolean).join(' ');
+  const preview = {
+    id: itemId, name, unit, query, image: initial?.image,
+    stores: GROCERY_STORES.map(store => ({
+      storeId: store.id, store: store.name, logo: store.logo,
+      buyUrl: store.searchUrl(query), delivery: 'Check at store', price: null
+    }))
+  };
+  draw({ ...preview, refreshing: true });
 
   const route = location.href;
   const load = poll => fetchGroceryItemDetail(itemId, {
@@ -130,15 +144,10 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
     data = await load(false);
   } catch (err) {
     if (seq !== latestDetailSeq || route !== location.href) return;
-    container.innerHTML = `
-      <div class="gpdp-page">
-        <div class="search-empty-box">
-          <h3>Could not load grocery item</h3>
-          <p>${escapeHtml(err?.message || 'Please try again shortly.')}</p>
-          <a href="#/grocery" class="back-home-btn">← Back to Grocery Compare</a>
-        </div>
-      </div>
-    `;
+    draw({ ...preview, failed: true });
+    container.querySelector('#retryGrocery')?.addEventListener('click', () => {
+      renderGroceryProductPage(container, itemId, queryParams);
+    });
     return;
   }
   if (seq !== latestDetailSeq || route !== location.href) return;
@@ -199,7 +208,8 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
             <div class="gpdp-unit">${escapeHtml(data.unit || 'Standard pack')} · Quick-Commerce Compare</div>
 
             <div class="gpdp-price-box">
-              ${data.refreshing ? '<p role="status">Checking for more prices…</p>' : ''}
+              ${data.failed ? '<p role="status">Price refresh unavailable. Check each store below or <button type="button" id="retryGrocery">try again</button>.</p>' : ''}
+              ${data.refreshing ? '<p role="status">Checking store prices…</p>' : ''}
               ${data.liveAvailable && data.lowestPrice != null ? `
                 <div class="gpdp-price-label">Lowest observed price</div>
                 <div class="gpdp-price-row">
@@ -212,7 +222,7 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
                 <div class="gpdp-price-row">
                   <strong class="gpdp-best-price is-direct">Check live prices</strong>
                 </div>
-                <div class="gpdp-price-sub">No matching prices yet. Check the stores below for availability in <strong>${escapeHtml(pincode)}</strong>.</div>
+                <div class="gpdp-price-sub">${!data.refreshing && !data.failed ? 'No matching prices yet. ' : ''}Check the stores below for availability in <strong>${escapeHtml(pincode)}</strong>.</div>
               `}
             </div>
 

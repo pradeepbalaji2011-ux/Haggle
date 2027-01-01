@@ -48,7 +48,13 @@ export function conflictsWithVariant(left, right) {
 }
 
 export function eligibleDetailOffer(title, offer) {
-  return knownOffer(offer) && !conflictsWithListing(title, offer.buyUrl)
+  if (!knownOffer(offer)) return false;
+  const listed = offer.title || offer.name;
+  // A generic marketplace result without storage is not a quote for a
+  // specific capacity. Direct links may carry the capacity in the path.
+  if (listed && extractStorage(title) && !extractStorage(listed)
+      && !extractStorage(String(offer.buyUrl || '').split('?')[0].replace(/-/g, ' '))) return false;
+  return !conflictsWithListing(title, offer.buyUrl)
     && !conflictsWithVariant(title, offer.title || offer.name);
 }
 

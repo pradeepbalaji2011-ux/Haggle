@@ -27,41 +27,8 @@ const router = express.Router();
 const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 const GROCERY_STORE_FILE = path.join(DATA_DIR, 'grocery-catalog.json');
 
-export const GROCERY_STORES = [
-  {
-    id: 'zepto',
-    name: 'Zepto',
-    short: 'Z',
-    logo: '/images/stores/zepto.png',
-    color: '#5B21B6',
-    bg: '#F3E8FF',
-    domain: 'zeptonow.com',
-    domains: ['zeptonow.com', 'www.zeptonow.com', 'zepto.com', 'www.zepto.com'],
-    searchUrl: (q) => `https://www.zeptonow.com/search?query=${encodeURIComponent(q)}`
-  },
-  {
-    id: 'blinkit',
-    name: 'Blinkit',
-    short: 'B',
-    logo: '/images/stores/blinkit.png',
-    color: '#854D0E',
-    bg: '#FEF08A',
-    domain: 'blinkit.com',
-    domains: ['blinkit.com', 'www.blinkit.com'],
-    searchUrl: (q) => `https://blinkit.com/s/?q=${encodeURIComponent(q)}`
-  },
-  {
-    id: 'instamart',
-    name: 'Swiggy Instamart',
-    short: 'IM',
-    logo: '/images/stores/instamart.png',
-    color: '#C2410C',
-    bg: '#FFEDD5',
-    domain: 'swiggy.com',
-    domains: ['swiggy.com', 'www.swiggy.com'],
-    searchUrl: (q) => `https://www.swiggy.com/instamart/search?custom_back=true&query=${encodeURIComponent(q)}`
-  }
-];
+import { GROCERY_STORES } from '../../public/js/grocery-stores.js';
+export { GROCERY_STORES };
 
 const GROCERY_STORE_MAP = new Map(GROCERY_STORES.map(s => [s.id, s]));
 
@@ -188,7 +155,7 @@ function groceryId(item) {
 // so keep local availability and prices out of the public snapshot.
 export function groceryDirectory() {
   return GROCERY_CATEGORIES.flatMap(category => category.items.map(item => ({
-    id: groceryId(item), grocery: true, name: item.name + ' ' + item.unit,
+    id: groceryId(item), grocery: true, itemName: item.name, name: item.name + ' ' + item.unit,
     categoryLabel: category.name, unit: item.unit, image: getCachedGroceryMeta(item.name)?.image,
     store: 'Zepto, Blinkit and Swiggy Instamart', specs: { 'Pack size': item.unit }
   })));
