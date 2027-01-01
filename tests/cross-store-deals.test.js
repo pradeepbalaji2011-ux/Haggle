@@ -181,3 +181,38 @@ test('compareProductAgainstCatalog detects cheaper other-store offers and blocks
   assert.equal(lowest.bestOffer.platformId, 'flipkart');
   assert.equal(lowest.matchCount, 1);
 });
+
+test('Current spread stays separate from historical lows, highs and stock', () => {
+  const name = 'Samsung Galaxy S25 5G (Mint, 256 GB)';
+  const a = { name, price: 50000, lowestPrice: 40000, store: 'Amazon', platformId: 'amazon' };
+  const b = { name, price: 55000, store: 'Flipkart', platformId: 'flipkart' };
+  const unavailable = { name, price: 20000, store: 'Croma', inStock: false };
+  const result = buildCrossStoreDeals({ catalogItems: [a, b, unavailable] });
+  assert.equal(result.multiStoreDeals[0].savings, 5000);
+  assert.deepEqual(result.priceDrops, []);
+  const [drop] = buildCrossStoreDeals({ catalogItems: [a, { ...b, highestPrice: 60000 }] }).priceDrops;
+  assert.equal(drop.store, 'Flipkart');
+  assert.equal(drop.price, 55000);
+  assert.equal(drop.drop, 5000);
+});
+
+test('Conflicting phone variants cannot merge through incomplete titles or retailer IDs', () => {
+  const offers = variants => variants.map((variant, i) => ({
+    name: 'Samsung Galaxy S25 5G 128GB ' + variant, store: 'Store' + i,
+    price: 50000 + i, productId: '123456789'
+  }));
+  for (const pair of [['Icyblue', 'Mint'], ['Navy', 'Silver Shadow'], ['6GB RAM', 'Black, 8, GB'], ['RAM: 8GB', '12GB RAM']]) {
+    assert.equal(deduplicateProducts(offers(pair)).length, 2);
+    assert.equal(deduplicateProducts(offers(['', ...pair])).length, 2);
+  }
+  assert.equal(deduplicateProducts(offers(['Icy Blue', 'Icyblue'])).length, 1);
+});
+
+test('Same-title store histories remain distinct and generic labels do not create savings', () => {
+  const catalogItems = ['Amazon', 'Flipkart'].map((store, i) => ({
+    name: 'Mixer Grinder', price: 2000 + i * 500, highestPrice: 3000, store
+  }));
+  const result = buildCrossStoreDeals({ catalogItems });
+  assert.equal(result.multiStoreDeals.length, 0);
+  assert.equal(result.priceDrops.length, 2);
+});

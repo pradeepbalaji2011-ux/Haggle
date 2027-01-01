@@ -391,3 +391,9 @@ test('Catalog: compresses large Upstash snapshots with gzip and reports remote e
     rmSync(tmp.dir, { recursive: true, force: true });
   }
 });
+
+test('Reloading a catalogue listing keeps the current price after a rebound', () => {
+  const entry = normalizeCatalogEntry({ name: 'Samsung Galaxy S25 5G', platformId: 'amazon',
+    price: 55000, lowestPrice: 49000, highestPrice: 60000 });
+  assert.equal(entry.price, 55000);
+});

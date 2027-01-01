@@ -15,6 +15,7 @@ function escapeRegExp(str = '') {
 }
 
 const KNOWN_COLORS = [
+  'icy blue', 'icyblue', 'navy blue', 'navy', 'silver shadow', 'burgundy', 'glacier',
   'desert titanium',
   'natural titanium',
   'white titanium',
@@ -59,6 +60,11 @@ const KNOWN_COLORS = [
  */
 export function extractRam(title = '') {
   const text = String(title).toLowerCase();
+  const reversed = text.match(/\bram\s*[:\-]?\s*(2|3|4|6|8|12|16|18|24|32|36|48|64)\s*gb\b/);
+  if (reversed) return reversed[1] + 'gb';
+  // Retailer format "128GB Smartphone (Black, 8, GB)".
+  const splitRam = text.match(/\b(2|3|4|6|8|12|16|18|24)\s*,\s*gb\b/);
+  if (splitRam && extractStorage(text)) return splitRam[1] + 'gb';
   const ramExplicit = text.match(/\b(2|3|4|6|8|12|16|18|24|32|36|48|64)\s*gb\s*(?:ram|lpddr\w*|unified)\b/);
   if (ramExplicit) return `${ramExplicit[1]}gb`;
   const slashMatch = text.match(/\b(2|3|4|6|8|12|16|18|24)\s*(?:gb)?\s*\/\s*(32|64|128|256|512)\s*gb\b/);
@@ -113,6 +119,8 @@ export function extractColor(title = '') {
   const text = ` ${String(title).toLowerCase().replace(/[^\w\s]/g, ' ')} `;
   for (const col of KNOWN_COLORS) {
     if (text.includes(` ${col} `)) {
+      if (col === 'icyblue') return 'icy blue';
+      if (col === 'navy blue') return 'navy';
       return col.replace('gray', 'grey');
     }
   }
@@ -192,11 +200,6 @@ export function normalizeCoreModel(title = '', brand = '') {
  * Builds a deterministic canonical deduplication key for a product
  */
 export function getProductCanonicalKey(product) {
-  const rawPid = String(product.productId || '').trim();
-  if (/^\d{8,}$/.test(rawPid)) {
-    return `pid|${rawPid}`;
-  }
-
   const title = product.name || product.title || '';
   const brand = inferBrand(title, product.brand);
   const storage = extractStorage(title) || 'std';
@@ -204,6 +207,10 @@ export function getProductCanonicalKey(product) {
   const net = extractNetworkGen(title) || '';
   const coreModel = normalizeCoreModel(title, brand);
 
+  // Short unbranded labels like "Mixer Grinder" cannot identify a model across stores.
+  if (!brand && !/\d/.test(coreModel) && coreModel.split(/\s+/).length <= 2) {
+    return JSON.stringify([coreModel, storage, ram, net, product.platformId || product.store, product.id || product.buyUrl]);
+  }
   const variantSuffix = [storage, ram, net].filter(Boolean).join(':');
   return `${brand}|${coreModel}|${variantSuffix}`;
 }
@@ -228,7 +235,7 @@ function getGroupStoreIds(items) {
 function getGroupMedianPrice(items) {
   const prices = [];
   for (const item of items) {
-    const p = cleanPrice(item.lowestPrice ?? item.price);
+    const p = cleanPrice(item.price);
     if (p !== null) prices.push(p);
   }
   if (prices.length === 0) return null;
@@ -292,7 +299,7 @@ function canClusterGroupsCrossStore(metaA, metaB) {
  */
 function cleanPrice(price) {
   if (price === null || price === undefined || price === '') return null;
-  const num = typeof price === 'number' ? price : Number(String(price).replace(/[^\d.]/g, ''));
+  const num = typeof price === 'number' ? price : Number(String(price).replace(/^(?:₹|INR)\s*/i, '').replace(/,/g, ''));
   return Number.isFinite(num) && num > 0 ? num : null;
 }
 
@@ -316,7 +323,7 @@ export function deduplicateProducts(products = []) {
   for (const item of products) {
     if (!item || typeof item !== 'object') continue;
     const baseKey = getProductCanonicalKey(item);
-    const itemPrice = cleanPrice(item.lowestPrice ?? item.price);
+    const itemPrice = cleanPrice(item.price);
     const itemColor = extractColor(item.name || item.title || '');
 
     let targetKey = baseKey;
@@ -349,7 +356,7 @@ export function deduplicateProducts(products = []) {
     const storage = extractStorage(title) || 'std';
     const ram = extractRam(title) || '';
     const net = extractNetworkGen(title) || '';
-    const color = extractColor(title) || '';
+    const color = items.map(item => extractColor(item.name || item.title)).find(Boolean) || '';
     const core = normalizeCoreModel(title, brand);
     const tokens = core.split(/\s+/).filter(t => t.length >= 2 || /^\d+$/.test(t));
     const meta = {
@@ -376,6 +383,10 @@ export function deduplicateProducts(products = []) {
     }
     if (mergedInto) {
       mergedInto.items.push(...items);
+      // Keep constraints learned from later stores even if the first title was incomplete.
+      mergedInto.ram ||= meta.ram;
+      mergedInto.net ||= meta.net;
+      mergedInto.color ||= meta.color;
       for (const s of meta.stores) mergedInto.stores.add(s);
       mergedInto.price = getGroupMedianPrice(mergedInto.items);
     } else {
@@ -412,7 +423,7 @@ export function deduplicateProducts(products = []) {
           }];
 
       for (const off of offers) {
-        if (!off || typeof off !== 'object') continue;
+        if (!off || typeof off !== 'object' || off.inStock === false) continue;
         const storeName = String(off.store || 'Retailer').trim();
         const storeKey = off.platformId ? `plat:${String(off.platformId).toLowerCase()}` : storeName.toLowerCase();
         const price = cleanPrice(off.price);

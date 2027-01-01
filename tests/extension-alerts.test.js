@@ -114,7 +114,7 @@ test('computeBiggestDrops groups normalized keys across title variations and dro
     {
       name: 'Sony WH-1000XM5 Wireless Headphones (Sale)',
       product_key: 'sony wh 1000xm5 wireless headphones',
-      store: 'Tata CLiQ',
+      store: 'Amazon India',
       price: 24000,
       recorded_at: '2026-12-24T00:00:00.000Z'
     },
@@ -210,4 +210,12 @@ test('hydratePriceHistoryFromRemote merges valid remote points and rejects insec
   } finally {
     setPriceHistoryRemoteForTests(null);
   }
+});
+
+test('A cheaper retailer is not a historical price drop', () => {
+  const item = { name: 'Samsung Galaxy S25 Navy', product_key: 'galaxy s25' };
+  const first = { ...item, store: 'Amazon', price: 60000, recorded_at: '2026-10-01' };
+  const last = { ...item, store: 'Flipkart', price: 50000, recorded_at: '2026-10-03' };
+  assert.deepEqual(computeBiggestDrops([first, last]), []);
+  assert.deepEqual(computeBiggestDrops([first, { ...last, store: 'Amazon', name: 'Samsung Galaxy S25 Mint' }]), []);
 });

@@ -8,6 +8,7 @@
  *    and update data/trending.json.
  */
 
+import { historyKey } from './history-key.js';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -54,7 +55,8 @@ export function computeBiggestDrops(records) {
   const grouped = new Map();
   for (const r of records) {
     if (!r.name || !r.price || Number(r.price) <= 0) continue;
-    const key = r.product_key || normalizeProductKey(r.name) || r.name.toLowerCase().trim();
+    const key = historyKey(r, r.product_key || normalizeProductKey(r.name) || r.name.toLowerCase().trim());
+    if (!key) continue;
     if (!grouped.has(key)) grouped.set(key, []);
     grouped.get(key).push(r);
   }
@@ -71,7 +73,7 @@ export function computeBiggestDrops(records) {
     // Find an older record (at least 1 day ago, or earliest)
     const earlier = items.find(i => (now - new Date(i.recorded_at).getTime()) >= 24 * 3600 * 1000) || items[0];
 
-    if (earlier && earlier.price > latest.price) {
+    if (earlier && Number(earlier.price) > Number(latest.price) && Date.parse(earlier.recorded_at) < Date.parse(latest.recorded_at)) {
       const dropAmount = Number(earlier.price) - Number(latest.price);
       const dropPercent = Math.round((dropAmount / Number(earlier.price)) * 100);
       // Guard against bogus mismatched-accessory drops (> 75%)

@@ -1017,7 +1017,7 @@ export function normalizeCatalogEntry(raw, source = 'live') {
 
   if (!platform) return null;
   // Require a verified platform URL OR a real positive price (never store empty stubs)
-  const rawPrice = Number(raw.lowestPrice ?? raw.price);
+  const rawPrice = Number(raw.price === undefined ? raw.lowestPrice : raw.price);
   const price = Number.isFinite(rawPrice) && rawPrice > 0 && rawPrice <= 50000000 ? rawPrice : null;
   if (!buyUrl && price == null) return null;
 

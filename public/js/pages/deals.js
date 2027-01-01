@@ -110,7 +110,7 @@ function renderDealsList(container) {
     gridEl.innerHTML = `<div class="search-results-grid">${items.map(p => {
       const card = renderProductCard(p);
       const dropBadge = p.oldPrice > p.price && p.dropPercent > 0
-        ? `<div class="deals-drop-note">Down ${escapeHtml(String(p.dropPercent))}% from ${escapeHtml(formatPrice(p.oldPrice))}</div>`
+        ? `<div class="deals-drop-note">Down ${escapeHtml(String(p.dropPercent))}% from ${escapeHtml(formatPrice(p.oldPrice))} at ${escapeHtml(p.store || "this store")}</div>`
         : '';
       return `<div class="deals-card-wrap">${dropBadge}${card}</div>`;
     }).join('')}</div>`;
@@ -153,7 +153,7 @@ export async function renderDealsPage(container) {
         <section class="deals-hero-card">
           <div>
             <h1 class="platform-title">Cross-Store Deals &amp; Price Drops</h1>
-            <p class="deals-subtitle">Real verified listings matched across India’s connected retailers — zero fabricated MRP discounts.</p>
+            <p class="deals-subtitle">Compare current store prices or check how a price has changed at one retailer.</p>
           </div>
         </section>
 

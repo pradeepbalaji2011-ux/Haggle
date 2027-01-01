@@ -4,6 +4,7 @@
  * Uses Haggle's own database (price_history.json + SQLite) to build context.
  */
 
+import { historyKey } from './history-key.js';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -36,7 +37,8 @@ function computeBiggestDrops(history) {
   const grouped = new Map();
   for (const rec of history) {
     if (!rec || !rec.name || !Number.isFinite(Number(rec.price))) continue;
-    const key = String(rec.name).toLowerCase().trim();
+    const key = historyKey(rec, String(rec.name).toLowerCase().trim());
+    if (!key) continue;
     if (!grouped.has(key)) grouped.set(key, []);
     grouped.get(key).push(rec);
   }
@@ -48,14 +50,14 @@ function computeBiggestDrops(history) {
       (a, b) => new Date(b.recorded_at || b.date) - new Date(a.recorded_at || a.date)
     );
     const latest = sorted[0];
-    const earlier = sorted.find(r => {
+    const earlier = sorted.slice(1).find(r => {
       const ts = new Date(r.recorded_at || r.date).getTime();
       return Number.isFinite(ts) && (Date.now() - ts) > 24 * 60 * 60 * 1000;
     }) || sorted[sorted.length - 1];
     if (latest && earlier && Number(earlier.price) > Number(latest.price)) {
       const drop = Number(earlier.price) - Number(latest.price);
       const pct = Math.round((drop / Number(earlier.price)) * 100);
-      if (pct >= 3) {
+      if (pct >= 3 && pct <= 75) {
         drops.push({
           name: latest.name || productKey,
           price: Number(latest.price),

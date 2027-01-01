@@ -80,9 +80,9 @@ let featuredQueryCursor = 0;
 let recentlyServedKeys = [];
 
 function buildCombinedCandidatePool() {
-  const catalogEntries = exportCatalogEntries().filter(p => p && p.name && Number(p.lowestPrice ?? p.price) > 0);
+  const catalogEntries = exportCatalogEntries().filter(isAvailableListing);
   const liveEntries = Array.isArray(featuredCache.products)
-    ? featuredCache.products.filter(p => p && p.name && Number(p.lowestPrice ?? p.price) > 0)
+    ? featuredCache.products.filter(isAvailableListing)
     : [];
   const combined = [...liveEntries, ...catalogEntries];
   if (combined.length === 0) return [];
@@ -303,14 +303,19 @@ export async function getFeaturedProducts({ count = 16, excludeKeys = [], fresh 
   };
 }
 
-/**
- * Pure builder for real cross-store matched deals and observed price drops.
- */
+function isAvailableListing(p) {
+  return p?.name && p.inStock !== false && Number.isFinite(Number(p.price)) && Number(p.price) > 0;
+}
+
+function dropKey(item) {
+  return JSON.stringify([item.name, item.store || item.platformId || ''].map(v => String(v).trim().toLowerCase()));
+}
+
 export function buildCrossStoreDeals({ catalogItems = [], featuredItems = [], trendingDrops = [] } = {}) {
   const combined = [
     ...(Array.isArray(featuredItems) ? featuredItems : []),
     ...(Array.isArray(catalogItems) ? catalogItems : [])
-  ].filter(p => p && p.name && Number(p.lowestPrice ?? p.price) > 0);
+  ].filter(isAvailableListing);
 
   const merged = deduplicateProducts(combined);
   const storeSet = new Set();
@@ -326,7 +331,7 @@ export function buildCrossStoreDeals({ catalogItems = [], featuredItems = [], tr
 
   // 1. Multi-store matches across 2+ verified retailers
   const multiStoreDeals = merged
-    .filter(p => (p.storeCount || p.stores?.length || 0) > 1)
+    .filter(p => p.stores.filter(s => s.price > 0).length > 1)
     .sort((a, b) => {
       if ((b.savings || 0) !== (a.savings || 0)) return (b.savings || 0) - (a.savings || 0);
       if ((b.storeCount || 0) !== (a.storeCount || 0)) return (b.storeCount || 0) - (a.storeCount || 0);
@@ -335,16 +340,21 @@ export function buildCrossStoreDeals({ catalogItems = [], featuredItems = [], tr
     .slice(0, 60);
 
   // 2. Real observed price drops (from catalog highestPrice > price or trending.json)
-  const dropByName = new Map();
-  for (const p of merged) {
-    const low = Number(p.lowestPrice ?? p.price);
+  const dropsByListing = new Map();
+  // Compare one listing with its own history. Merged highs include other retailers.
+  for (const p of (Array.isArray(catalogItems) ? catalogItems : [])) {
+    if (!isAvailableListing(p) || p.stores?.length > 1 || p.storeCount > 1) continue;
+    const low = Number(p.price);
     const high = Number(p.highestPrice);
     if (Number.isFinite(low) && Number.isFinite(high) && high > low) {
       const drop = high - low;
       const dropPercent = Math.round((drop / high) * 100);
       if (dropPercent >= 2 && dropPercent <= 75) {
-        dropByName.set(String(p.name).toLowerCase().trim(), {
+        dropsByListing.set(dropKey(p), {
           ...p,
+          price: low,
+          lowestPrice: low,
+          savings: 0,
           oldPrice: high,
           drop,
           dropPercent,
@@ -354,20 +364,22 @@ export function buildCrossStoreDeals({ catalogItems = [], featuredItems = [], tr
     }
   }
   for (const td of (Array.isArray(trendingDrops) ? trendingDrops : [])) {
-    if (!td?.name || !td.price || !td.oldPrice) continue;
-    const key = String(td.name).toLowerCase().trim();
-    if (dropByName.has(key)) continue;
-    const pct = Number(td.dropPercent || Math.round(((td.oldPrice - td.price) / td.oldPrice) * 100));
+    if (!td?.name || !td.store || !td.price || !td.oldPrice) continue;
+    const key = dropKey(td);
+    if (dropsByListing.has(key)) continue;
+    if (!isAvailableListing(td) || !Number.isFinite(Number(td.oldPrice))) continue;
+    const drop = Number(td.oldPrice) - Number(td.price);
+    const pct = Math.round(drop / Number(td.oldPrice) * 100);
     if (pct >= 2 && pct <= 75) {
-      dropByName.set(key, {
+      dropsByListing.set(key, {
         id: `drop-${encodeURIComponent(key).slice(0, 48)}`,
         name: td.name,
         price: Number(td.price),
         lowestPrice: Number(td.price),
         highestPrice: Number(td.oldPrice),
         oldPrice: Number(td.oldPrice),
-        savings: Number(td.drop || (td.oldPrice - td.price)),
-        drop: Number(td.drop || (td.oldPrice - td.price)),
+        savings: 0,
+        drop,
         dropPercent: pct,
         store: td.store || 'Verified Store',
         currency: 'INR',
@@ -376,7 +388,7 @@ export function buildCrossStoreDeals({ catalogItems = [], featuredItems = [], tr
       });
     }
   }
-  const priceDrops = Array.from(dropByName.values())
+  const priceDrops = Array.from(dropsByListing.values())
     .sort((a, b) => (b.dropPercent || 0) - (a.dropPercent || 0))
     .slice(0, 40);
 
@@ -446,7 +458,7 @@ export function compareProductAgainstCatalog({ query = '', price = null, platfor
   }
 
   const source = Array.isArray(catalogItems) ? catalogItems : exportCatalogEntries();
-  const pricedCatalog = source.filter(p => p && p.name && Number(p.lowestPrice ?? p.price) > 0);
+  const pricedCatalog = source.filter(isAvailableListing);
   if (pricedCatalog.length === 0) {
     return { ok: true, query: cleanQ, currentPrice, matchCount: 0, bestOffer: null, savings: 0, isCheaperElsewhere: false, offers: [] };
   }
@@ -455,7 +467,7 @@ export function compareProductAgainstCatalog({ query = '', price = null, platfor
   const candidates = pricedCatalog.filter(p => {
     if (!wantsAccessory && isProductAccessory(p.name)) return false;
     if (currentPrice !== null) {
-      const pPrice = Number(p.lowestPrice ?? p.price);
+      const pPrice = Number(p.price);
       if (!Number.isFinite(pPrice) || pPrice <= 0) return false;
       const ratio = Math.max(pPrice, currentPrice) / Math.min(pPrice, currentPrice);
       if (ratio > 3.5) return false;
