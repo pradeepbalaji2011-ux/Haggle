@@ -27,6 +27,7 @@
   const QUICK_COMMERCE_PLATFORMS = [
     { id: 'zepto', name: 'Zepto', hosts: ['zeptonow.com', 'zepto.com'], channel: 'grocery' },
     { id: 'blinkit', name: 'Blinkit', hosts: ['blinkit.com'], channel: 'grocery' },
+    { id: 'instamart', name: 'Swiggy Instamart', hosts: ['instamart.in'], channel: 'grocery' },
     { id: 'instamart', name: 'Swiggy Instamart', hosts: ['swiggy.com'], pathPrefix: '/instamart', channel: 'grocery' }
   ];
 
@@ -394,7 +395,7 @@
     return results;
   }
 
-  function extractListingCards(platform) {
+  function extractListingCards(platform, localCards = false) {
     // Passively read real visible product cards on search / category pages (up to 30)
     const results = [];
     const seen = new Set();
@@ -414,7 +415,7 @@
       indiamart: ['div.card', 'div[class*="prd-card"]'],
       zepto: ['a[data-testid="product-card"]', 'div[data-testid="product-card"]', 'a[href*="/pn/"]', 'a[href*="/pvid/"]'],
       blinkit: ['div[role="button"][id]', 'a[href*="/prn/"]', 'a[href*="/prid/"]', 'div[class*="Product__UpdatedPlpGrid"] > div', 'div[class*="plp-product"]'],
-      instamart: ['div[data-testid="ItemWidgetContainer"]', 'div[data-testid*="item-collection-card"]', 'div[data-testid*="default_container"]', 'a[href*="/instamart/item/"]']
+      instamart: ['a[href*="/p/"]', 'div[data-testid="ItemWidgetContainer"]', 'div[data-testid*="item-collection-card"]', 'div[data-testid*="default_container"]', 'a[href*="/instamart/item/"]']
     };
 
     const cardSelectors = selectorsByPlatform[platform.id] || [];
@@ -431,16 +432,31 @@
         const image = safeAbsUrl(imgEl?.getAttribute('src') || imgEl?.getAttribute('data-src'));
 
         const titleEl = card.querySelector(
-          'h2, h3, h4, h5, [data-testid="product-card-name"], [data-testid="item-name"], .product-product, .nameCls, .product-title, .li_txt1 a, .KzDlHZ, .WKTcLC, .s1Q9rs, [class*="name"], [class*="title"], [class*="Title"], [class*="Name"]'
+          'h2, h3, h4, h5, [data-slot-id="ProductName"], [data-testid="product-card-name"], [data-testid="item-name"], .product-product, .nameCls, .product-title, .li_txt1 a, .KzDlHZ, .WKTcLC, .s1Q9rs, [class*="name"], [class*="title"], [class*="Title"], [class*="Name"]'
         );
         const title = cleanText(titleEl?.textContent || linkEl?.getAttribute('title') || imgEl?.getAttribute('alt') || '', 200);
         if (!title || title.length < 5) continue;
 
-        const dedupeId = rawBuyUrl || `${buyUrl}|${title.toLowerCase()}`;
+        let unit;
+        let visiblePrice;
+        if (localCards) {
+          const visible = card.innerText || '';
+          if (!card.getClientRects().length || !visible || /out of stock|sold out|notify me|unavailable/i.test(visible)
+            || card.dataset.isOutOfStock === 'true') continue;
+          const pack = card.querySelector('[data-slot-id="PackSize"], [data-slot-id="QuantityInfo"]')?.innerText || visible;
+          const sizes = pack.match(/\b(?:\d+\s*[x×]\s*)?\d+(?:\.\d+)?\s*(?:kg|g|gm|ml|l|litres?|ltr|pcs?|pieces?|eggs?)\b/gi);
+          if (sizes?.length !== 1 || /pack of \d+|\d+\s*(?:ml|g|kg|l)\s*[x×]\s*\d+/i.test(visible)) continue;
+          unit = sizes[0];
+          const priceText = card.querySelector('[data-slot-id="EdlpPrice"], [data-slot-id="SuperstorePrice"]')?.innerText || visible;
+          const amounts = priceText.match(/(?:₹|Rs\.?|INR)\s*[\d,]+(?:\.\d{1,2})?/gi);
+          if (amounts?.length !== 1) continue;
+          visiblePrice = amounts[0];
+        }
+        const dedupeId = (rawBuyUrl || `${buyUrl}|${title.toLowerCase()}`) + (unit || '');
         if (seen.has(dedupeId)) continue;
 
         // Extract visible ₹ price inside card text
-        const text = card.textContent || '';
+        const text = visiblePrice || card.textContent || '';
         const priceMatch = text.match(/(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d{1,2})?)/i);
         const price = priceMatch ? parseINR(priceMatch[1]) : null;
         if (!price) continue;
@@ -448,6 +464,7 @@
         seen.add(dedupeId);
         results.push({
           name: title,
+          ...(unit ? { unit } : {}),
           brand: '',
           image,
           price,
@@ -464,7 +481,7 @@
     }
 
     // Universal fallback: climb DOM from real product URLs when hashed CSS classes change
-    return extractListingCardsByHeuristic(platform);
+    return localCards ? [] : extractListingCardsByHeuristic(platform);
   }
 
   function extractProducts() {
@@ -662,7 +679,10 @@
   // Listen for manual extraction requests from popup
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type === 'HAGGLE_EXTRACT_NOW') {
-      const products = extractProducts();
+      const platform = detectPlatform(location.hostname);
+      const products = msg.localCards
+        ? (platform?.channel === 'grocery' ? extractListingCards(platform, true) : [])
+        : extractProducts();
       sendResponse({ ok: true, products, pageUrl: window.location.href });
     }
     return false;

@@ -15,16 +15,8 @@ import { escapeHtml } from '../product-card.js?v=2';
 import { formatPrice } from '../config.js';
 import { proxyImg, isValidProductImageUrl, IMG_FALLBACK } from '../img.js';
 
-const PINCODE_STORAGE_KEY = 'haggle_grocery_pincode';
+import { bindLocation, locationControl, readPincode, showArea } from '../grocery-location.js';
 const LIST_STORAGE_KEY = 'haggle_grocery_list';
-
-const PINCODE_PRESETS = [
-  { pin: '560102', city: 'Bengaluru (HSR)' },
-  { pin: '400001', city: 'Mumbai' },
-  { pin: '110001', city: 'New Delhi' },
-  { pin: '500034', city: 'Hyderabad' },
-  { pin: '600001', city: 'Chennai' }
-];
 
 const GROCERY_ICONS = {
   carrot: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2.27 21.7s9.87-3.5 12.73-6.36a4.5 4.5 0 0 0-6.36-6.37C5.77 11.84 2.27 21.7 2.27 21.7z"/><path d="M8.64 14l-2.05-2.04"/><path d="M15.34 15l-2.46-2.46"/><path d="M22 9s-1.33-2-3.5-2C16.86 7 15 9 15 9s1.33 2 3.5 2S22 9 22 9z"/><path d="M15 2s-2 1.33-2 3.5S15 9 15 9s2-1.84 2-3.5C17 3.33 15 2 15 2z"/></svg>',
@@ -56,24 +48,6 @@ function storeLogoUrl(store) {
 let cachedMeta = null;
 let latestReqId = 0;
 
-function readPincode() {
-  try {
-    const raw = localStorage.getItem(PINCODE_STORAGE_KEY) || '';
-    if (/^\d{6}$/.test(raw)) return raw;
-  } catch {}
-  return '560102';
-}
-
-function writePincode(pin) {
-  try {
-    if (/^\d{6}$/.test(pin)) localStorage.setItem(PINCODE_STORAGE_KEY, pin);
-  } catch {}
-}
-
-function cityForPin(pin) {
-  return PINCODE_PRESETS.find(p => p.pin === pin)?.city || `India · ${pin}`;
-}
-
 function readGroceryList() {
   try {
     const parsed = JSON.parse(localStorage.getItem(LIST_STORAGE_KEY) || '[]');
@@ -99,11 +73,12 @@ function safeExternalUrl(raw) {
 
 function renderStorePill(store, priceObj, isCheapest) {
   if (!priceObj) return '';
-  const url = safeExternalUrl(priceObj.buyUrl);
+  const ref = priceObj.reference;
+  const url = safeExternalUrl(ref?.buyUrl || priceObj.buyUrl);
   const hasPrice = Number.isFinite(Number(priceObj.price)) && Number(priceObj.price) > 0;
-  const priceText = hasPrice ? formatPrice(Number(priceObj.price)) : 'Check price';
+  const priceText = hasPrice ? formatPrice(Number(priceObj.price)) : ref ? formatPrice(ref.price) + ' · city' : 'Check price';
   const subLabel = hasPrice
-    ? (isCheapest ? 'Cheapest' : store.name.replace('Swiggy ', ''))
+    ? (store.name.replace('Swiggy ', '') + (priceObj.approximate ? ' · nearby' : ''))
     : `${store.name.replace('Swiggy ', '')} ↗`;
 
   return `
@@ -189,6 +164,7 @@ function renderGroceryRow(item, activeStores, listIds, idx = 0) {
 export async function renderGroceryPage(container, queryParams = {}) {
   if (!container) return;
   const reqId = ++latestReqId;
+  const route = location.href;
 
   const query = String(queryParams.q || '').trim();
   const category = String(queryParams.category || '').trim().toLowerCase();
@@ -204,7 +180,7 @@ export async function renderGroceryPage(container, queryParams = {}) {
       cachedMeta = { stores: STORE_META, categories: [] };
     }
   }
-  if (reqId !== latestReqId) return;
+  if (reqId !== latestReqId || route !== location.href) return;
 
   const stores = Array.isArray(cachedMeta?.stores) && cachedMeta.stores.length > 0 ? cachedMeta.stores : STORE_META;
   const categories = Array.isArray(cachedMeta?.categories) ? cachedMeta.categories : [];
@@ -228,27 +204,12 @@ export async function renderGroceryPage(container, queryParams = {}) {
             <span aria-hidden="true">/</span>
             <span>Grocery Compare</span>
           </div>
-          <div class="groc-pin-control">
-            <button type="button" id="grocPinBtn" class="groc-pin-btn" aria-expanded="false" aria-controls="grocPinPanel">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-              <span>Deliver to: <strong id="grocPinLabel">${escapeHtml(cityForPin(pincode))}</strong></span>
-              <span aria-hidden="true">▾</span>
-            </button>
-            <div id="grocPinPanel" class="groc-pin-panel" hidden>
-              <form id="grocPinForm" class="groc-pin-form">
-                <input id="grocPinInput" type="text" inputmode="numeric" maxlength="6" pattern="\\d{6}" value="${escapeHtml(pincode)}" placeholder="6-digit pincode" aria-label="Enter 6-digit Indian pincode" />
-                <button type="submit">Apply</button>
-              </form>
-              <div class="groc-pin-presets">
-                ${PINCODE_PRESETS.map(p => `<button type="button" class="groc-pin-preset" data-pin="${p.pin}">${escapeHtml(p.city)}</button>`).join('')}
-              </div>
-            </div>
-          </div>
         </div>
+        ${locationControl()}
 
         <p class="groc-eyebrow">Quick-Commerce Price Comparison</p>
-        <h1 class="groc-title">Compare &amp; Buy Grocery<br>at the Cheapest Price</h1>
-        <p class="groc-sub">Side-by-side comparison strictly across <strong>Zepto</strong>, <strong>Blinkit</strong>, and <strong>Swiggy Instamart</strong>.</p>
+        <h1 class="groc-title">Compare grocery prices<br>in your area</h1>
+        <p class="groc-sub">Check listings from <strong>Zepto</strong>, <strong>Blinkit</strong>, and <strong>Swiggy Instamart</strong>.</p>
 
         <form id="grocSearchForm" class="groc-search-bar" role="search">
           <svg class="groc-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -286,41 +247,7 @@ export async function renderGroceryPage(container, queryParams = {}) {
     </div>
   `;
 
-  // Bind pincode selector
-  const pinBtn = container.querySelector('#grocPinBtn');
-  const pinPanel = container.querySelector('#grocPinPanel');
-  const pinForm = container.querySelector('#grocPinForm');
-  const pinInput = container.querySelector('#grocPinInput');
-  const pinLabel = container.querySelector('#grocPinLabel');
-
-  pinBtn?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const open = pinPanel.hidden;
-    pinPanel.hidden = !open;
-    pinBtn.setAttribute('aria-expanded', String(open));
-  });
-  pinForm?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const nextPin = String(pinInput?.value || '').replace(/\D/g, '');
-    if (/^\d{6}$/.test(nextPin)) {
-      writePincode(nextPin);
-      if (pinLabel) pinLabel.textContent = cityForPin(nextPin);
-      pinPanel.hidden = true;
-      pinBtn?.setAttribute('aria-expanded', 'false');
-    }
-  });
-  container.querySelectorAll('.groc-pin-preset').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const nextPin = btn.getAttribute('data-pin');
-      if (nextPin) {
-        writePincode(nextPin);
-        if (pinInput) pinInput.value = nextPin;
-        if (pinLabel) pinLabel.textContent = cityForPin(nextPin);
-        pinPanel.hidden = true;
-        pinBtn?.setAttribute('aria-expanded', 'false');
-      }
-    });
-  });
+  const areaReady = bindLocation(container, () => renderGroceryPage(container, queryParams));
 
   // Search submit
   container.querySelector('#grocSearchForm')?.addEventListener('submit', (e) => {
@@ -408,6 +335,12 @@ export async function renderGroceryPage(container, queryParams = {}) {
 
   // Default Browse Categories View
   if (!hasFilter) {
+    areaReady.then(area => {
+      if (!area || !bodyEl.isConnected || reqId !== latestReqId) return;
+      if (area.unavailable || area.stores.every(s => ['unknown','unavailable'].includes(s.status))) {
+        bodyEl.innerHTML = '<p class="groc-notice">Change the pincode above to browse supported areas.</p>';
+      }
+    });
     bodyEl.innerHTML = `
       <section class="groc-cats-sec" aria-label="Browse grocery categories">
         <div class="groc-sec-head">
@@ -439,33 +372,40 @@ export async function renderGroceryPage(container, queryParams = {}) {
   // Results View (category or search)
   bodyEl.innerHTML = `<div class="groc-loading">Checking Zepto, Blinkit &amp; Swiggy Instamart…</div>`;
 
-  const route = location.href;
   const load = poll => searchGrocery({ poll, q: query, category, store: storeFilter, pincode });
   let data;
   try {
     data = await load(false);
   } catch (err) {
-    if (reqId !== latestReqId) return;
+    if (reqId !== latestReqId || route !== location.href) return;
     bodyEl.innerHTML = `<div class="search-empty-box"><h3>Could not load grocery comparison</h3><p>${escapeHtml(err?.message || 'Please try again shortly.')}</p><a href="#/grocery" class="back-home-btn">← Browse Categories</a></div>`;
     return;
   }
-  if (reqId !== latestReqId) return;
+  if (reqId !== latestReqId || route !== location.href) return;
 
   void refreshGroceryResults(data, load, draw, () => location.href !== route || reqId !== latestReqId || !bodyEl.isConnected);
 
   function draw(data) {
+    showArea(container, data.area);
+    if (data.area?.unavailable || !data.stores.length || data.area?.stores.every(s => ['unknown', 'unavailable'].includes(s.status))) {
+      bodyEl.innerHTML = '<p class="groc-notice">No local results for this selection. Change the location or store above.</p>';
+      return;
+    }
     const activeStores = Array.isArray(data.stores) && data.stores.length > 0 ? data.stores : stores;
     const items = Array.isArray(data.items) ? data.items : [];
     const listIds = new Set(readGroceryList().map(x => x.id));
     const heading = query ? `Results for “${query}”` : (data.category?.name || 'Grocery Essentials');
 
+    const refs = data.references || [];
+    const city = escapeHtml(data.area?.city || '');
+    const hasRefs = refs.length || items.some(item => Object.values(item.prices || {}).some(p => p.reference));
     const noticeHtml = data.liveAvailable
-      ? `<div class="groc-notice is-live">Showing <strong>${data.liveCount}</strong> observed price match${data.liveCount === 1 ? '' : 'es'} across Zepto, Blinkit &amp; Swiggy Instamart.</div>`
+      ? `<div class="groc-notice is-live">Showing <strong>${data.liveCount}</strong> observed price match${data.liveCount === 1 ? '' : 'es'} for this area.</div>`
       : `
         <div class="groc-notice is-direct">
           <div>
             <strong>Check store prices</strong>
-            <span>No matching prices yet. Check the stores below for availability in <strong>${escapeHtml(pincode)}</strong>.</span>
+            <span>No confirmed local prices yet. Check availability in <strong>${escapeHtml(pincode)}</strong>.</span>
           </div>
           <div class="groc-notice-links">
             ${activeStores.map(st => `<a href="${escapeHtml(safeExternalUrl(st.searchUrl))}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(storeLogoUrl(st))}" alt="" class="groc-notice-logo" decoding="async" />Open ${escapeHtml(st.name.replace('Swiggy ', ''))} ↗</a>`).join('')}
@@ -489,10 +429,16 @@ export async function renderGroceryPage(container, queryParams = {}) {
             <span class="groc-results-meta">${items.length} item${items.length === 1 ? '' : 's'} · Comparing ${activeStores.length} quick-commerce store${activeStores.length === 1 ? '' : 's'}</span>
           </div>
           ${noticeHtml}
+          ${hasRefs ? `<p class="groc-service">Prices marked “city” come from public listings for ${city}. Confirm stock and price at your address. Savings exclude city listings.</p>` : ''}
           ${data.refreshing ? '<p role="status">Checking for more prices…</p>' : ''}
           <div class="groc-items-list">
             ${items.map((it, idx) => renderGroceryRow(it, activeStores, listIds, idx)).join('')}
           </div>
+          ${refs.length ? `<section class="groc-refs"><h3>More listings for ${city}</h3>
+            <p>City listings · Check the final price and availability at your address.</p>
+            ${refs.map(row => `<a href="${escapeHtml(safeExternalUrl(row.buyUrl))}" target="_blank" rel="noopener noreferrer">
+              <span>${escapeHtml(row.name)}<small>${escapeHtml(activeStores.find(s => s.id === row.storeId)?.name || row.storeId)} · ${escapeHtml(row.unit)} · ${escapeHtml(new Date(row.updatedAt).toLocaleString('en-IN', { dateStyle:'short',timeStyle:'short',timeZone:'Asia/Kolkata' }))} IST</small></span>
+              <strong>${formatPrice(row.price)} ↗</strong></a>`).join('')}</section>` : ''}
         </div>
       </div>
     `;

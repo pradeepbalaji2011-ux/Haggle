@@ -17,18 +17,10 @@ import { GROCERY_STORES } from '../grocery-stores.js';
 import { formatPrice } from '../config.js';
 import { proxyImg, isValidProductImageUrl, IMG_FALLBACK } from '../img.js';
 
-const PINCODE_STORAGE_KEY = 'haggle_grocery_pincode';
+import { bindLocation, locationControl, readPincode, showArea, areaMessage } from '../grocery-location.js';
 const LIST_STORAGE_KEY = 'haggle_grocery_list';
 
 let latestDetailSeq = 0;
-
-function readPincode() {
-  try {
-    const raw = localStorage.getItem(PINCODE_STORAGE_KEY) || '';
-    if (/^\d{6}$/.test(raw)) return raw;
-  } catch {}
-  return '560102';
-}
 
 function readGroceryList() {
   try {
@@ -128,6 +120,9 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
       buyUrl: store.searchUrl(query), delivery: 'Check at store', price: null
     }))
   };
+  container.innerHTML = `<div class="gpdp-page">${locationControl()}<div class="gpdp-content"></div></div>`;
+  const content = container.querySelector('.gpdp-content');
+  bindLocation(container, () => renderGroceryProductPage(container, itemId, queryParams));
   draw({ ...preview, refreshing: true });
 
   const route = location.href;
@@ -157,9 +152,14 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
   function draw(data) {
     document.title = `${data.name} ${data.unit || ""} — Grocery Price Comparison | Haggle`;
 
+    if (data.area && data.area.stores.every(s => ['unknown', 'unavailable'].includes(s.status))) {
+      content.innerHTML = `<h1 class="gpdp-title">${escapeHtml(data.name)}</h1><p>${escapeHtml(areaMessage(data.area))}</p>`;
+      showArea(container, data.area);
+      return;
+    }
     const stores = Array.isArray(data.stores) ? data.stores : [];
     const safeImg = (typeof data.image === 'string' && isValidProductImageUrl(data.image)) ? proxyImg(data.image) : '';
-    const bestStore = stores.find(s => s.isBestPrice) || stores[0] || null;
+    const bestStore = stores.find(s => s.isBestPrice) || stores.find(s => s.reference) || stores[0] || null;
     const list = readGroceryList();
     const isInList = list.some(x => x.id === data.id);
     const backCatHref = data.category ? `#/grocery?category=${encodeURIComponent(data.category.slug)}` : '#/grocery';
@@ -171,7 +171,7 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
       data.category?.name ? { label: 'Category', value: data.category.name } : null,
       data.nutriscore ? { label: 'Nutri-Score', value: data.nutriscore } : null,
       { label: 'Delivery Pincode', value: pincode },
-      { label: 'Compared Stores', value: 'Zepto, Blinkit, Swiggy Instamart' }
+      { label: 'Compared Stores', value: stores.map(s => s.store).join(', ') }
     ].filter(Boolean);
 
     const highlights = Array.isArray(data.highlights) && data.highlights.length > 0
@@ -180,8 +180,9 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
 
     const related = Array.isArray(data.related) ? data.related : [];
 
-    container.innerHTML = `
-      <div class="gpdp-page">
+    showArea(container, data.area);
+    content.innerHTML = `
+      <div>
         <nav class="gpdp-crumbs" aria-label="Breadcrumb">
           <a href="#/">Home</a>
           <span aria-hidden="true">/</span>
@@ -217,18 +218,24 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
                   ${data.savings > 0 ? `<span class="groc-savings-tag">Save ${formatPrice(data.savings)}</span>` : ''}
                 </div>
                 <div class="gpdp-price-sub">Lowest observed on <strong>${escapeHtml(bestStore?.store || 'Quick Commerce')}</strong> · ${escapeHtml(bestStore?.delivery || '10–20 min delivery')}</div>
+              ` : bestStore?.reference ? `
+                <div class="gpdp-price-label">${escapeHtml(bestStore.store)} · ${escapeHtml(bestStore.reference.city)} listing</div>
+                <div class="gpdp-price-row">
+                  <strong class="gpdp-best-price">${formatPrice(bestStore.reference.price)}</strong>
+                </div>
+                <div class="gpdp-price-sub">${escapeHtml(bestStore.reference.unit)} · City reference only. Confirm the price for ${escapeHtml(pincode)} at checkout.</div>
               ` : `
                 <div class="gpdp-price-label">Direct Quick-Commerce Compare</div>
                 <div class="gpdp-price-row">
                   <strong class="gpdp-best-price is-direct">Check live prices</strong>
                 </div>
-                <div class="gpdp-price-sub">${!data.refreshing && !data.failed ? 'No matching prices yet. ' : ''}Check the stores below for availability in <strong>${escapeHtml(pincode)}</strong>.</div>
+                <div class="gpdp-price-sub">${!data.refreshing && !data.failed ? 'No confirmed local price yet. ' : ''}Check the stores below for availability in <strong>${escapeHtml(pincode)}</strong>.</div>
               `}
             </div>
 
             <div class="gpdp-cta-row">
               ${bestStore ? `
-                <a href="${escapeHtml(safeExternalUrl(bestStore.buyUrl))}" target="_blank" rel="noopener noreferrer" class="gpdp-primary-btn">
+                <a href="${escapeHtml(safeExternalUrl(bestStore.reference?.buyUrl || bestStore.buyUrl))}" target="_blank" rel="noopener noreferrer" class="gpdp-primary-btn">
                   ${bestStore.price != null ? `Buy at ${escapeHtml(bestStore.store)} ↗` : `Check on ${escapeHtml(bestStore.store)} ↗`}
                 </a>
               ` : ''}
@@ -249,7 +256,7 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
           <div class="pdp-section-head">
             <div>
               <h2 class="pdp-section-title">Compare Prices</h2>
-              <p class="pdp-section-sub">Prices and stock may vary. Confirm delivery to ${escapeHtml(pincode)}</p>
+              <p class="pdp-section-sub">City listings are for reference only. Confirm delivery to ${escapeHtml(pincode)}</p>
             </div>
           </div>
           <div class="price-table-wrapper">
@@ -266,6 +273,7 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
               <tbody>
                 ${stores.map(st => {
                   const hasPrice = st.price != null && Number.isFinite(Number(st.price)) && Number(st.price) > 0;
+                  const ref = st.reference;
                   const actionLabel = `Check ${st.store}`;
                   const area = !st.pincode ? 'Location unconfirmed' : st.approximate ? 'Approximate area' : st.pincode;
                   return `
@@ -281,15 +289,15 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
                       </td>
                       <td class="price-col">
                         <div class="pdp-price-cell">
-                          <span class="store-price-val ${st.isBestPrice ? 'is-best' : ''}">${hasPrice ? formatPrice(st.price) : 'Check price'}</span>
-                          ${hasPrice ? `<small>${escapeHtml(area)}</small>` : ''}
+                          <span class="store-price-val ${st.isBestPrice ? 'is-best' : ''}">${hasPrice ? formatPrice(st.price) : ref ? formatPrice(ref.price) : 'Check price'}</span>
+                          ${hasPrice ? `<small>${escapeHtml(area)}</small>` : ref ? `<small>${escapeHtml(ref.city)} listing · ${escapeHtml(ref.unit)}</small>` : ''}
                           ${st.pctCheaperVsHighest > 0 ? `<span class="pdp-cheaper-note">${st.pctCheaperVsHighest}% cheaper</span>` : ''}
                         </div>
                       </td>
                       <td class="delivery-col"><span class="v4-delivery">${escapeHtml(st.delivery || '10–20 min')}</span></td>
-                      <td class="stock-col"><span class="v4-stock in">${hasPrice && st.updatedAt ? escapeHtml(new Date(st.updatedAt).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Kolkata' })) + ' IST' : 'Direct link'}</span></td>
+                      <td class="stock-col"><span class="v4-stock in">${(hasPrice && st.updatedAt) || ref ? escapeHtml(new Date(st.updatedAt || ref.updatedAt).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Kolkata' })) + ' IST' : 'Direct link'}</span></td>
                       <td class="action-col">
-                        <a href="${escapeHtml(safeExternalUrl(st.buyUrl))}" target="_blank" rel="noopener noreferrer" class="buy-btn">
+                        <a href="${escapeHtml(safeExternalUrl(ref?.buyUrl || st.buyUrl))}" target="_blank" rel="noopener noreferrer" class="buy-btn">
                           <span>${escapeHtml(actionLabel)}</span>
                           <span aria-hidden="true">↗</span>
                         </a>

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Haggle Companion — Price Sync",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "Reads real product prices from all 12 Indian retailers plus Zepto, Blinkit & Swiggy Instamart grocery stores with smart per-store pacing and escalating backoff.",
   "icons": {
     "16": "icons/icon16.png",
@@ -43,6 +43,7 @@
     "https://*.zeptonow.com/*",
     "https://*.zepto.com/*",
     "https://*.blinkit.com/*",
+    "https://*.instamart.in/*",
     "https://*.swiggy.com/*",
     "http://localhost:3000/*",
     "https://*.run.app/*",
@@ -72,6 +73,7 @@
         "https://*.zeptonow.com/*",
         "https://*.zepto.com/*",
         "https://*.blinkit.com/*",
+        "https://*.instamart.in/*",
         "https://*.swiggy.com/*"
       ],
       "js": ["extractor.js"],

@@ -692,6 +692,8 @@ async function syncProducts(products, source = 'extension', force = false) {
             price: p.price,
             mrp: p.mrp || null,
             unit: p.unit || '',
+            pincode: source === 'chrome-extension-manual' ? p.pincode : undefined,
+            inStock: p.inStock,
             image: p.image || null,
             buyUrl: p.buyUrl || ''
           }))

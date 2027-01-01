@@ -127,6 +127,7 @@ function setStatusDot(kind, title) {
 
 function renderDetected(products) {
   currentProducts = Array.isArray(products) ? products : [];
+  document.getElementById('groceryLocation').hidden = !currentProducts.some(p => p.channel === 'grocery');
   detectedCount.textContent = `${currentProducts.length} ${currentProducts.length === 1 ? 'item' : 'items'}`;
   compareBtn.disabled = currentProducts.length === 0;
   syncNowBtn.disabled = currentProducts.length === 0;
@@ -251,6 +252,15 @@ syncNowBtn.addEventListener('click', async () => {
         products = live.products;
         renderDetected(products);
       }
+    }
+    const pin = document.getElementById('groceryLocation').hidden ? '' : document.getElementById('groceryPin').value.trim();
+    if (pin) {
+      if (!/^[1-9]\d{5}$/.test(pin)) return showFeedback('Enter a valid six-digit pincode.', 'err');
+      const live = await chrome.tabs.sendMessage(activeTabId, { type: 'HAGGLE_EXTRACT_NOW', localCards: true }).catch(() => null);
+      if (!live?.products?.length || live.products.some(p => p.channel !== 'grocery' || p.platformId !== products[0]?.platformId)) {
+        return showFeedback('No visible grocery cards with a clear pack size and price. Open a store listing and try again.', 'err');
+      }
+      products = live.products.map(p => ({ ...p, pincode: pin }));
     }
     const res = await chrome.runtime.sendMessage({
       type: 'HAGGLE_SYNC_MANUAL',

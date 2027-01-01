@@ -31,3 +31,9 @@ Restart your Haggle server after setting it. (Without this token, the ingestion 
 - Reads only public product details (name, price, image, rating, link) on the 12 supported shopping domains.
 - Never reads cookies, login tokens, payment info, or browsing history on any other site.
 - Never fabricates missing prices or ratings.
+
+## Local grocery prices in version 1.2.5
+
+For an authorised manual sync, select the delivery area in Zepto, Blinkit or Instamart first. Confirm the exact pincode there, then open Companion on a listing page. Enter the same pincode in the popup and choose **Sync this page**. Companion reads the visible cards again. It skips cards without a clear price or pack size. Check the accepted count and the pincode status on Haggle.
+
+The optional field is cleared when the popup closes. Automatic sync does not attach a pincode. Do not share a personal address, login, cookies or retailer credentials with Haggle. Only trusted operators should have the server ingest token.

@@ -418,18 +418,7 @@ export function clearGroceryMetaCache() {
 // API/page are emitted. If a store blocks the request (WAF/403/timeout), it
 // returns [] for that store — never fabricating or cross-attributing prices.
 
-const PINCODE_COORDS = {
-  '560': { lat: '12.9716', lng: '77.5946' }, // Bengaluru
-  '600': { lat: '13.0827', lng: '80.2707' }, // Chennai
-  '400': { lat: '19.0760', lng: '72.8777' }, // Mumbai
-  '110': { lat: '28.6139', lng: '77.2090' }, // Delhi
-  '500': { lat: '17.3850', lng: '78.4867' }, // Hyderabad
-  '411': { lat: '18.5204', lng: '73.8567' }, // Pune
-  '700': { lat: '22.5726', lng: '88.3639' }, // Kolkata
-  '380': { lat: '23.0225', lng: '72.5714' }, // Ahmedabad
-  '122': { lat: '28.4595', lng: '77.0266' }, // Gurugram
-  '201': { lat: '28.5355', lng: '77.3910' }  // Noida
-};
+import { coordinates } from '../grocery-location.js';
 
 const _livePriceCache = new Map();
 const LIVE_PRICE_TTL_MS = 10 * 60 * 1000;
@@ -477,11 +466,6 @@ export function getQuickCommerceStatus() {
     };
   }
   return out;
-}
-
-function coordsForPincode(pincode = '560102') {
-  const prefix = String(pincode || '560102').replace(/\D/g, '').slice(0, 3);
-  return PINCODE_COORDS[prefix] || PINCODE_COORDS['560'];
 }
 
 function parsePositivePrice(val) {
@@ -535,7 +519,9 @@ function extractJsonLdProducts(html = '', storeId, baseUrl) {
 
 async function fetchBlinkitLiveOffers(query, pincode) {
   if (isStoreCooling('blinkit')) return [];
-  const { lat, lng } = coordsForPincode(pincode);
+  const point = coordinates(pincode);
+  if (!point) return [];
+  const { lat, lng } = point;
   const url = `https://blinkit.com/v1/layout/search?q=${encodeURIComponent(query)}&search_type=type_to_search`;
   try {
     const res = await fetch(url, {
@@ -578,7 +564,7 @@ async function fetchBlinkitLiveOffers(query, pincode) {
       const name = typeof d?.name?.text === 'string' ? d.name.text : (typeof d?.name === 'string' ? d.name : '');
       const price = parsePositivePrice(d?.normal_price?.text ?? d?.price ?? d?.offer_price);
       const mrp = parsePositivePrice(d?.mrp?.text ?? d?.mrp);
-      if (name && price && (d?.product_id || d?.identity?.id || d?.atc_action)) {
+      if (name && price && d?.in_stock !== false && d?.inventory !== 0 && (d?.product_id || d?.identity?.id || d?.atc_action)) {
         const pid = d?.product_id || d?.identity?.id;
         const img = d?.image?.url || d?.media_container?.items?.[0]?.image?.url || null;
         out.push({
@@ -608,7 +594,9 @@ async function fetchBlinkitLiveOffers(query, pincode) {
 
 async function fetchInstamartLiveOffers(query, pincode) {
   if (isStoreCooling('instamart')) return [];
-  const { lat, lng } = coordsForPincode(pincode);
+  const point = coordinates(pincode);
+  if (!point) return [];
+  const { lat, lng } = point;
   const url = `https://www.swiggy.com/api/instamart/search/v2?offset=0&ageConsent=false&layoutId=4987&pageType=INSTAMART_SEARCH_PAGE&isPreSearchTag=false&highConfidencePageNo=0&lowConfidencePageNo=0&voiceSearchTrackingId=&storeId=&primaryStoreId=&secondaryStoreId=&str=${encodeURIComponent(query)}`;
   try {
     const res = await fetch(url, {
@@ -643,7 +631,7 @@ async function fetchInstamartLiveOffers(query, pincode) {
       if (Array.isArray(node)) { node.forEach(walk); return; }
       const v0 = Array.isArray(node.variations) ? node.variations[0] : null;
       const name = node.display_name || node.displayName || '';
-      if (name && v0?.price) {
+      if (name && v0?.price && node.inStock !== false && node.isAvail !== false && v0.inventory?.inStock !== false && v0.slotInfo?.isAvail !== false) {
         const rawOffer = v0.price.offer_price ?? v0.price.offerPrice;
         const rawMrp = v0.price.mrp;
         const price = rawOffer?.units != null
@@ -661,7 +649,7 @@ async function fetchInstamartLiveOffers(query, pincode) {
             name: String(name).trim(),
             price,
             mrp: mrp && mrp > price ? mrp : null,
-            unit: String(v0.quantity || v0.sku_quantity_with_combo || '').trim(),
+            unit: String(v0.quantityDescription || v0.quantity || v0.sku_quantity_with_combo || '').trim(),
             image: isSafeHttpsImg(img) ? img : null,
             buyUrl: itemId ? `https://www.swiggy.com/instamart/item/${encodeURIComponent(itemId)}` : `https://www.swiggy.com/instamart/search?custom_back=true&query=${encodeURIComponent(query)}`,
             updatedAt: new Date().toISOString()
@@ -766,19 +754,19 @@ async function fetchZeptoLiveOffers(query) {
  * Fetches live real-time prices from Zepto, Blinkit, and Swiggy Instamart in parallel.
  * Returns only verified positive numeric prices from each respective store.
  */
-export async function fetchLiveQuickCommercePrices(query, pincode = '560102') {
+export async function fetchLiveQuickCommercePrices(query, pincode = '560102', stores = ['zepto', 'blinkit', 'instamart']) {
   const cleanQ = String(query || '').trim();
   if (!cleanQ) return [];
-  const cacheKey = `${cleanQ.toLowerCase()}::${String(pincode || '560102').slice(0, 6)}`;
+  const cacheKey = `${stores.join()}::${cleanQ.toLowerCase()}::${String(pincode || '560102').slice(0, 6)}`;
   const cached = _livePriceCache.get(cacheKey);
   if (cached && Date.now() - cached.time < LIVE_PRICE_TTL_MS) {
     return cached.items;
   }
 
   const [blinkit, instamart, zepto] = await Promise.all([
-    fetchBlinkitLiveOffers(cleanQ, pincode),
-    fetchInstamartLiveOffers(cleanQ, pincode),
-    fetchZeptoLiveOffers(cleanQ)
+    stores.includes('blinkit') ? fetchBlinkitLiveOffers(cleanQ, pincode) : [],
+    stores.includes('instamart') ? fetchInstamartLiveOffers(cleanQ, pincode) : [],
+    stores.includes('zepto') ? fetchZeptoLiveOffers(cleanQ) : []
   ]);
 
   const items = [...blinkit, ...instamart, ...zepto];

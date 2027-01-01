@@ -301,7 +301,7 @@ export async function router() {
       description: `Compare ${itemParams.name || 'grocery essentials'} across Zepto, Blinkit, and Swiggy Instamart on Haggle.`,
       path: `/grocery/item/${encodeURIComponent(itemId)}`
     });
-    const { renderGroceryProductPage } = await import('./pages/grocery-product.js?v=6');
+    const { renderGroceryProductPage } = await import('./pages/grocery-product.js?v=7');
     await renderGroceryProductPage(appRoot, itemId, itemParams);
     return;
   }
@@ -323,7 +323,7 @@ export async function router() {
       description: 'Compare everyday grocery essentials across Zepto, Blinkit, and Swiggy Instamart side by side on Haggle.',
       path: '/grocery'
     });
-    const { renderGroceryPage } = await import('./pages/grocery.js?v=6');
+    const { renderGroceryPage } = await import('./pages/grocery.js?v=7');
     await renderGroceryPage(appRoot, groceryParams);
     return;
   }

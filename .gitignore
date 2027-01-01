@@ -15,3 +15,7 @@ data/price_history.json
 server/data/users.json
 server/data/
 *.bak
+
+# Runtime grocery observations and delivery reports
+data/grocery-catalog.json*
+data/grocery-coverage.json*
