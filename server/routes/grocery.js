@@ -255,7 +255,7 @@ export function matchGroceryStore(url = '', storeName = '') {
   return null;
 }
 
-function isValidGroceryOffer(item) {
+export function isValidGroceryOffer(item) {
   if (!item || typeof item !== 'object') return false;
   if (!GROCERY_STORE_MAP.has(item.storeId)) return false;
   if (typeof item.name !== 'string' || !item.name.trim()) return false;
@@ -264,7 +264,7 @@ function isValidGroceryOffer(item) {
   if (typeof item.buyUrl === 'string' && item.buyUrl.trim()) {
     try {
       const p = new URL(item.buyUrl.trim());
-      if (!['https:', 'http:'].includes(p.protocol)) return false;
+      if (!['https:', 'http:'].includes(p.protocol) || matchGroceryStore(p.href)?.id !== item.storeId) return false;
     } catch {
       return false;
     }
@@ -611,11 +611,15 @@ const MAX_AGE = 24 * 60 * 60 * 1000;
 function recentOffers(pincode) {
   const now = Date.now();
   return _groceryItems.filter(o => (!o.pincode || o.pincode === pincode)
-    && o.inStock !== false && now - Date.parse(o.updatedAt) <= MAX_AGE);
+    && o.inStock !== false && Date.parse(o.updatedAt) <= now && now - Date.parse(o.updatedAt) <= MAX_AGE);
 }
 
 function remember(offers, pincode = null) {
-  const valid = offers.filter(isValidGroceryOffer).map(o => ({ ...o, pincode: o.pincode || pincode }));
+  // Zepto search is national. Other scrapers use approximate city coordinates.
+  const valid = offers.filter(isValidGroceryOffer).map(o => ({
+    ...o, pincode: o.pincode || (o.storeId === 'zepto' ? null : pincode),
+    approximate: Boolean(pincode && !o.pincode)
+  }));
   if (!valid.length) return;
   const unique = new Map();
   for (const o of [..._groceryItems, ...valid]) {
@@ -847,6 +851,7 @@ router.get('/item/:id', groceryLimiter, async (req, res) => {
       delivery: 'Check at store',
       inStock: best?.inStock ?? null,
       pincode: best?.pincode || null,
+      approximate: best?.approximate ?? true,
       buyUrl: best?.buyUrl || store.searchUrl(searchQuery),
       updatedAt: best?.updatedAt || null,
       directSearchOnly: !best
@@ -924,7 +929,13 @@ router.post('/ingest', groceryLimiter, (req, res) => {
   ensureLoaded();
   let accepted = 0;
   for (const raw of incoming.slice(0, 200)) {
-    const store = matchGroceryStore(raw.buyUrl || '', raw.store || raw.storeId || raw.platformId || '');
+    if (!raw || typeof raw !== 'object' || raw.inStock === false || raw.outOfStock) continue;
+    if (raw.pincode && !/^\d{6}$/.test(String(raw.pincode).trim())) continue;
+    const observed = raw.updatedAt == null ? Date.now() : Date.parse(raw.updatedAt);
+    if (!Number.isFinite(observed) || observed > Date.now() || Date.now() - observed > MAX_AGE) continue;
+    const declared = matchGroceryStore('', raw.storeId || raw.platformId || raw.store || '');
+    const store = raw.buyUrl ? matchGroceryStore(raw.buyUrl) : declared;
+    if (declared && declared.id !== store?.id) continue;
     if (!store) continue;
     const price = Number(raw.price);
     if (!Number.isFinite(price) || price <= 0) continue;
@@ -940,7 +951,8 @@ router.post('/ingest', groceryLimiter, (req, res) => {
       image: typeof raw.image === 'string' && /^https:\/\//i.test(raw.image.trim()) ? raw.image.trim() : null,
       buyUrl: typeof raw.buyUrl === 'string' && /^https?:\/\//i.test(raw.buyUrl.trim()) ? raw.buyUrl.trim() : store.searchUrl(name),
       pincode: raw.pincode ? sanitizePincode(raw.pincode) : null,
-      updatedAt: new Date().toISOString()
+      updatedAt: new Date(observed).toISOString(),
+      approximate: false
     };
     if (isValidGroceryOffer(candidate)) {
       _groceryItems.push(candidate);

@@ -125,7 +125,7 @@ class HaggleAssistant {
     this.fab = document.createElement('button');
     this.fab.type = 'button';
     this.fab.className = 'chat-fab';
-    this.fab.setAttribute('aria-label', 'Open Haggle Assistant');
+    this.fab.setAttribute('aria-label', 'Ask Haggle assistant');
     this.fab.setAttribute('aria-expanded', 'false');
     this.fab.innerHTML = `<span class="chat-fab-icon" aria-hidden="true">${CHAT_ICONS.chat}</span><span class="chat-fab-label">Ask Haggle</span>`;
     this.fab.addEventListener('click', () => this.togglePanel());
@@ -330,7 +330,7 @@ class HaggleAssistant {
     this.panel.classList.remove('open');
     this.fab.classList.remove('open');
     this.fab.setAttribute('aria-expanded', 'false');
-    this.fab.setAttribute('aria-label', 'Open Haggle Assistant');
+    this.fab.setAttribute('aria-label', 'Ask Haggle assistant');
     this.fab.innerHTML = `<span class="chat-fab-icon" aria-hidden="true">${CHAT_ICONS.chat}</span><span class="chat-fab-label">Ask Haggle</span>`;
   }
 

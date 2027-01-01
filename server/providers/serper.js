@@ -1,3 +1,4 @@
+import { eligibleDetailOffer } from '../offer-quality.js';
 /**
  * server/providers/serper.js — Serper.dev Google Shopping & Search Adapter
  *
@@ -556,9 +557,9 @@ export async function getProductDetail(productId, options = {}) {
       return;
     }
     const existing = stores[idx];
-    if (candidate.price != null && (existing.price == null || candidate.price < existing.price)) {
-      stores[idx] = { ...candidate, buyUrl: candidate.buyUrl || existing.buyUrl || null };
-    } else if (!existing.buyUrl && candidate.buyUrl) {
+    if (candidate.inStock !== false && candidate.price != null && (existing.fromCard || existing.inStock === false || existing.price == null || candidate.price < existing.price)) {
+      stores[idx] = { ...candidate, buyUrl: candidate.buyUrl || null };
+    } else if (!existing.buyUrl && candidate.buyUrl && existing.price === candidate.price && candidate.inStock !== false) {
       stores[idx] = { ...existing, buyUrl: candidate.buyUrl };
     }
   };
@@ -568,6 +569,7 @@ export async function getProductDetail(productId, options = {}) {
     if (check.valid && check.cleanUrl) {
       const p = options.price ? Number(String(options.price).replace(/[^\d.]/g, '')) : null;
       upsertStore({
+        fromCard: true,
         id: `${cleanId}-direct`,
         store: check.storeName,
         platformId: check.platform?.id || null,
@@ -579,13 +581,13 @@ export async function getProductDetail(productId, options = {}) {
         delivery: options.delivery || 'Official retailer dispatch',
         rating: options.rating != null ? Number(options.rating) : null,
         reviews: options.reviews != null ? Number(options.reviews) : null,
-        inStock: true
+        inStock: options.inStock !== false
       });
     }
   }
 
   const res = await searchShopping(coreQuery, { skipOrganic: false });
-  const relevant = filterRelevantProducts(res.products || [], coreQuery);
+  const relevant = filterRelevantProducts(res.products || [], coreQuery).filter(p => eligibleDetailOffer(searchTitle, p));
   for (let i = 0; i < relevant.length; i++) {
     const p = relevant[i];
     if (!p.buyUrl && !(p.platformId && p.price)) continue;
@@ -601,7 +603,7 @@ export async function getProductDetail(productId, options = {}) {
       delivery: p.delivery || 'Check on platform',
       rating: p.rating,
       reviews: p.reviews,
-      inStock: true
+      inStock: p.inStock !== false
     });
   }
 
@@ -613,10 +615,10 @@ export async function getProductDetail(productId, options = {}) {
   });
 
   const detailContext = { name: searchTitle, brand: detectBrand(searchTitle, options.brand) };
-  const eligibleStores = filterOffersByPlatformEligibility(stores, detailContext);
+  const eligibleStores = filterOffersByPlatformEligibility(stores.filter(s => eligibleDetailOffer(searchTitle, s)), detailContext, { allowEmptyFallback: false });
   const coverage = getPlatformCoverageSummary(eligibleStores, detailContext);
 
-  const validPrices = eligibleStores.map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
+  const validPrices = eligibleStores.filter(s => s.inStock !== false).map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
   const lowestPrice = validPrices.length > 0 ? Math.min(...validPrices) : null;
   const highestPrice = validPrices.length > 0 ? Math.max(...validPrices) : lowestPrice;
   const avgPrice = validPrices.length > 0
@@ -638,8 +640,8 @@ export async function getProductDetail(productId, options = {}) {
   if (eligibleStores.length > 0) {
     recordPrices(
       eligibleStores
-        .filter(s => s.price && Number.isFinite(s.price))
-        .map(s => ({ productId: cleanId, name: searchTitle, store: s.store, price: s.price, currency: 'INR' }))
+        .filter(s => !s.fromCard && s.inStock !== false && s.price && Number.isFinite(s.price))
+        .map(s => ({ productId: cleanId, name: s.title || searchTitle, store: s.store, price: s.price, currency: 'INR' }))
     ).catch(() => {});
   }
 

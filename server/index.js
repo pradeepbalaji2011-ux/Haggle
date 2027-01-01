@@ -460,7 +460,12 @@ app.get('*', (req, res) => {
     } else if (productIdFromPath) {
       try {
         product = findCatalogEntry({ productId: productIdFromPath });
-        if (!product) noindex = true;
+        if (!product) {
+          return res.status(404).type('html').send(`<!doctype html><html lang="en"><meta charset="utf-8">
+            <meta name="robots" content="noindex"><meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Product unavailable | Haggle</title><main><h1>Product unavailable</h1>
+            <p>This listing is no longer in the catalogue. <a href="/">Search Haggle</a> for current offers.</p></main></html>`);
+        }
       } catch {
         product = null;
         noindex = true;

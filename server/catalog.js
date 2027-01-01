@@ -1,3 +1,4 @@
+import { conflictsWithListing } from './offer-quality.js';
 /**
  * server/catalog.js — Persistent Verified Product Catalog
  *
@@ -1018,7 +1019,8 @@ export function normalizeCatalogEntry(raw, source = 'live') {
   if (!raw || typeof raw !== 'object') return null;
 
   const rawName = cleanProductTitle(raw.name || raw.title, 220);
-  if (!rawName || rawName.length < 3) return null;
+  if (!rawName || rawName.length < 3 || /^(?:(?:black|white|blue|red) )?product(?: details)?$/i.test(rawName)) return null;
+  if (conflictsWithListing(rawName, raw.buyUrl || raw.url)) return null;
 
   const rawBuyUrl = safeHttpUrl(raw.buyUrl || raw.url);
   let buyUrl = null;
@@ -1107,7 +1109,7 @@ export function normalizeCatalogEntry(raw, source = 'live') {
     rating,
     reviews,
     delivery: cleanText(raw.delivery, 120) || 'Check on platform',
-    inStock: raw.inStock !== false,
+    inStock: raw.inStock !== false && !raw.outOfStock,
     storeCount: 1,
     source: cleanText(source, 40) || 'live',
     firstSeenAt: nowIso,

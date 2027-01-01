@@ -1,3 +1,4 @@
+import { conflictsWithListing, eligibleDetailOffer, knownOffer, summarizeOffers, supplementDetailOffers } from '../offer-quality.js';
 /**
  * server/routes/products.js — Shopping Search, Detail & Featured APIs
  *
@@ -20,6 +21,7 @@ import { checkObservedPricesAgainstAlerts, scheduleTrendingRefresh } from '../ch
 import {
   upsertCatalogProducts,
   upsertCatalogProductsDetailed,
+  normalizeCatalogEntry,
   getCatalogByPlatform,
   searchCatalog,
   findCatalogEntry,
@@ -254,11 +256,15 @@ router.get('/search', searchRateLimiter, async (req, res) => {
     if (!work) {
       work = (async () => {
         const rawData = await searchShopping(q);
-        const liveProducts = rawData.products || [];
+        const liveProducts = (rawData.products || []).filter(p =>
+          knownOffer(p) && !conflictsWithListing(p.name, p.buyUrl));
         // Merge matching verified catalog entries (covers Myntra, Tata CLiQ, JioMart, etc. synced via extension)
         const catalogMatch = searchCatalog(q, 40);
         const catalogItems = Array.isArray(catalogMatch?.products) ? catalogMatch.products : [];
-        const rawProducts = [...liveProducts, ...catalogItems];
+        // An old snapshot of the same listing must not undercut a new quote.
+        const refreshedUrls = new Set(liveProducts.filter(p => p.price > 0 || p.inStock === false)
+          .map(p => p.buyUrl).filter(Boolean));
+        const rawProducts = [...liveProducts, ...catalogItems.filter(p => !refreshedUrls.has(p.buyUrl))];
 
         // 1. Filter for query relevance (accessories & model modifiers)
         const relevantProducts = filterRelevantProducts(rawProducts, q);
@@ -267,17 +273,17 @@ router.get('/search', searchRateLimiter, async (req, res) => {
         const platformEligibleProducts = filterOffersByPlatformEligibility(relevantProducts, q);
 
         // 2. Deduplicate and merge listings of the same product across stores
-        const finalProducts = deduplicateProducts(platformEligibleProducts).map(p => {
+        const finalProducts = deduplicateProducts(platformEligibleProducts.map(p => {
           if (Array.isArray(p.stores) && p.stores.length > 0) {
-            const cleanStores = filterOffersByPlatformEligibility(p.stores, {
+            const cleanStores = filterOffersByPlatformEligibility(p.stores.filter(s => eligibleDetailOffer(p.name, s)), {
               name: p.name,
               brand: p.brand,
               category: p.category
             });
-            return { ...p, stores: cleanStores, storeCount: cleanStores.length || p.storeCount };
+            return cleanStores.length ? { ...p, stores: cleanStores } : null;
           }
           return p;
-        });
+        }).filter(Boolean));
 
         // 3. Prioritize products backed by eligible platforms & multi-store offers
         const top12IdSet = new Set(TOP_PLATFORMS.map(p => p.id));
@@ -310,19 +316,22 @@ router.get('/search', searchRateLimiter, async (req, res) => {
 
         if (finalProducts.length > 0) {
           searchCache.set(key, { data: responseData, time: Date.now() });
-          upsertCatalogProducts(finalProducts, 'search');
+          // Reusing catalogue results must never reset freshness or create new history.
+          const fresh = new Set(liveProducts);
+          const observations = platformEligibleProducts.filter(p => fresh.has(p));
+          upsertCatalogProducts(observations, 'search');
           // Also index individual store offers for better per-platform catalog coverage
           const nestedOffers = [];
-          for (const p of finalProducts) {
+          for (const p of observations) {
             if (Array.isArray(p.stores)) {
               for (const s of p.stores) {
-                if (s && s.platformId && (s.buyUrl || s.price > 0)) {
+                if (eligibleDetailOffer(p.name, s) && (s.buyUrl || s.price > 0)) {
                   const samePlatform = s.platformId === p.platformId;
                   nestedOffers.push({
                     id: `${p.id}-${s.platformId}`,
                     productId: s.productId || (samePlatform ? p.productId : null),
                     pageToken: s.pageToken || (samePlatform ? p.pageToken : null),
-                    name: p.name,
+                    name: s.name || p.name,
                     brand: p.brand,
                     image: s.image || (samePlatform ? p.image : null),
                     price: s.price,
@@ -339,7 +348,7 @@ router.get('/search', searchRateLimiter, async (req, res) => {
             }
           }
           if (nestedOffers.length > 0) upsertCatalogProducts(nestedOffers, 'search-offer');
-          recordPrices(finalProducts.filter(p => p.price && Number.isFinite(p.price))).catch(() => {});
+          recordPrices(observations.filter(p => p.price && Number.isFinite(p.price))).catch(() => {});
         }
         return responseData;
       })().finally(() => {
@@ -415,7 +424,10 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
   }
 
   const cleanTitle = String(req.query.title || '').trim().slice(0, 240);
-  const detailCacheKey = `${productId}::${cleanTitle.toLowerCase()}`;
+  const cleanBuyUrl = safeHttpUrl(req.query.buyUrl);
+  const catalogHit = findCatalogEntry({ productId }) || (cleanBuyUrl && findCatalogEntry({ buyUrl: cleanBuyUrl }));
+  const detailCacheKey = JSON.stringify([productId, catalogHit?.lastUpdatedAt,
+    catalogHit ? catalogHit.id : [cleanTitle.toLowerCase(), cleanBuyUrl, req.query.store, req.query.price]]);
   const cached = detailCache.get(detailCacheKey);
   const now = Date.now();
   const isFresh = cached && (now - cached.time < ttlSeconds() * 1000);
@@ -429,7 +441,6 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
   const startDetailRefresh = () => {
     let work = inFlightDetails.get(detailCacheKey);
     if (!work) {
-      const cleanBuyUrl = safeHttpUrl(req.query.buyUrl);
       const cleanImage = safeHttpUrl(req.query.image);
       const rawRating = req.query.rating !== undefined ? Number(req.query.rating) : NaN;
       const cleanRating = Number.isFinite(rawRating) && rawRating >= 0 && rawRating <= 5 ? rawRating : undefined;
@@ -438,23 +449,28 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
       const rawPrice = req.query.price !== undefined ? String(req.query.price).trim().slice(0, 32) : '';
 
       const options = {
-        title: cleanTitle,
-        image: cleanImage,
+        title: catalogHit?.name || cleanTitle,
+        inStock: catalogHit?.inStock,
+        image: catalogHit?.image || cleanImage,
         rating: cleanRating,
         reviews: cleanReviews,
-        price: rawPrice || undefined,
-        store: String(req.query.store || '').trim().slice(0, 80),
-        buyUrl: cleanBuyUrl,
-        brand: String(req.query.brand || '').trim().slice(0, 80),
+        price: catalogHit ? catalogHit.price : (rawPrice || undefined),
+        store: catalogHit?.store || String(req.query.store || '').trim().slice(0, 80),
+        buyUrl: catalogHit?.buyUrl || cleanBuyUrl,
+        brand: catalogHit?.brand || String(req.query.brand || '').trim().slice(0, 80),
         delivery: String(req.query.delivery || '').trim().slice(0, 120),
         pageToken: String(req.query.pageToken || '').trim().slice(0, 512)
       };
 
       work = (async () => {
-        const data = await getProductDetail(productId, options);
-        const catalogHit = findCatalogEntry({ productId, buyUrl: options.buyUrl });
+        const data = await getProductDetail(productId, options).catch(error => {
+          if (!catalogHit) throw error;
+          return { title: catalogHit.name, brand: catalogHit.brand, stores: [], activeProvider: 'catalogue' };
+        });
 
         if (catalogHit) {
+          data.title = catalogHit.name;
+          data.stores = supplementDetailOffers(catalogHit, data.stores || [], exportCatalogEntries());
           if (catalogHit.mrp != null && (data.mrp == null || data.mrp <= 0)) {
             data.mrp = catalogHit.mrp;
           }
@@ -481,13 +497,16 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
         }
 
         // Enforce platform-to-category eligibility & honest relevant-platform coverage on every detail response
-        if (Array.isArray(data.stores) && data.stores.length > 0) {
+        if (Array.isArray(data.stores)) {
           const detailContext = {
             name: data.title || cleanTitle,
             brand: data.brand || options.brand || '',
             category: data.category || ''
           };
-          data.stores = filterOffersByPlatformEligibility(data.stores, detailContext);
+          data.stores = filterOffersByPlatformEligibility(
+            data.stores.filter(s => eligibleDetailOffer(detailContext.name, s)), detailContext,
+            { allowEmptyFallback: false });
+          Object.assign(data, summarizeOffers(data.stores));
           const detailCoverage = getPlatformCoverageSummary(data.stores, detailContext);
           data.category = detailCoverage.category;
           data.categoryLabel = detailCoverage.categoryLabel;
@@ -507,12 +526,12 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
           const thumb = Array.isArray(data.thumbnails) && data.thumbnails[0] ? data.thumbnails[0] : (options.image || null);
           upsertCatalogProducts(
             data.stores
-              .filter(s => s && s.platformId && (s.buyUrl || (s.price && Number.isFinite(s.price))))
+              .filter(s => s && !s.fromCard && s.platformId && (s.buyUrl || (s.price && Number.isFinite(s.price))))
               .map(s => ({
                 id: `${productId}-${s.platformId}`,
                 productId,
                 pageToken: options.pageToken || null,
-                name: data.title,
+                name: s.title || s.name || data.title,
                 brand: data.brand,
                 image: thumb,
                 images: Array.isArray(data.thumbnails) ? data.thumbnails : undefined,
@@ -533,10 +552,10 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
           );
           recordPrices(
             data.stores
-              .filter(s => s.price && Number.isFinite(s.price))
+              .filter(s => !s.fromCard && s.inStock !== false && s.price && Number.isFinite(s.price))
               .map(s => ({
                 productId,
-                name: data.title,
+                name: s.title || s.name || data.title,
                 store: s.store,
                 price: s.price,
                 currency: 'INR'
@@ -658,7 +677,8 @@ router.get('/platform/:platformId', searchRateLimiter, async (req, res) => {
     if (!work) {
       work = (async () => {
         const result = await searchPlatformProducts(platform.id, q);
-        const products = Array.isArray(result.products) ? result.products : [];
+        const products = (Array.isArray(result.products) ? result.products : [])
+          .filter(p => p && p.inStock !== false && !p.outOfStock && !conflictsWithListing(p.name, p.buyUrl));
         const responseData = {
           ok: true,
           platform: {
@@ -765,7 +785,8 @@ router.post('/catalog/ingest', ingestRateLimiter, async (req, res) => {
   const source = String(req.body?.source || 'ingest').trim().slice(0, 40);
   const upsertResult = upsertCatalogProductsDetailed(items, source);
   const accepted = upsertResult.accepted;
-  const priced = items.filter(p => p && Number(p.lowestPrice ?? p.price) > 0 && (p.name || p.title) && p.store);
+  const priced = items.map(p => normalizeCatalogEntry(p, source))
+    .filter(p => p && p.inStock !== false && p.price > 0);
 
   let pricePointsRecorded = 0;
   let alertsTriggered = 0;
@@ -827,15 +848,8 @@ router.post('/catalog/restore', ingestRateLimiter, express.json({ limit: '4mb' }
     return res.status(400).json({ ok: false, error: 'Provide a non-empty products array or backup file.' });
   }
   const result = restoreCatalogEntries(items, 'restore');
-  const priced = items.filter(p => p && Number(p.lowestPrice ?? p.price) > 0 && (p.name || p.title) && p.store);
-  let pricePointsRecorded = 0;
-  if (priced.length > 0 && result.accepted > 0) {
-    try {
-      pricePointsRecorded = await recordPrices(priced.slice(0, 500));
-      if (pricePointsRecorded > 0) scheduleTrendingRefresh();
-    } catch {}
-  }
-  res.json({ ok: true, ...result, pricePointsRecorded });
+  // Backup rows are historical snapshots, never new observations.
+  res.json({ ok: true, ...result, pricePointsRecorded: 0 });
 });
 
 /**

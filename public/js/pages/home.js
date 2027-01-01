@@ -688,7 +688,7 @@ function renderDealsGrid(viewport) {
     });
 
     return `
-      <a href="${detailUrl}" class="hg-ed-prod-card" itemscope itemtype="https://schema.org/Product" ${seo.dataAttrs} title="${escapeHtml(seo.altText)}" aria-label="${escapeHtml(`Compare prices for ${seo.altText}`)}">
+      <a href="${detailUrl}" class="hg-ed-prod-card" itemscope itemtype="https://schema.org/Product" ${seo.dataAttrs} title="${escapeHtml(seo.altText)}">
         ${seo.microdataHtml}
         <div class="hg-ed-prod-media">
           ${discountPct >= 2 ? `<span class="hg-ed-discount-pill">-${discountPct}%</span>` : ''}

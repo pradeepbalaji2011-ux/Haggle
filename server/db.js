@@ -1,3 +1,4 @@
+import { conflictsWithVariant, conflictsWithListing } from './offer-quality.js';
 /**
  * server/db.js — Universal Pure-JavaScript Storage Engine (Zero Native Dependencies)
  *
@@ -436,9 +437,9 @@ export async function recordPrices(products = []) {
 
   let added = 0;
   for (const item of products) {
-    if (!item) continue;
+    if (!item || item.inStock === false || item.outOfStock || conflictsWithListing(item.name, item.buyUrl)) continue;
     const rawPrice = item.price;
-    const numPrice = typeof rawPrice === 'number' ? rawPrice : Number(String(rawPrice || '').replace(/[^\d.]/g, ''));
+    const numPrice = typeof rawPrice === 'number' ? rawPrice : Number(String(rawPrice || '').replace(/^(?:₹|INR)\s*/i, '').replace(/,/g, ''));
     if (!Number.isFinite(numPrice) || numPrice <= 0) continue;
 
     const cleanText = (val) => String(val || '').replace(/\uFFFD/g, '').replace(/[\u0000-\u001F\u007F]/g, '').trim();
@@ -591,7 +592,7 @@ export async function getFormattedPriceHistory(query = '', limit = 200) {
     const pk = p.product_key
       ? p.product_key
       : normalizeProductKey(p.name || '');
-    return isVariantCompatible(key, pk);
+    return !conflictsWithVariant(query, p.name) && isVariantCompatible(key, pk);
   });
 
   if (matches.length === 0) {

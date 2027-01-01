@@ -1,3 +1,4 @@
+import { knownOffer, conflictsWithListing, eligibleDetailOffer, conflictsWithVariant } from './offer-quality.js';
 /**
  * server/featured.js — Real Cached Featured Products for Home Page Shuffling
  *
@@ -130,6 +131,10 @@ function nextQuerySlice(size = FEATURED_QUERY_BATCH_PER_REFRESH) {
   return out;
 }
 
+export function canResolveShoppingCard(item) {
+  return Boolean(isAvailableListing(item) && item.store && knownOffer(item));
+}
+
 function refreshFeaturedLive() {
   if (featuredInFlight) return featuredInFlight;
 
@@ -147,6 +152,7 @@ function refreshFeaturedLive() {
 
           const validated = [];
           for (const item of relevant) {
+            if (!isAvailableListing(item) || conflictsWithListing(item.name, item.buyUrl)) continue;
             if (item.buyUrl) {
               const check = validateAndCleanBuyUrl(item.buyUrl, item.store);
               if (check.valid) {
@@ -158,7 +164,7 @@ function refreshFeaturedLive() {
                   badgeColor: check.badgeColor
                 });
               }
-            } else if (item.name && Number(item.price) > 0 && item.store && (item.platformId || item.productId || item.pageToken)) {
+            } else if (canResolveShoppingCard(item)) {
               // SerpApi Google Shopping cards resolve direct store buyUrl on demand via /api/products/detail
               validated.push(item);
             }
@@ -304,7 +310,7 @@ export async function getFeaturedProducts({ count = 16, excludeKeys = [], fresh 
 }
 
 function isAvailableListing(p) {
-  return p?.name && p.inStock !== false && Number.isFinite(Number(p.price)) && Number(p.price) > 0;
+  return p?.name && p.inStock !== false && !p.outOfStock && Number.isFinite(Number(p.price)) && Number(p.price) > 0;
 }
 
 function dropKey(item) {
@@ -317,7 +323,9 @@ export function buildCrossStoreDeals({ catalogItems = [], featuredItems = [], tr
     ...(Array.isArray(catalogItems) ? catalogItems : [])
   ].filter(isAvailableListing);
 
-  const merged = deduplicateProducts(combined);
+  const merged = deduplicateProducts(combined.filter(p => knownOffer(p) || p.stores?.length)
+    .map(p => p.stores?.length ? { ...p, stores: p.stores.filter(s => eligibleDetailOffer(p.name, s)) } : p)
+    .filter(p => !Array.isArray(p.stores) || p.stores.length));
   const storeSet = new Set();
   for (const p of merged) {
     if (Array.isArray(p.stores)) {
@@ -466,6 +474,7 @@ export function compareProductAgainstCatalog({ query = '', price = null, platfor
   const wantsAccessory = queryHasAccessory(cleanQ);
   const candidates = pricedCatalog.filter(p => {
     if (!wantsAccessory && isProductAccessory(p.name)) return false;
+    if (conflictsWithVariant(cleanQ, p.name)) return false;
     if (currentPrice !== null) {
       const pPrice = Number(p.price);
       if (!Number.isFinite(pPrice) || pPrice <= 0) return false;

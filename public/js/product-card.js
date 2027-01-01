@@ -123,7 +123,7 @@ export function renderProductCard(product) {
   return `
     <article class="product-card" data-product-id="${escapeHtml(prodId)}" itemscope itemtype="https://schema.org/Product" ${seo.dataAttrs}>
       ${seo.microdataHtml}
-      <a href="${detailUrl}" class="card-link" title="${escapeHtml(seo.altText)}" aria-label="${escapeHtml(`Compare prices for ${seo.altText}`)}">
+      <a href="${detailUrl}" class="card-link" title="${escapeHtml(seo.altText)}">
         <div class="card-image-wrap">
           ${imageSrc}
           <div class="card-badge-row">

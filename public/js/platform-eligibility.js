@@ -116,8 +116,8 @@ export const PLATFORM_PROFILES = [
     name: 'AJIO',
     domain: 'ajio.com',
     badgeColor: '#2C4152',
-    serves: 'Fashion, apparel, footwear, beauty, bags, watches & kids clothing',
-    categories: ['fashion', 'footwear', 'beauty', 'bags_travel', 'wearables', 'home_kitchen', 'baby_kids'],
+    serves: 'Fashion, apparel, footwear, beauty, bags, watches, audio & kids clothing',
+    categories: ['fashion', 'footwear', 'beauty', 'bags_travel', 'wearables', 'home_kitchen', 'baby_kids', 'audio'],
     requireRule: 'ajio'
   },
   {
@@ -229,7 +229,7 @@ const ELIGIBILITY_CATEGORY_RULES = [
   ['beauty', /\b(serum|lipstick|lip balm|lip gloss|moisturiz|moisturis|sunscreen|spf\s*\d+|face wash|cleanser|toner|shampoo|conditioner|hair oil|hair mask|hair dryer|hair straightener|curler|perfume|fragrance|eau de|deodorant|cologne|foundation|concealer|mascara|eyeliner|kajal|blush|compact powder|body lotion|body wash|shower gel|skincare|skin care|cosmetic|cosmetics|makeup|make up|grooming|trimmer|shaver|razor|epilator|beard oil)\b/i],
   ['bags_travel', /\b(backpack|rucksack|duffle|duffel|luggage|suitcase|trolley bag|cabin bag|laptop bag|laptop sleeve|macbook sleeve|laptop case|macbook\b.*\b(sleeve|case|cover|protection)|(sleeve|case|cover|protection)\b.*\bmacbook|messenger bag|tote|handbag|sling bag|shoulder bag|clutch|wallet|card holder|belt|sunglass|sunglasses|cap\b|beanie|umbrella)\b/i],
   ['wearables', /\b(smartwatch|smart watch|fitness band|fitness tracker|analog watch|digital watch|chronograph|wristwatch|wrist watch|quartz watch|watch\b)\b/i],
-  ['audio', /\b(earbud|earbuds|bassbuds|ultrapod|airdopes|airpods|duopods|earphone|earphones|headphone|headphones|headset|neckband|soundbar|speaker|speakers|bluetooth speaker|home theatre|home theater|tws\b|buds\b|wh-1000xm|wf-1000xm|boAt|jbl flip|jbl tune|quad mic|playtime|enc\b.*mic|ai-enc)\b/i],
+  ['audio', /\b(earbud|earbuds|bassbuds|ultrapod|airdopes|airpods|duopods|earphone|earphones|headphone|headphones|headset|neckband|soundbar|speaker|speakers|bluetooth speaker|home theatre|home theater|tws\b|buds\d*\b|wh-1000xm\d*|wf-1000xm\d*|boAt|jbl flip|jbl tune|quad mic|playtime|enc\b.*mic|ai-enc)\b/i],
   ['laptops', /\b(laptop|macbook|notebook|chromebook|ultrabook|thinkpad|ideapad|pavilion|inspiron|vivobook|zenbook|ipad|tablet|galaxy tab|surface pro|monitor|keyboard|mouse\b|ssd\b|nvme|hard drive|router|printer)\b/i],
   ['smartphones', /\b(iphone|smartphone|mobile phone|5g\b.*\bgb|gb\s*\+?\s*\d*\s*gb|\bgb\b.*\bram|\bram\b.*\bstorage|gb\s+storage|galaxy [safm]\d+[a-z]?|oneplus\s+\w+|redmi|poco|realme|vivo\b|oppo\b|iqoo|pixel\s+\d+|motorola|moto\s+[ge]\d*|nothing phone|xiaomi\s+\d+|narzo|nord\s+\d+|tecno|infinix|karbonn|hmd\b|lava\b|nokia\b|ai\+\s*(?:nova|pulse))\b/i],
   ['cameras', /\b(dslr|mirrorless|gopro|action camera|camcorder|webcam|tripod|gimbal|camera lens|instax|polaroid|digital camera|security camera|cctv)\b/i],

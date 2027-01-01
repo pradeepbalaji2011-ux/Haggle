@@ -451,7 +451,7 @@ export async function runScheduledRefresh(options = {}) {
         const products = Array.isArray(res?.products) ? res.products : [];
         productsFound += products.length;
 
-        const priced = products.filter(p => p && Number(p.lowestPrice ?? p.price) > 0 && (p.name || p.title) && p.store);
+        const priced = products.filter(p => p && p.inStock !== false && !p.outOfStock && Number(p.price ?? p.lowestPrice) > 0 && (p.name || p.title) && p.store);
         if (priced.length > 0) {
           const upsertRes = deps.upsertCatalogProducts(priced, 'auto-refresh');
           accepted += Number(upsertRes?.accepted ?? upsertRes ?? 0) || 0;

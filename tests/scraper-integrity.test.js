@@ -137,6 +137,10 @@ describe('Scraper Integrity Tests', () => {
     const path = await import('node:path');
     const featSrc = fs.readFileSync(path.resolve('server/featured.js'), 'utf8');
     assert.ok(!featSrc.includes('CLEAN_PLACEHOLDER_PRODUCTS'), 'featured.js must not contain hardcoded placeholder products');
-    assert.ok(featSrc.includes('item.platformId || item.productId || item.pageToken'), 'featured.js should retain verified SerpApi shopping cards without direct buyUrl');
+    const { canResolveShoppingCard } = await import('../server/featured.js');
+    const card = { name: 'Apple iPhone 16', price: 69000, store: 'Flipkart', productId: 'test-id' };
+    assert.ok(canResolveShoppingCard({ ...card, platformId: 'flipkart' }));
+    assert.equal(canResolveShoppingCard(card), false);
+    assert.equal(canResolveShoppingCard({ ...card, platformId: 'flipkart', inStock: false }), false);
   });
 });

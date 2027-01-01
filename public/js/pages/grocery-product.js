@@ -129,7 +129,7 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
   try {
     data = await load(false);
   } catch (err) {
-    if (seq !== latestDetailSeq) return;
+    if (seq !== latestDetailSeq || route !== location.href) return;
     container.innerHTML = `
       <div class="gpdp-page">
         <div class="search-empty-box">
@@ -141,7 +141,7 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
     `;
     return;
   }
-  if (seq !== latestDetailSeq) return;
+  if (seq !== latestDetailSeq || route !== location.href) return;
 
   void refreshGroceryResults(data, load, draw, () => location.href !== route || seq !== latestDetailSeq || !container.isConnected);
 
@@ -256,7 +256,8 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
               <tbody>
                 ${stores.map(st => {
                   const hasPrice = st.price != null && Number.isFinite(Number(st.price)) && Number(st.price) > 0;
-                  const actionLabel = hasPrice ? `Buy at ${st.store}` : `Check ${st.store}`;
+                  const actionLabel = `Check ${st.store}`;
+                  const area = !st.pincode ? 'Location unconfirmed' : st.approximate ? 'Approximate area' : st.pincode;
                   return `
                     <tr class="store-price-row ${st.isBestPrice ? 'highlight-row' : ''}">
                       <td class="store-col">
@@ -271,6 +272,7 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
                       <td class="price-col">
                         <div class="pdp-price-cell">
                           <span class="store-price-val ${st.isBestPrice ? 'is-best' : ''}">${hasPrice ? formatPrice(st.price) : 'Check price'}</span>
+                          ${hasPrice ? `<small>${escapeHtml(area)}</small>` : ''}
                           ${st.pctCheaperVsHighest > 0 ? `<span class="pdp-cheaper-note">${st.pctCheaperVsHighest}% cheaper</span>` : ''}
                         </div>
                       </td>

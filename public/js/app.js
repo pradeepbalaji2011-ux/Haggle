@@ -12,9 +12,9 @@
  */
 
 import { AuthState } from './auth.js';
-import { renderHomePage } from './pages/home.js?v=8';
-import { renderSearchPage } from './pages/search.js?v=5';
-import { renderProductPage } from './pages/product.js?v=8';
+import { renderHomePage } from './pages/home.js?v=9';
+import { renderSearchPage } from './pages/search.js?v=6';
+import { renderProductPage, cancelProductRender } from './pages/product.js?v=9';
 import { renderProfilePage } from './pages/profile.js?v=3';
 import { attachPredictiveSearch } from './predictive-search.js?v=2';
 import { prefetchProductDetail } from './api.js';
@@ -44,7 +44,7 @@ export function updateSeoMeta({ title, description, path, keywords, ogType = 'we
   };
 
   setMeta('meta[name="description"]', 'content', safeDesc);
-  if (keywords) setMeta('meta[name="keywords"]', 'content', keywords);
+  setMeta('meta[name="keywords"]', 'content', keywords || safeTitle);
   setMeta('meta[property="og:type"]', 'content', ogType);
   setMeta('meta[property="og:title"]', 'content', safeTitle);
   setMeta('meta[property="og:description"]', 'content', safeDesc);
@@ -75,12 +75,17 @@ function clearProductJsonLd() {
 /**
  * Hash router matching URL hashes to page renderers
  */
+function decodeRoute(value) {
+  try { return decodeURIComponent(value); } catch { return value; }
+}
+
 export async function router() {
+  cancelProductRender();
   if (!appRoot) return;
 
   const rawHash = window.location.hash || '';
   let cleanHash = rawHash.replace(/^#\/?/, ''); // strip leading # and /
-  if (!cleanHash) {
+  if (!rawHash) {
     const p = window.location.pathname.replace(/\/+$/, '');
     if (
       p === '/deals' ||
@@ -116,7 +121,7 @@ export async function router() {
   // Route 1: Search Results — #/search/<query>
   if (cleanHash.startsWith('search/')) {
     const query = cleanHash.slice('search/'.length);
-    const decoded = decodeURIComponent(query || '').trim();
+    const decoded = decodeRoute(query || '').trim();
     setHeaderSearch(decoded);
     updateSeoMeta({
       title: decoded ? `${decoded} — Compare Prices | Haggle` : 'Search Products | Haggle',
@@ -125,7 +130,7 @@ export async function router() {
         : DEFAULT_SEO.description,
       path: '/'
     });
-    await renderSearchPage(appRoot, query);
+    await renderSearchPage(appRoot, encodeURIComponent(decoded));
     return;
   }
 
@@ -133,7 +138,7 @@ export async function router() {
   if (cleanHash.startsWith('platform/')) {
     const remaining = cleanHash.slice('platform/'.length);
     const qIndex = remaining.indexOf('?');
-    const platformId = decodeURIComponent(qIndex !== -1 ? remaining.slice(0, qIndex) : remaining).trim();
+    const platformId = decodeRoute(qIndex !== -1 ? remaining.slice(0, qIndex) : remaining).trim();
     const params = qIndex !== -1 ? new URLSearchParams(remaining.slice(qIndex + 1)) : null;
     const platformQuery = params ? String(params.get('q') || '').trim() : '';
     setHeaderSearch('');
@@ -183,12 +188,12 @@ export async function router() {
       const remaining = cleanHash.slice('product/'.length);
       const qIndex = remaining.indexOf('?');
       if (qIndex !== -1) {
-        productId = decodeURIComponent(remaining.slice(0, qIndex));
+        productId = decodeRoute(remaining.slice(0, qIndex));
         new URLSearchParams(remaining.slice(qIndex + 1)).forEach((val, key) => {
           safeAssignParam(key, val);
         });
       } else {
-        productId = decodeURIComponent(remaining);
+        productId = decodeRoute(remaining);
       }
     } else if (cleanHash.includes('?')) {
       const qIndex = cleanHash.indexOf('?');
@@ -281,7 +286,7 @@ export async function router() {
     setHeaderSearch('');
     const rest = cleanHash.slice('grocery/item/'.length);
     const qIndex = rest.indexOf('?');
-    const itemId = decodeURIComponent(qIndex !== -1 ? rest.slice(0, qIndex) : rest);
+    const itemId = decodeRoute(qIndex !== -1 ? rest.slice(0, qIndex) : rest);
     const params = qIndex !== -1 ? new URLSearchParams(rest.slice(qIndex + 1)) : null;
     const itemParams = {
       name: params ? String(params.get('name') || '').trim() : '',
@@ -296,7 +301,7 @@ export async function router() {
       description: `Compare ${itemParams.name || 'grocery essentials'} across Zepto, Blinkit, and Swiggy Instamart on Haggle.`,
       path: `/grocery/item/${encodeURIComponent(itemId)}`
     });
-    const { renderGroceryProductPage } = await import('./pages/grocery-product.js?v=4');
+    const { renderGroceryProductPage } = await import('./pages/grocery-product.js?v=5');
     await renderGroceryProductPage(appRoot, itemId, itemParams);
     return;
   }
@@ -655,7 +660,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (raw.startsWith('product/')) {
       const rest = raw.slice('product/'.length);
       const qi = rest.indexOf('?');
-      pid = decodeURIComponent(qi !== -1 ? rest.slice(0, qi) : rest);
+      pid = decodeRoute(qi !== -1 ? rest.slice(0, qi) : rest);
       if (qi !== -1) new URLSearchParams(rest.slice(qi + 1)).forEach((v, k) => assign(k, v));
     } else if (raw.includes('?')) {
       new URLSearchParams(raw.slice(raw.indexOf('?') + 1)).forEach((v, k) => assign(k, v));

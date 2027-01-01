@@ -85,8 +85,8 @@ export function computePriceVerdict({ lowestPrice, avgPrice, highestPrice, price
     hasMultiHistory &&
     minRecorded !== null &&
     low <= minRecorded &&
-    maxRecorded !== null &&
-    maxRecorded > minRecorded
+    maxHistory !== null &&
+    maxHistory > minRecorded
   );
 
   let tier = 'fair';

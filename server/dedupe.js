@@ -322,6 +322,7 @@ export function deduplicateProducts(products = []) {
 
   for (const item of products) {
     if (!item || typeof item !== 'object') continue;
+    if ((item.inStock === false || item.outOfStock) && !item.stores?.length) continue;
     const baseKey = getProductCanonicalKey(item);
     const itemPrice = cleanPrice(item.price);
     const itemColor = extractColor(item.name || item.title || '');
@@ -423,7 +424,7 @@ export function deduplicateProducts(products = []) {
           }];
 
       for (const off of offers) {
-        if (!off || typeof off !== 'object' || off.inStock === false) continue;
+        if (!off || typeof off !== 'object' || off.inStock === false || off.outOfStock) continue;
         const storeName = String(off.store || 'Retailer').trim();
         const storeKey = off.platformId ? `plat:${String(off.platformId).toLowerCase()}` : storeName.toLowerCase();
         const price = cleanPrice(off.price);
@@ -440,7 +441,7 @@ export function deduplicateProducts(products = []) {
             storeMap.set(storeKey, {
               ...off,
               price: price !== null ? price : existing.price,
-              buyUrl: off.buyUrl || existing.buyUrl,
+              buyUrl: off.buyUrl || null,
               platformId: off.platformId || existing.platformId || null,
               rating: off.rating ?? existing.rating ?? null,
               reviews: off.reviews ?? existing.reviews ?? null
@@ -472,7 +473,8 @@ export function deduplicateProducts(products = []) {
 
     // Compute lowest and highest price across valid store offers (strictly cross-store savings)
     const validPrices = mergedStores.map(s => s.price).filter(p => p !== null);
-    const lowestPrice = validPrices.length > 0 ? Math.min(...validPrices) : cleanPrice(primary.price);
+    if (!mergedStores.length) continue;
+    const lowestPrice = validPrices.length > 0 ? Math.min(...validPrices) : null;
     const offerHigh = validPrices.length > 0 ? Math.max(...validPrices) : lowestPrice;
     const observedHigh = items.reduce((mx, i) => Math.max(mx, cleanPrice(i.highestPrice) || 0), 0);
     const highestPrice = Math.max(offerHigh || 0, observedHigh) || lowestPrice;
@@ -485,15 +487,20 @@ export function deduplicateProducts(products = []) {
 
     const top12PlatformIds = [...new Set(mergedStores.map(s => s.platformId).filter(Boolean))];
 
+    const winner = items.find(p => p.id && p.id === bestOffer.id)
+      || items.find(p => p.platformId && p.platformId === bestOffer.platformId && p.price === lowestPrice)
+      || primary;
     mergedProducts.push({
-      ...primary,
+      ...winner,
+      image: winner.image || primary.image,
+      inStock: bestOffer.inStock ?? winner.inStock,
       price: lowestPrice,
       lowestPrice,
       highestPrice,
       savings,
       store: bestOffer.store || primary.store || 'Retailer',
       platformId: bestOffer.platformId || primary.platformId || null,
-      buyUrl: bestOffer.buyUrl || primary.buyUrl || null,
+      buyUrl: bestOffer.buyUrl || null,
       storeCount: mergedStores.length,
       top12Count: top12PlatformIds.length,
       stores: mergedStores,

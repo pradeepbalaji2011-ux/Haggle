@@ -7395,7 +7395,7 @@ body.v4-body, body {
 .store-stock-summary {
   margin-left: auto;
   font-size: 0.78rem;
-  color: #94a3b8;
+  color: var(--text-secondary, #475569);
 }
 
 /* Recently Viewed Strip */
@@ -9864,7 +9864,7 @@ h1, h2, h3, h4 {
   gap: 8px;
   padding: 16px;
   background: var(--bg-subtle, #f8fafc);
-  color: var(--text-muted, #64748b);
+  color: #475569;
   text-align: center;
   font-size: 0.78rem;
   font-weight: 500;
@@ -17467,3 +17467,8 @@ body {
   .hg-ed-retailers-sec .hg-ed-store-name { font-size: clamp(11px, 3vw, 14px); }
   .hg-ed-retailers-sec :is(.hg-ed-store-count, .hg-ed-store-arrow) { display: none; }
 }
+
+/* Maintain readable labels on white cards and over product photography. */
+:root[data-theme="light"] .card-rating { color: #854d0e; }
+:root[data-theme="light"] .v4-stock.in { color: #046344; }
+:root .stock-badge.in-stock { color: #fff; background: #056047; }

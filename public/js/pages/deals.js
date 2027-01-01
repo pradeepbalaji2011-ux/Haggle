@@ -57,7 +57,7 @@ function renderDealsList(container) {
   }
 
   if (activeSort === 'price_asc') {
-    items.sort((a, b) => (a.lowestPrice ?? a.price ?? Infinity) - (b.lowestPrice ?? b.price ?? Infinity));
+    items.sort((a, b) => (a.price ?? a.lowestPrice ?? Infinity) - (b.price ?? b.lowestPrice ?? Infinity));
   } else if (activeSort === 'stores') {
     items.sort((a, b) => {
       const diff = (b.storeCount || b.stores?.length || 1) - (a.storeCount || a.stores?.length || 1);
@@ -72,7 +72,7 @@ function renderDealsList(container) {
       if ((b.hasMultipleOffers ? 1 : 0) !== (a.hasMultipleOffers ? 1 : 0)) {
         return (b.hasMultipleOffers ? 1 : 0) - (a.hasMultipleOffers ? 1 : 0);
       }
-      return (a.lowestPrice ?? a.price ?? Infinity) - (b.lowestPrice ?? b.price ?? Infinity);
+      return (a.price ?? a.lowestPrice ?? Infinity) - (b.price ?? b.lowestPrice ?? Infinity);
     });
   }
   // 'diverse' preserves the server's unique category-interleaved order

@@ -320,12 +320,14 @@ export async function getProductDetail(productId, options = {}, deps = {}) {
         byStore.set(key, s);
         continue;
       }
-      const isBetterPrice = s.price != null && (existing.price == null || s.price < existing.price);
-      const fillsUrl = !existing.buyUrl && Boolean(s.buyUrl);
+      const isBetterPrice = s.inStock !== false && s.price != null &&
+        (existing.inStock === false || existing.price == null ||
+         (existing.fromCard && !s.fromCard) || (Boolean(existing.fromCard) === Boolean(s.fromCard) && s.price < existing.price));
+      const fillsUrl = !existing.buyUrl && Boolean(s.buyUrl) && existing.price === s.price;
       if (isBetterPrice) {
         byStore.set(key, {
           ...s,
-          buyUrl: s.buyUrl || existing.buyUrl || null,
+          buyUrl: s.buyUrl || null,
           platformId: s.platformId || existing.platformId || null,
           rating: s.rating ?? existing.rating ?? null,
           reviews: s.reviews ?? existing.reviews ?? null
@@ -359,7 +361,7 @@ export async function getProductDetail(productId, options = {}, deps = {}) {
     };
     const eligibleMerged = filterOffersByPlatformEligibility(merged, detailContext);
     const coverage = getPlatformCoverageSummary(eligibleMerged, detailContext);
-    const validPrices = eligibleMerged.map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
+    const validPrices = eligibleMerged.filter(s => s.inStock !== false).map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
     const lowestPrice = validPrices.length > 0 ? Math.min(...validPrices) : base.lowestPrice;
     const highestPrice = validPrices.length > 0 ? Math.max(...validPrices) : base.highestPrice;
     const avgPrice = validPrices.length > 0 ? Math.round(validPrices.reduce((sum, p) => sum + p, 0) / validPrices.length) : base.avgPrice;

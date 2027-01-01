@@ -1,3 +1,4 @@
+import { eligibleDetailOffer } from '../offer-quality.js';
 /**
  * server/providers/serpapi.js — SerpApi Google Shopping & Google Product Adapter
  *
@@ -768,6 +769,7 @@ export async function getProductDetail(productId, options = {}) {
     if (linkCheck.valid && linkCheck.cleanUrl) {
       const numPrice = options.price ? Number(String(options.price).replace(/[^\d.]/g, '')) : null;
       stores.push({
+        fromCard: true,
         id: `${cleanId}-direct`,
         store: linkCheck.storeName,
         platformId: linkCheck.platform?.id,
@@ -779,7 +781,7 @@ export async function getProductDetail(productId, options = {}) {
         delivery: options.delivery || 'Official retailer dispatch',
         rating: options.rating != null ? Number(options.rating) : null,
         reviews: options.reviews != null ? Number(options.reviews) : null,
-        inStock: true
+        inStock: options.inStock !== false
       });
     }
   }
@@ -800,7 +802,7 @@ export async function getProductDetail(productId, options = {}) {
     if (hasBetterPrice) {
       stores[idx] = {
         ...candidate,
-        buyUrl: candidate.buyUrl || existing.buyUrl || null,
+        buyUrl: candidate.buyUrl || null,
         platformId: candidate.platformId || existing.platformId || null,
         rating: candidate.rating ?? existing.rating ?? null,
         reviews: candidate.reviews ?? existing.reviews ?? null
@@ -942,6 +944,7 @@ export async function getProductDetail(productId, options = {}) {
 
     const numPrice = options.price ? Number(String(options.price).replace(/[^\d.]/g, '')) : null;
     stores.push({
+      fromCard: true,
       id: `${cleanId}-initial`,
       store: platform?.name || options.store || 'Retailer',
       platformId: platform?.id || null,
@@ -953,7 +956,7 @@ export async function getProductDetail(productId, options = {}) {
       delivery: options.delivery || 'Official retailer dispatch',
       rating: options.rating != null && Number.isFinite(Number(options.rating)) ? Number(options.rating) : null,
       reviews: options.reviews != null && Number.isFinite(Number(options.reviews)) ? Number(options.reviews) : null,
-      inStock: true
+      inStock: options.inStock !== false
     });
   }
 
@@ -979,14 +982,14 @@ export async function getProductDetail(productId, options = {}) {
   const brand = detectBrand(finalTitle, pr.brand || options.brand);
 
   const detailContext = { name: finalTitle, brand };
-  const eligibleStores = filterOffersByPlatformEligibility(stores, detailContext);
+  const eligibleStores = filterOffersByPlatformEligibility(stores.filter(s => eligibleDetailOffer(finalTitle, s)), detailContext, { allowEmptyFallback: false });
   const coverage = getPlatformCoverageSummary(eligibleStores, detailContext);
 
-  const validPrices = eligibleStores.map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
+  const validPrices = eligibleStores.filter(s => s.inStock !== false).map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
   const fallbackOptPrice = options.price ? Number(String(options.price).replace(/[^\d.]/g, '')) : NaN;
   const lowestPrice = validPrices.length > 0
     ? Math.min(...validPrices)
-    : (Number.isFinite(fallbackOptPrice) && fallbackOptPrice > 0 ? fallbackOptPrice : null);
+    : (options.inStock !== false && Number.isFinite(fallbackOptPrice) && fallbackOptPrice > 0 ? fallbackOptPrice : null);
   const highestPrice = validPrices.length > 0 ? Math.max(...validPrices) : lowestPrice;
   const avgPrice = validPrices.length > 0
     ? Math.round(validPrices.reduce((sum, p) => sum + p, 0) / validPrices.length)
@@ -1008,10 +1011,10 @@ export async function getProductDetail(productId, options = {}) {
   if (eligibleStores.length > 0) {
     recordPrices(
       eligibleStores
-        .filter(s => s.price && Number.isFinite(s.price))
+        .filter(s => !s.fromCard && s.inStock !== false && s.price && Number.isFinite(s.price))
         .map(s => ({
           productId: cleanId,
-          name: finalTitle,
+          name: s.title || finalTitle,
           store: s.store,
           price: s.price,
           currency: 'INR'

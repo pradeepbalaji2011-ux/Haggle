@@ -1,3 +1,4 @@
+import { conflictsWithVariant } from '../offer-quality.js';
 /**
  * server/chatbot/scheduler.js — Scheduled Price Tracker & Trending Job
  *
@@ -191,7 +192,8 @@ export async function checkAndSendPriceAlerts(fetchProductFn = retrieveProductDa
         if (!wantsAccessory && isProductAccessory(pName)) continue;
         const pKey = normalizeProductKey(pName);
         if (alertKey && pKey && !isVariantCompatible(alertKey, pKey)) continue;
-        const pPrice = Number(p.lowestPrice ?? p.price);
+        if (p.inStock === false || p.outOfStock || conflictsWithVariant(alert.name, pName)) continue;
+        const pPrice = Number(p.price ?? p.lowestPrice);
         if (Number.isFinite(pPrice) && pPrice > 0 && (!bestOffer || pPrice < bestOffer.price)) {
           bestOffer = { price: pPrice, store: p.store || 'Verified Store', buyUrl: p.buyUrl || '' };
         }
@@ -262,8 +264,8 @@ export async function checkObservedPricesAgainstAlerts(observedProducts = [], se
 
   const normalized = [];
   for (const raw of observedProducts) {
-    if (!raw) continue;
-    const price = Number(raw.lowestPrice ?? raw.price);
+    if (!raw || raw.inStock === false || raw.outOfStock) continue;
+    const price = Number(raw.price ?? raw.lowestPrice);
     const name = String(raw.name || raw.title || '').replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').trim();
     if (!Number.isFinite(price) || price <= 0 || !name) continue;
     normalized.push({
@@ -302,6 +304,7 @@ export async function checkObservedPricesAgainstAlerts(observedProducts = [], se
         const urlMatch = alertUrlKey && item.urlKey && alertUrlKey === item.urlKey;
         const keyMatch = alertKey && item.productKey && isVariantCompatible(alertKey, item.productKey);
         if (!idMatch && !urlMatch && !keyMatch) continue;
+        if (conflictsWithVariant(alert.name, item.name)) continue;
         if (!bestOffer || item.price < bestOffer.price) {
           bestOffer = item;
         }

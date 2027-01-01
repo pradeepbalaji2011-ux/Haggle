@@ -429,7 +429,8 @@ export function dedupeAndAnnotateStores(stores = []) {
   if (!Array.isArray(stores) || stores.length === 0) return [];
 
   const byKey = new Map();
-  for (const raw of stores) {
+  for (const offer of stores) {
+    const raw = offer?.outOfStock ? { ...offer, inStock: false } : offer;
     if (!raw || typeof raw !== 'object') continue;
     const pid = String(raw.platformId || '').toLowerCase().trim();
     const sName = cleanStr(raw.store || '', 80);
@@ -451,26 +452,26 @@ export function dedupeAndAnnotateStores(stores = []) {
 
     const existingHasPrice = existing.price != null && existing.price > 0;
     const shouldReplace =
-      (hasValidPrice && !existingHasPrice) ||
-      (hasValidPrice && existingHasPrice && rawPrice < existing.price);
+      (raw.inStock !== false && existing.inStock === false) ||
+      (raw.inStock !== false && hasValidPrice && (!existingHasPrice || rawPrice < existing.price));
 
     if (shouldReplace) {
       byKey.set(key, {
-        ...existing,
         ...raw,
         store: sName || existing.store,
-        price: rawPrice,
-        buyUrl: raw.buyUrl || existing.buyUrl || null,
+        price: hasValidPrice ? rawPrice : null,
+        buyUrl: raw.buyUrl || null,
         rating: raw.rating ?? existing.rating ?? null,
         reviews: raw.reviews ?? existing.reviews ?? null
       });
-    } else if (!existing.buyUrl && raw.buyUrl) {
+    } else if (!existing.buyUrl && raw.buyUrl && raw.inStock !== false && existing.price === rawPrice) {
       byKey.set(key, { ...existing, buyUrl: raw.buyUrl });
     }
   }
 
   const deduped = Array.from(byKey.values());
   deduped.sort((a, b) => {
+    if ((a.inStock === false) !== (b.inStock === false)) return a.inStock === false ? 1 : -1;
     const aHas = a.price != null && a.price > 0;
     const bHas = b.price != null && b.price > 0;
     if (aHas && !bHas) return -1;
@@ -479,7 +480,7 @@ export function dedupeAndAnnotateStores(stores = []) {
     return String(a.store || '').localeCompare(String(b.store || ''));
   });
 
-  const validPrices = deduped.map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
+  const validPrices = deduped.filter(s => s.inStock !== false).map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
   const lowest = validPrices.length > 0 ? Math.min(...validPrices) : null;
   const highest = validPrices.length > 0 ? Math.max(...validPrices) : null;
   const maxRating = deduped.reduce((m, s) => {
@@ -491,7 +492,7 @@ export function dedupeAndAnnotateStores(stores = []) {
     : null;
 
   return deduped.map(s => {
-    const hasPrice = s.price != null && s.price > 0;
+    const hasPrice = s.inStock !== false && s.price != null && s.price > 0;
     const savingsVsHighest = (hasPrice && highest != null && highest > s.price)
       ? Math.round(highest - s.price)
       : 0;

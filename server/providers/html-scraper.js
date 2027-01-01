@@ -1,3 +1,4 @@
+import { eligibleDetailOffer } from '../offer-quality.js';
 /**
  * server/providers/html-scraper.js — Zero-API Multi-Platform Scraper
  *
@@ -1266,7 +1267,7 @@ export async function searchShopping(query, options = {}) {
 export async function getProductDetail(productId, options = {}) {
   const cleanId = String(productId || '').trim();
   const searchTitle = options.title || cleanId;
-  const stores = [];
+  let stores = [];
 
   // 1. Initial offer from the card that the user clicked
   if (options.buyUrl && options.store) {
@@ -1275,6 +1276,7 @@ export async function getProductDetail(productId, options = {}) {
 
     if (linkCheck.valid && linkCheck.cleanUrl) {
       stores.push({
+        fromCard: true,
         id: `${cleanId}-card`,
         store: linkCheck.storeName,
         platformId: linkCheck.platform?.id || null,
@@ -1286,7 +1288,7 @@ export async function getProductDetail(productId, options = {}) {
         delivery: options.delivery || 'Official retailer dispatch',
         rating: options.rating != null && Number.isFinite(Number(options.rating)) ? Number(options.rating) : null,
         reviews: options.reviews != null && Number.isFinite(Number(options.reviews)) ? Number(options.reviews) : null,
-        inStock: true
+        inStock: options.inStock !== false
       });
     }
   }
@@ -1308,11 +1310,17 @@ export async function getProductDetail(productId, options = {}) {
         'detail comparison timeout'
       ).catch(() => ({ products: [] }));
       const candidates = filterRelevantProducts(scraped?.products || [], shortQuery);
-      const seenStores = new Set(stores.map(s => String(s.store || '').toLowerCase()));
+      const seenStores = new Set();
 
       for (const item of candidates) {
+        if (!eligibleDetailOffer(searchTitle, item)) continue;
         const storeKey = String(item.store || '').toLowerCase();
         if (!storeKey || seenStores.has(storeKey)) continue;
+        const card = stores.findIndex(s => s.fromCard && s.platformId === item.platformId);
+        if (card !== -1) {
+          if (!item.buyUrl || item.buyUrl !== stores[card].buyUrl || !(item.price > 0)) continue;
+          stores.splice(card, 1);
+        }
         seenStores.add(storeKey);
         stores.push({
           id: `${cleanId}-match-${item.platformId || storeKey}`,
@@ -1334,6 +1342,7 @@ export async function getProductDetail(productId, options = {}) {
     }
   }
 
+  stores = stores.filter(s => eligibleDetailOffer(searchTitle, s));
   stores.sort((a, b) => {
     if (a.price === null && b.price === null) return 0;
     if (a.price === null) return 1;
@@ -1341,11 +1350,11 @@ export async function getProductDetail(productId, options = {}) {
     return a.price - b.price;
   });
 
-  const validPrices = stores.map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
+  const validPrices = stores.filter(s => s.inStock !== false).map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
   const fallbackOptPrice = options.price ? Number(String(options.price).replace(/[^\d.]/g, '')) : NaN;
   const lowestPrice = validPrices.length > 0
     ? Math.min(...validPrices)
-    : (Number.isFinite(fallbackOptPrice) && fallbackOptPrice > 0 ? fallbackOptPrice : null);
+    : (options.inStock !== false && Number.isFinite(fallbackOptPrice) && fallbackOptPrice > 0 ? fallbackOptPrice : null);
   const highestPrice = validPrices.length > 0 ? Math.max(...validPrices) : lowestPrice;
   const avgPrice = validPrices.length > 0
     ? Math.round(validPrices.reduce((sum, p) => sum + p, 0) / validPrices.length)
@@ -1365,10 +1374,10 @@ export async function getProductDetail(productId, options = {}) {
   if (stores.length > 0) {
     recordPrices(
       stores
-        .filter(s => s.price && Number.isFinite(s.price))
+        .filter(s => !s.fromCard && s.inStock !== false && s.price && Number.isFinite(s.price))
         .map(s => ({
           productId: cleanId,
-          name: searchTitle,
+          name: s.title || searchTitle,
           store: s.store,
           price: s.price,
           currency: 'INR'

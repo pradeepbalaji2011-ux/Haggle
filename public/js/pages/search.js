@@ -270,7 +270,7 @@ export async function renderSearchPage(container, query) {
       // Price range filter
       if (activePriceRange !== 'all') {
         filtered = filtered.filter(p => {
-          const price = Number(p.lowestPrice ?? p.price);
+          const price = Number(p.price ?? p.lowestPrice);
           if (!Number.isFinite(price) || price <= 0) return false;
           if (activePriceRange === 'under_1000') return price < 1000;
           if (activePriceRange === '1000_10000') return price >= 1000 && price <= 10000;
@@ -292,9 +292,9 @@ export async function renderSearchPage(container, query) {
 
       // Sort
       if (activeSort === 'price_asc') {
-        filtered.sort((a, b) => (Number(a.lowestPrice ?? a.price) || 0) - (Number(b.lowestPrice ?? b.price) || 0));
+        filtered.sort((a, b) => (Number(a.price ?? a.lowestPrice) || 0) - (Number(b.price ?? b.lowestPrice) || 0));
       } else if (activeSort === 'price_desc') {
-        filtered.sort((a, b) => (Number(b.lowestPrice ?? b.price) || 0) - (Number(a.lowestPrice ?? a.price) || 0));
+        filtered.sort((a, b) => (Number(b.price ?? b.lowestPrice) || 0) - (Number(a.price ?? a.lowestPrice) || 0));
       } else if (activeSort === 'rating_desc') {
         filtered.sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0));
       } else if (activeSort === 'stores_desc') {
@@ -330,7 +330,7 @@ export async function renderSearchPage(container, query) {
     function openCompareModal() {
       const items = Array.from(selectedCompare.values());
       if (items.length < 2 || !compareBackdrop) return;
-      const prices = items.map(p => Number(p.lowestPrice ?? p.price)).filter(n => Number.isFinite(n) && n > 0);
+      const prices = items.map(p => Number(p.price ?? p.lowestPrice)).filter(n => Number.isFinite(n) && n > 0);
       const minPrice = prices.length ? Math.min(...prices) : null;
 
       compareBackdrop.innerHTML = `
@@ -341,7 +341,7 @@ export async function renderSearchPage(container, query) {
           </div>
           <div class="compare-modal-grid">
             ${items.map(p => {
-              const price = Number(p.lowestPrice ?? p.price);
+              const price = Number(p.price ?? p.lowestPrice);
               const isCheapest = minPrice != null && Number.isFinite(price) && price === minPrice;
               const storesCount = p.storeCount || p.stores?.length || 1;
               return `

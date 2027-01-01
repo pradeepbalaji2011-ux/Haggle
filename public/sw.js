@@ -1,5 +1,5 @@
 /* Haggle Progressive Web App Service Worker */
-const CACHE_VERSION = 'haggle-shell-v2';
+const CACHE_VERSION = 'haggle-shell-v3';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -26,7 +26,7 @@ self.addEventListener('activate', (event) => {
     caches.keys()
       .then((keys) => Promise.all(
         keys
-          .filter((key) => key !== CACHE_VERSION)
+          .filter((key) => key.startsWith('haggle-shell-') && key !== CACHE_VERSION)
           .map((key) => caches.delete(key))
       ))
       .then(() => self.clients.claim())
@@ -56,7 +56,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res && res.status === 200 && (isHtml || res.type === 'basic')) {
+          if (res && res.status === 200 && (isCodeOrManifest || url.pathname === '/' || url.pathname === '/index.html') && !url.searchParams.has('token')) {
             const copy = res.clone();
             caches.open(CACHE_VERSION).then((cache) => cache.put(req, copy)).catch(() => {});
           }
@@ -64,13 +64,14 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() => caches.match(req).then((cached) => {
           if (cached) return cached;
-          return isHtml ? (caches.match('/index.html') || caches.match('/')) : Response.error();
+          return isHtml ? caches.match('/index.html').then(shell => shell || caches.match('/')) : Response.error();
         }))
     );
     return;
   }
 
   // Static media assets (images, icons, fonts): stale-while-revalidate
+  if (!['image', 'font'].includes(req.destination)) return;
   event.respondWith(
     caches.match(req).then((cached) => {
       const networkFetch = fetch(req)

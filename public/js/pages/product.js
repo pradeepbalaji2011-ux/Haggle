@@ -40,6 +40,9 @@ let inlineChartInstance = null;
 let modalChartInstance = null;
 let activePhKeyDown = null;
 let activeProductRenderSeq = 0;
+export function cancelProductRender() {
+  activeProductRenderSeq++;
+}
 
 // SVG Icons (currentColor, aria-hidden="true" for accessible themes)
 const ICONS = {
@@ -176,7 +179,8 @@ function buildSeedProductData(productId, queryParams = {}) {
       price,
       currency: 'INR',
       buyUrl,
-      delivery: 'Official retailer dispatch',
+      delivery: 'Check at store',
+      fromCard: true,
       rating,
       reviews: reviewsCount,
       inStock: true
@@ -218,7 +222,7 @@ export async function renderProductPage(container, productId, queryParams = {}) 
         effectiveParams = {
           ...effectiveParams,
           title: effectiveParams.title || ssrProd.name || ssrProd.title || '',
-          price: effectiveParams.price || (ssrProd.price ?? ssrProd.lowestPrice ?? ''),
+          price: effectiveParams.price || (ssrProd.price ?? ''),
           store: effectiveParams.store || ssrProd.store || '',
           brand: effectiveParams.brand || (ssrProd.brand && ssrProd.brand !== 'Other / Unknown' ? ssrProd.brand : ''),
           image: effectiveParams.image || ssrProd.image || '',
@@ -233,6 +237,10 @@ export async function renderProductPage(container, productId, queryParams = {}) 
   const seedData = buildSeedProductData(productId, queryParams);
 
   if (initialProduct && seedData) {
+    for (const store of seedData.stores) store.lastUpdatedAt = initialProduct.lastUpdatedAt;
+    if (initialProduct.inStock === false) {
+      for (const store of seedData.stores) store.inStock = false;
+    }
     seedData.specs = initialProduct.specs || [];
     seedData.categoryLabel = initialProduct.seo?.category;
     seedData.description = initialProduct.description || '';
@@ -323,12 +331,12 @@ async function renderProductContent(container, data, productId, opts = {}) {
   const inStockCount = stores.filter(s => s.inStock !== false).length;
   const outOfStockCount = Math.max(0, stores.length - inStockCount);
 
-  const validPrices = stores.map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
-  const lowestPrice = validPrices.length > 0 ? Math.min(...validPrices) : (data.lowestPrice ?? null);
-  const highestPrice = validPrices.length > 0 ? Math.max(...validPrices) : (data.highestPrice ?? lowestPrice);
+  const validPrices = stores.filter(s => s.inStock !== false).map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
+  const lowestPrice = validPrices.length > 0 ? Math.min(...validPrices) : null;
+  const highestPrice = validPrices.length > 0 ? Math.max(...validPrices) : null;
   const avgPrice = validPrices.length > 0
     ? Math.round(validPrices.reduce((a, b) => a + b, 0) / validPrices.length)
-    : (data.avgPrice ?? lowestPrice);
+    : null;
   const maxSavings = (lowestPrice != null && highestPrice != null && highestPrice > lowestPrice)
     ? (highestPrice - lowestPrice)
     : 0;
@@ -360,7 +368,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
   if (seq !== activeProductRenderSeq) return;
   const existingAlert = alertsList.find(a => String(a.productId || a.id) === String(productId));
 
-  const lowestStoreObj = stores.find(s => Number(s.price) === Number(lowestPrice)) || stores[0] || null;
+  const lowestStoreObj = lowestPrice == null ? null : stores.find(s => s.inStock !== false && Number(s.price) === lowestPrice);
   const lowestStoreBuyUrl = lowestStoreObj ? resolveStoreBuyUrl(lowestStoreObj, title) : '';
 
   // Real verdict & transparent Deal Score breakup (strictly observed data)
@@ -427,7 +435,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
       ? `${shortTitle} — ${formatPrice(lowestPrice)} | Haggle`
       : `${shortTitle} — Compare Prices | Haggle`;
     const seoDesc = lowestPrice != null
-      ? `Compare ${title}${cleanBrand ? ` by ${cleanBrand}` : ''} live prices starting at ${formatPrice(lowestPrice)} across ${stores.length || 1} verified Indian store${stores.length === 1 ? '' : 's'}. Track price history & set drop alerts on Haggle.`
+      ? `Compare ${title}${cleanBrand ? ` by ${cleanBrand}` : ''} prices starting at ${formatPrice(lowestPrice)} across ${stores.length || 1} verified Indian store${stores.length === 1 ? '' : 's'}. Track price history & set drop alerts on Haggle.`
       : `Compare live offers, specs, and observed price history for ${title} across top Indian stores on Haggle.`;
     const storeNames = [...new Set(stores.map(s => s?.store).filter(Boolean))];
     const stopWords = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'your', 'pack', 'pcs', 'set', 'new', 'best', 'only', 'all']);
@@ -447,7 +455,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
       'Haggle'
     ].filter(Boolean))].slice(0, 24).join(', ');
     const imageAlt = `${title}${lowestPrice != null ? ` — ${formatPrice(lowestPrice)} on ${primaryStoreName}` : ''}`.slice(0, 125);
-    const anyInStock = stores.length === 0 || stores.some(s => s.inStock !== false);
+    const anyInStock = stores.some(s => s.inStock !== false);
 
     document.title = seoTitle;
 
@@ -493,8 +501,9 @@ async function renderProductContent(container, data, productId, opts = {}) {
       upsertMeta('name', 'twitter:label2', 'Store');
       upsertMeta('name', 'twitter:data2', primaryStoreName);
     }
+    for (const [key, value] of Object.entries(productAttributes(data))) upsertMeta('property', 'product:' + key, value);
     if (cleanBrand) upsertMeta('property', 'product:brand', cleanBrand);
-    upsertMeta('property', 'product:availability', anyInStock ? 'in stock' : 'out of stock');
+    if (stores.length) upsertMeta('property', 'product:availability', anyInStock ? 'in stock' : 'out of stock');
     upsertMeta('property', 'product:condition', 'new');
     upsertMeta('property', 'product:retailer_item_id', String(productId));
     if (categoryLabel) upsertMeta('property', 'product:category', categoryLabel);
@@ -508,7 +517,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
     if (existingLd) existingLd.remove();
     if (title && (lowestPrice != null || stores.length > 0)) {
       const priceValidUntil = data.priceValidUntil;
-      const pricedStores = stores.filter(s => Number.isFinite(Number(s.price)) && Number(s.price) > 0);
+      const pricedStores = stores.filter(s => s.inStock !== false && Number.isFinite(Number(s.price)) && Number(s.price) > 0);
       const offersList = pricedStores.map(s => ({
         '@type': 'Offer',
         priceCurrency: 'INR',
@@ -628,8 +637,11 @@ async function renderProductContent(container, data, productId, opts = {}) {
     const trackedBuyUrl = buildAffiliateGoUrl(buyUrl, store?.platformId || '') || buyUrl;
     const isOutOfStock = store.inStock === false;
     const hasPrice = store.price != null && Number.isFinite(Number(store.price)) && Number(store.price) > 0;
-    const actionLabel = hasPrice ? `Buy at ${escapeHtml(store.store)}` : `Check ${escapeHtml(store.store)}`;
+    const actionLabel = hasPrice && !isOutOfStock && store.buyUrl ? `Buy at ${escapeHtml(store.store)}` : `Check ${escapeHtml(store.store)}`;
 
+    const observed = store.lastUpdatedAt && Number.isFinite(Date.parse(store.lastUpdatedAt))
+      ? new Date(store.lastUpdatedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
+      : '';
     const cheaperNote = store.pctCheaperVsHighest > 0
       ? `<span class="pdp-cheaper-note">${store.pctCheaperVsHighest}% cheaper</span>`
       : '';
@@ -653,6 +665,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
         <td class="price-col">
           <div class="pdp-price-cell">
             <span class="store-price-val ${isLowest ? 'is-best' : ''}">${hasPrice ? formatPrice(store.price) : 'Check price'}</span>
+            ${observed ? `<small>Recorded ${escapeHtml(observed)}</small>` : ''}
             ${cheaperNote}
           </div>
         </td>
@@ -674,7 +687,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
         <div class="pdp-section-head">
           <div>
             <h2 class="pdp-section-title">Check availability on other stores</h2>
-            <p class="pdp-section-sub">${top12MatchedCount} of ${totalPlatforms} relevant ${escapeHtml(resolvedCategoryLabel.toLowerCase())} stores matched live · showing only stores that sell this category</p>
+            <p class="pdp-section-sub">${top12MatchedCount} of ${totalPlatforms} relevant ${escapeHtml(resolvedCategoryLabel.toLowerCase())} stores matched · showing only stores that sell this category</p>
           </div>
         </div>
         <div class="top12-coverage-grid">
@@ -967,7 +980,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
             <div class="v4-pd-actions">
               ${lowestStoreObj ? `
               <a id="v4BuyNowBtn" class="v4-buy-btn" href="${escapeHtml(buildAffiliateGoUrl(lowestStoreBuyUrl, lowestStoreObj.platformId || '') || lowestStoreBuyUrl)}" target="_blank" rel="noopener sponsored">
-                <span>Buy on ${escapeHtml(lowestStoreObj.store)}</span>
+                <span>${lowestStoreObj.buyUrl ? 'Buy on' : 'Check'} ${escapeHtml(lowestStoreObj.store)}</span>
                 <span aria-hidden="true">↗</span>
               </a>` : ''}
               <button type="button" id="v4WishBtn" class="v4-ghost-btn ${isSavedInWishlist ? 'active' : ''}">
@@ -995,6 +1008,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
                 <p id="pdpHydrateStatus" class="pdp-section-sub ${hydrating ? 'is-hydrating' : ''}">${
                   hydrating
                     ? 'Checking live prices across top Indian stores…'
+                    : data.stale ? 'Showing saved prices while stores refresh. Confirm the price at checkout.'
                     : `${top12MatchedCount} top Indian stores matched · one best offer per store`
                 }</p>
               </div>
@@ -1031,7 +1045,8 @@ async function renderProductContent(container, data, productId, opts = {}) {
                 ? data.priceHistory.allPoints
                 : (Array.isArray(data.priceHistory) ? data.priceHistory : []);
               const histVals = rawPts.map(p => Number(p?.price)).filter(n => Number.isFinite(n) && n > 0);
-              const allObs = histVals.length > 0 ? histVals : validPrices;
+              if (!histVals.length) return '<p class="pdp-section-sub">No price history recorded yet.</p>';
+              const allObs = histVals;
               const hLow = allObs.length > 0 ? Math.min(...allObs) : lowestPrice;
               const hHigh = allObs.length > 0 ? Math.max(...allObs) : highestPrice;
               const hAvg = allObs.length > 0 ? Math.round(allObs.reduce((a, b) => a + b, 0) / allObs.length) : avgPrice;

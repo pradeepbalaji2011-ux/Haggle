@@ -543,20 +543,20 @@ export function buildProductSeoBundle(product, origin = 'http://localhost:3000',
     : [{
         store: storeName,
         platformId,
-        price: product.price ?? product.lowestPrice,
+        price: product.price,
         buyUrl: product.buyUrl,
-        inStock: product.inStock !== false,
+        inStock: product.inStock !== false && !product.outOfStock,
         delivery: product.delivery
       }];
 
-  const pricedStores = rawStores.filter(s => Number.isFinite(Number(s?.price)) && Number(s.price) > 0);
+  const pricedStores = rawStores.filter(s => s?.inStock !== false && !s?.outOfStock && Number.isFinite(Number(s?.price)) && Number(s.price) > 0);
   const prices = pricedStores.map(s => Number(s.price));
   const lowestPrice = prices.length > 0
     ? Math.min(...prices)
-    : (Number(product.lowestPrice ?? product.price) > 0 ? Number(product.lowestPrice ?? product.price) : null);
+    : null;
   const highestPrice = prices.length > 0
     ? Math.max(...prices)
-    : (Number(product.highestPrice) > 0 ? Number(product.highestPrice) : lowestPrice);
+    : null;
   const lowestStore = pricedStores.find(s => Number(s.price) === lowestPrice) || rawStores[0] || {};
   const lowestStoreName = String(lowestStore.store || storeName).trim();
 
@@ -581,7 +581,7 @@ export function buildProductSeoBundle(product, origin = 'http://localhost:3000',
     ? `Compare ${title} prices on Zepto, Blinkit and Swiggy Instamart. Check offers and delivery for your pincode on Haggle.`
     : lowestPrice
     ? truncateClean(
-        `Compare ${title}${brand ? ` by ${brand}` : ''} live prices starting at ${formatInrSimple(lowestPrice)} on ${lowestStoreName}. Check price history, specs, and set drop alerts on Haggle.`,
+        `Compare ${title}${brand ? ` by ${brand}` : ''} prices starting at ${formatInrSimple(lowestPrice)} on ${lowestStoreName}. Check price history, specs, and set drop alerts on Haggle.`,
         160
       )
     : truncateClean(
@@ -590,7 +590,7 @@ export function buildProductSeoBundle(product, origin = 'http://localhost:3000',
       );
 
   const keywords = buildProductKeywords({ ...product, store: lowestStoreName, brand, categoryLabel: category }, rawStores);
-  const inStock = rawStores.some(s => s?.inStock !== false);
+  const inStock = rawStores.some(s => s?.inStock !== false && !s?.outOfStock);
   const priceValidUntil = product.priceValidUntil;
 
   const offersList = pricedStores.map(s => ({
@@ -684,7 +684,7 @@ export function buildProductSeoBundle(product, origin = 'http://localhost:3000',
     item: canonicalUrl
   });
 
-  const faqs = product.grocery ? [] : buildServerProductFaqs(product, rawStores, lowestPrice, highestPrice, lowestStoreName);
+  const faqs = product.grocery ? [] : buildServerProductFaqs(product, pricedStores, lowestPrice, highestPrice, lowestStoreName);
   const graph = [
     productNode,
     {

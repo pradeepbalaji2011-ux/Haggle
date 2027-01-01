@@ -278,7 +278,7 @@ export async function renderPlatformPage(container, platformId, query = '') {
 
       if (activePrice !== 'all') {
         filtered = filtered.filter(p => {
-          const price = Number(p.lowestPrice ?? p.price);
+          const price = Number(p.price ?? p.lowestPrice);
           const hasPrice = Number.isFinite(price) && price > 0;
           if (activePrice === 'priced_only') return hasPrice;
           if (!hasPrice) return false;
@@ -292,16 +292,16 @@ export async function renderPlatformPage(container, platformId, query = '') {
 
       if (activeSort === 'price_asc') {
         filtered.sort((a, b) => {
-          const ap = Number(a.lowestPrice ?? a.price);
-          const bp = Number(b.lowestPrice ?? b.price);
+          const ap = Number(a.price ?? a.lowestPrice);
+          const bp = Number(b.price ?? b.lowestPrice);
           const av = Number.isFinite(ap) && ap > 0 ? ap : Number.POSITIVE_INFINITY;
           const bv = Number.isFinite(bp) && bp > 0 ? bp : Number.POSITIVE_INFINITY;
           return av - bv;
         });
       } else if (activeSort === 'price_desc') {
         filtered.sort((a, b) => {
-          const ap = Number(a.lowestPrice ?? a.price);
-          const bp = Number(b.lowestPrice ?? b.price);
+          const ap = Number(a.price ?? a.lowestPrice);
+          const bp = Number(b.price ?? b.lowestPrice);
           const av = Number.isFinite(ap) && ap > 0 ? ap : -1;
           const bv = Number.isFinite(bp) && bp > 0 ? bp : -1;
           return bv - av;

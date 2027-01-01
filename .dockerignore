@@ -6,7 +6,8 @@ node_modules
 !.env.example
 .playwright-cli
 .aistudio
-data
+data/*
+!data/catalog.seed.json
 tests
 cloudflare
 functions
