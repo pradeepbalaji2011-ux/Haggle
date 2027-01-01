@@ -28,6 +28,7 @@ import {
 } from '../catalog.js';
 import { buildRefreshQueue, runScheduledRefresh, getRefreshStatus } from '../refresh-queue.js';
 import { TOP_PLATFORMS, TOTAL_PLATFORMS } from '../platforms.js';
+import { buildPredictiveSuggestions } from '../suggest.js';
 
 const router = Router();
 
@@ -45,6 +46,14 @@ const detailRateLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many product requests. Please wait a moment and try again.' }
+});
+
+const suggestRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many suggestion requests. Please wait a moment.' }
 });
 
 const ingestRateLimiter = rateLimit({
@@ -183,6 +192,28 @@ router.get(['/featured', '/api/featured'], async (req, res) => {
   } catch (err) {
     console.error('Featured products error:', err.message);
     res.status(500).json({ error: 'Could not load featured products' });
+  }
+});
+
+/**
+ * GET /api/products/suggest?q=<query>
+ * Zero-API-cost predictive search suggestions across real catalog products,
+ * Indian stores, valid brands, categories, and popular text queries.
+ */
+router.get('/suggest', suggestRateLimiter, (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim().slice(0, 100);
+    const catalog = exportCatalogEntries();
+    const payload = buildPredictiveSuggestions(q, catalog, {
+      platforms: TOP_PLATFORMS,
+      maxProducts: 5,
+      maxQueries: 4
+    });
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
+    res.json(payload);
+  } catch (err) {
+    console.error('[suggest] Failed to build suggestions:', err?.message || err);
+    res.status(500).json({ query: '', suggestions: [], brands: [], categories: [], stores: [], products: [] });
   }
 });
 

@@ -15,7 +15,7 @@ import contactRouter from './routes/contact.js';
 import groceryRouter from './routes/grocery.js';
 import { getFeaturedProducts, getCrossStoreDealsPayload } from './featured.js';
 import { getScrapersHealth } from './providers/html-scraper.js';
-import { getHybridProviderStatus, searchPlatformProducts, hasSerpApiKey, SERP_FIRST_PLATFORMS } from './providers/hybrid.js';
+import { getHybridProviderStatus, searchPlatformProducts, hasSerpApiKey, hasSerperApiKey, SERP_FIRST_PLATFORMS } from './providers/hybrid.js';
 import { TOP_PLATFORMS } from './platforms.js';
 import { ensureDataDirectory, hydrateUsersFromRemote, getUsersPersistenceStatus, flushUsersRemotePush } from './users.js';
 import { startTrendingUpdater } from './chatbot/trending-updater.js';
@@ -479,7 +479,9 @@ function scheduleCatalogWarmup() {
   const timer = setTimeout(async () => {
     try {
       const stats = getCatalogStats();
-      const canUseSerp = hasSerpApiKey() && !getHybridProviderStatus().serpApiCooldownActive;
+      const hybridStatus = getHybridProviderStatus();
+      const canUseSerp = (hasSerperApiKey() && !hybridStatus.serperCooldownActive)
+        || (hasSerpApiKey() && !hybridStatus.serpApiCooldownActive);
       const missing = LIVE_WARMUP_PLATFORMS
         .filter(id => !(stats.byPlatform?.[id] > 0))
         .filter(id => !SERP_FIRST_PLATFORMS.has(id) || canUseSerp)

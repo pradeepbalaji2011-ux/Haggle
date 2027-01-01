@@ -57,6 +57,22 @@ services:
         sync: false
       - key: OLLAMA_MODEL
         sync: false
+      - key: SERPER_API_KEY
+        sync: false
+      - key: SERPER_CACHE_TTL_MS
+        value: "43200000"
+      - key: ZENROWS_API_KEY
+        sync: false
+      - key: ZENROWS_PREMIUM_PROXY
+        value: "false"
+      - key: FLIPKART_AFFILIATE_ID
+        sync: false
+      - key: FLIPKART_AFFILIATE_TOKEN
+        sync: false
+      - key: AMAZON_CREATORS_CREDENTIAL_ID
+        sync: false
+      - key: AMAZON_CREATORS_CREDENTIAL_SECRET
+        sync: false
       - key: SERPAPI_KEY
         sync: false
       - key: HYBRID_SKIP_SCRAPE_WHEN_SERP_OK

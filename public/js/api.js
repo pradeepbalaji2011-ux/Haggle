@@ -128,6 +128,19 @@ export async function fetchPlatformProducts(platformId, query = '') {
 }
 
 /**
+ * Fetch zero-credit predictive search suggestions (products, stores, brands, categories, queries)
+ */
+export async function fetchSearchSuggestions(query = '', { signal } = {}) {
+  const cleanQ = String(query || '').trim().slice(0, 100);
+  const qs = cleanQ ? `?q=${encodeURIComponent(cleanQ)}` : '';
+  return request(`/api/products/suggest${qs}`, {
+    timeoutMs: 6000,
+    retries: 0,
+    signal
+  });
+}
+
+/**
  * Fetch unique, category-diverse featured products for home page rotation.
  * Always bypasses stale browser cache so every load/shuffle returns fresh items.
  */

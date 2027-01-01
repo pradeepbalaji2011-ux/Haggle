@@ -48,10 +48,10 @@ test('Affiliate: attaches direct tags across platforms, rejects invalid tags, an
 
     // Safe non-secret status never leaks raw tag values
     const status = getAffiliateStatus();
-    assert.equal(status.totalPlatforms, 12);
+    assert.equal(status.totalPlatforms, 19);
     assert.equal(status.cuelinksConfigured, true);
     assert.equal(status.directCount, 2);
-    assert.equal(status.configuredCount, 12);
+    assert.equal(status.configuredCount, 19);
     const serialized = JSON.stringify(status);
     assert.equal(serialized.includes('haggle-21'), false);
     assert.equal(serialized.includes('998877'), false);

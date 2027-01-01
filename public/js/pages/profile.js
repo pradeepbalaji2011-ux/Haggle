@@ -1,34 +1,31 @@
 /**
- * public/js/pages/profile.js — Customer Profile & Wishlist Page (#/profile)
+ * public/js/pages/profile.js — Sign-In & Account Details Page (#/profile, #/login)
  *
- * Implements:
- * 1. Single source of truth: Always queries /api/me.
- * 2. If logged out: Clean Google-only Sign-In / Sign-Up card powered by Google Identity Services (GIS).
- * 3. If logged in: Shows user details (avatar, name, email), editable display name, logout button,
- *    saved wishlist, and active price alerts.
+ * Dedicated exclusively to authentication and user account details:
+ * 1. Always syncs current session via /api/me.
+ * 2. Logged out: Google Sign-In card with separate links to Wishlist & Alerts.
+ * 3. Logged in: Avatar, name, email, member date, display name editor,
+ *    password / Google-managed status, security note, sign out, and compact
+ *    count-only links to the separate #/wishlist and #/alerts pages.
  */
 
 import { AuthState } from '../auth.js';
 import {
   fetchGoogleAuthConfig,
   loginWithGoogle,
-  updateProfile,
-  buildAffiliateGoUrl
+  updateProfile
 } from '../api.js';
 import { Wishlist } from '../wishlist.js';
 import { PriceAlerts } from '../alerts.js';
-import { escapeHtml, formatPrice } from '../product-card.js?v=2';
-import { proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from '../img.js';
+import { escapeHtml } from '../product-card.js?v=2';
 
 const PROFILE_ICONS = {
   heart: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>',
   bell: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
   eye: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>',
   eyeOff: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>',
-  lock: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
   key: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>',
   shield: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
-  check: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
   googleG: '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>'
 };
 
@@ -79,88 +76,14 @@ export async function renderProfilePage(container) {
     </div>
   `;
 
-  // Always check current session with /api/me
   const user = await AuthState.syncCurrentUser();
-
   if (!user) {
     renderAuthForm(container);
   } else {
-    await renderLoggedInProfile(container, user);
+    await renderLoggedInAccount(container, user);
   }
 }
 
-/**
- * Renders the Saved Wishlist & Active Price Alerts page for both guests and logged-in users.
- * Never forces Sign In when clicking Wishlist or Alerts.
- */
-export async function renderWishlistPage(container, focusSection = 'wishlist') {
-  if (!container) return;
-
-  container.innerHTML = `
-    <div class="profile-page-loading">
-      <div class="spinner"></div>
-      <p>Loading your saved wishlist &amp; alerts...</p>
-    </div>
-  `;
-
-  const user = await AuthState.syncCurrentUser();
-  if (user) {
-    await renderLoggedInProfile(container, user);
-    if (focusSection === 'alerts') {
-      setTimeout(() => {
-        container.querySelector('.profile-alerts-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 60);
-    }
-    return;
-  }
-
-  const wishlist = await Wishlist.getItems();
-  const alerts = await PriceAlerts.getAlerts();
-
-  container.innerHTML = `
-    <div class="profile-page-container">
-      <div class="wishlist-guest-banner">
-        <div>
-          <h2 class="inline-heading">${focusSection === 'alerts' ? `${PROFILE_ICONS.bell}<span>Price Drop Alerts</span>` : `${PROFILE_ICONS.heart}<span>Your Saved Wishlist</span>`}</h2>
-          <p>Saved locally on this device. Sign in anytime to sync your wishlist &amp; email alerts across devices.</p>
-        </div>
-        <a href="#/profile" class="header-login-btn" style="text-decoration:none;">Sign In to Sync →</a>
-      </div>
-
-      <div class="profile-wishlist-panel" style="margin-bottom:24px;">
-        <div class="panel-header-row">
-          <h2>Saved Wishlist</h2>
-          <span class="wishlist-count-tag">${wishlist.length} items</span>
-        </div>
-        <div class="wishlist-cards-list">
-          ${buildWishlistMarkup(wishlist)}
-        </div>
-      </div>
-
-      <div class="profile-alerts-panel">
-        <div class="panel-header-row">
-          <h2>Active Price Alerts</h2>
-          <span class="alerts-count-tag">${alerts.length} active</span>
-        </div>
-        <div class="alerts-cards-list">
-          ${buildAlertsMarkup(alerts)}
-        </div>
-      </div>
-    </div>
-  `;
-
-  wireWishlistAndAlertsActions(container, () => renderWishlistPage(container, focusSection));
-
-  if (focusSection === 'alerts') {
-    setTimeout(() => {
-      container.querySelector('.profile-alerts-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 60);
-  }
-}
-
-/**
- * Renders the Google-only Sign-In / Sign-Up card when logged out
- */
 function renderAuthForm(container) {
   container.innerHTML = `
     <div class="auth-card-wrapper google-auth-wrapper">
@@ -170,7 +93,7 @@ function renderAuthForm(container) {
             <img src="/images/haggle-icon.png?v=2" alt="Haggle" width="44" height="44" class="google-auth-logo" />
             <div class="google-auth-heading-group">
               <h1 id="authHeading">Sign in to Haggle</h1>
-              <p id="authSubtitle">Continue with your Google account to sign in or create your account in one click.</p>
+              <p id="authSubtitle">Continue with your Google account to manage your profile and sync saved items across devices.</p>
             </div>
           </div>
 
@@ -181,11 +104,11 @@ function renderAuthForm(container) {
             </li>
             <li>
               <span class="google-benefit-icon" aria-hidden="true">${PROFILE_ICONS.bell}</span>
-              <span>Track target prices and get instant drop alerts</span>
+              <span>Get instant email alerts when target prices drop</span>
             </li>
             <li>
               <span class="google-benefit-icon" aria-hidden="true">${PROFILE_ICONS.shield}</span>
-              <span>No passwords to forget — existing wishlists carry over by email</span>
+              <span>No passwords to forget — simple one-click sign-in</span>
             </li>
           </ul>
 
@@ -214,8 +137,10 @@ function renderAuthForm(container) {
             We only receive your name, email address, and profile picture from Google. We never post or read your Gmail.
           </p>
 
-          <div class="google-auth-guest-row">
-            <a href="#/wishlist" class="google-guest-link">View saved Wishlist &amp; Alerts without signing in &rarr;</a>
+          <div class="google-auth-guest-row hg-guest-split-links">
+            <a href="#/wishlist" class="google-guest-link">Wishlist →</a>
+            <span aria-hidden="true">·</span>
+            <a href="#/alerts" class="google-guest-link">Price Alerts →</a>
           </div>
         </div>
       </div>
@@ -282,7 +207,7 @@ function renderAuthForm(container) {
       ]);
       const syncedUser = await AuthState.syncCurrentUser();
       if (syncedUser) {
-        await renderLoggedInProfile(container, syncedUser);
+        await renderLoggedInAccount(container, syncedUser);
       } else {
         renderAuthForm(container);
       }
@@ -350,237 +275,52 @@ function showAlert(box, msg) {
   box.style.display = 'block';
 }
 
-function safeExternalUrl(url) {
-  if (typeof url !== 'string') return '';
-  const trimmed = url.trim();
-  if (!trimmed) return '';
-  try {
-    const parsed = new URL(trimmed);
-    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') ? parsed.toString() : '';
-  } catch {
-    return '';
-  }
-}
-
-function buildWishlistMarkup(wishlist) {
-  if (!wishlist || wishlist.length === 0) {
-    return `
-      <div class="wishlist-empty-box">
-        <span class="empty-icon" aria-hidden="true">${PROFILE_ICONS.heart}</span>
-        <h3>Your wishlist is empty</h3>
-        <p>Save items by clicking the heart button on any product page, and track price changes here.</p>
-        <a href="#/" class="browse-link">Find Best Prices →</a>
-      </div>
-    `;
-  }
-
-  return wishlist.map(item => {
-    const prodId = item.id || item.productId;
-    const detailUrl = `#/product/${encodeURIComponent(prodId)}?title=${encodeURIComponent(item.name || '')}&price=${encodeURIComponent(item.price || '')}&store=${encodeURIComponent(item.store || '')}&image=${encodeURIComponent(item.image || '')}`;
-
-    const currentP = Number(item.price);
-    const addedP = Number(item.addedPrice ?? item.price);
-    let priceDiffHtml = '';
-
-    if (Number.isFinite(currentP) && Number.isFinite(addedP) && addedP > 0) {
-      if (currentP < addedP) {
-        const drop = addedP - currentP;
-        priceDiffHtml = `
-          <div class="wishlist-diff-row">
-            <span class="price-drop-badge">Dropped ${formatPrice(drop)}</span>
-            <span class="price-added-note">Added at ${formatPrice(addedP)}</span>
-          </div>
-        `;
-      } else if (currentP > addedP) {
-        priceDiffHtml = `
-          <div class="wishlist-diff-row">
-            <span class="price-added-note">Added at ${formatPrice(addedP)}</span>
-          </div>
-        `;
-      } else {
-        priceDiffHtml = `
-          <div class="wishlist-diff-row">
-            <span class="price-added-note">Unchanged since added</span>
-          </div>
-        `;
-      }
-    }
-
-    const safeBuyUrl = safeExternalUrl(item.buyUrl);
-    const trackedBuyUrl = safeBuyUrl ? (buildAffiliateGoUrl(safeBuyUrl, item.platformId || '') || safeBuyUrl) : '';
-    const buyBtn = trackedBuyUrl
-      ? `<a href="${escapeHtml(trackedBuyUrl)}" target="_blank" rel="noopener sponsored" class="wishlist-buy-link">
-           <span>Buy at ${escapeHtml(item.store || 'Retailer')}</span>
-           <span aria-hidden="true">↗</span>
-         </a>`
-      : `<a href="${detailUrl}" class="wishlist-buy-link"><span>Compare Stores</span><span aria-hidden="true">↗</span></a>`;
-
-    const cleanName = decodeEntities(item.name || 'Product');
-    const imgUrl = isValidProductImageUrl(item.image) ? proxyImg(item.image) : '';
-    return `
-      <div class="wishlist-item-card" data-item-id="${escapeHtml(prodId)}">
-        <a href="${detailUrl}" class="wishlist-thumb-link">
-          ${imgUrl
-            ? `<img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(cleanName)}" class="wishlist-item-img" ${IMG_PERF_ATTRS} width="100" height="100" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />`
-            : PRODUCT_NO_IMG_HTML}
-        </a>
-        <div class="wishlist-item-info">
-          <span class="wishlist-store-badge">${escapeHtml(item.store || 'Verified Store')}</span>
-          <a href="${detailUrl}" class="wishlist-item-title-link">
-            <h4 class="wishlist-item-name" title="${escapeHtml(cleanName)}">${escapeHtml(cleanName)}</h4>
-          </a>
-          <div class="wishlist-price-block">
-            <span class="wishlist-current-price">${formatPrice(item.price)}</span>
-            ${priceDiffHtml}
-          </div>
-        </div>
-        <div class="wishlist-item-actions">
-          ${buyBtn}
-          <button type="button" class="remove-wishlist-btn" data-id="${escapeHtml(prodId)}" aria-label="Remove ${escapeHtml(item.name)} from wishlist">
-            Remove
-          </button>
-        </div>
-      </div>
-    `;
-  }).join('');
-}
-
-function buildAlertsMarkup(alerts) {
-  if (!alerts || alerts.length === 0) {
-    return `
-      <div class="alerts-empty-box">
-        <span class="empty-icon" aria-hidden="true">${PROFILE_ICONS.bell}</span>
-        <h4>No active price alerts</h4>
-        <p>Set a target price on any product page, and we will monitor it 24/7 across Indian stores.</p>
-      </div>
-    `;
-  }
-
-  return alerts.map(a => {
-    const prodId = a.productId || a.id;
-    const targetP = Number(a.targetPrice);
-    const currentP = Number(a.currentPrice);
-    const isReached = currentP && targetP && currentP <= targetP;
-
-    return `
-      <div class="alert-item-card" data-alert-id="${escapeHtml(prodId)}">
-        <div class="alert-item-info">
-          <div class="alert-meta-top">
-            <span class="alert-store-pill">${escapeHtml(a.store || 'Retailer')}</span>
-            ${a.alertMode === 'percent' && a.dropPercent ? `<span class="alert-drop-pill">−${escapeHtml(String(a.dropPercent))}% drop</span>` : ''}
-            <span class="alert-status-pill ${isReached ? 'reached' : 'tracking'}">
-              ${isReached ? 'Target reached' : 'Tracking'}
-            </span>
-          </div>
-          <h4 class="alert-product-title" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</h4>
-          <div class="alert-prices-row">
-            <span class="alert-target-label">Target: <strong>${formatPrice(targetP)}</strong></span>
-            ${currentP ? `<span class="alert-curr-label">Current: ${formatPrice(currentP)}</span>` : ''}
-          </div>
-        </div>
-        <div class="alert-item-actions">
-          ${safeExternalUrl(a.buyUrl) ? `<a href="${escapeHtml(buildAffiliateGoUrl(safeExternalUrl(a.buyUrl), a.platformId || '') || safeExternalUrl(a.buyUrl))}" target="_blank" rel="noopener sponsored" class="alert-buy-btn">Buy at Store ↗</a>` : ''}
-          <button type="button" class="remove-alert-btn" data-id="${escapeHtml(prodId)}">Remove Alert</button>
-        </div>
-      </div>
-    `;
-  }).join('');
-}
-
-function wireWishlistAndAlertsActions(container, reloadFn) {
-  container.querySelectorAll('.remove-wishlist-btn').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const pid = btn.getAttribute('data-id');
-      if (pid) {
-        await Wishlist.remove(pid);
-        await reloadFn();
-      }
-    });
-  });
-
-  container.querySelectorAll('.remove-alert-btn').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const pid = btn.getAttribute('data-id');
-      if (pid) {
-        await PriceAlerts.removeAlert(pid);
-        await reloadFn();
-      }
-    });
-  });
-}
-
 /**
- * Renders the full Profile Page for authenticated users
+ * Renders the Account Details ONLY view for authenticated users
+ * (no wishlist items or alert cards embedded here).
  */
-async function renderLoggedInProfile(container, user) {
+async function renderLoggedInAccount(container, user) {
   const memberSince = user.createdAt
-    ? new Date(user.createdAt).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
+    ? new Date(user.createdAt).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })
     : 'Member';
 
   const initial = ((user.name || user.email || 'U')[0] || 'U').toUpperCase();
   const isGoogleUser = user.authProvider === 'google';
   const avatarUrl = safeAvatarUrl(user.avatarUrl);
 
-  // Load user wishlist and active alerts
-  const wishlist = await Wishlist.getItems();
-  const alerts = await PriceAlerts.getAlerts();
-
-  const wishlistHtml = buildWishlistMarkup(wishlist);
-  const alertsHtml = buildAlertsMarkup(alerts);
+  const [wishItems, alertItems] = await Promise.all([
+    Wishlist.getItems().catch(() => []),
+    PriceAlerts.getAlerts().catch(() => [])
+  ]);
+  const wishCount = Array.isArray(wishItems) ? wishItems.length : 0;
+  const alertCount = Array.isArray(alertItems) ? alertItems.length : 0;
 
   container.innerHTML = `
-    <div class="profile-page-container">
-      <!-- Profile Header Banner -->
-      <div class="profile-header-card">
+    <div class="hg-dedicated-page hg-account-only-page">
+      <section class="profile-header-card hg-account-header" aria-label="Account summary">
         <div class="profile-avatar-area">
           <div class="profile-avatar-large" id="profileAvatarLarge">${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(user.name || 'Account avatar')}" class="auth-avatar-img" referrerpolicy="no-referrer" />` : escapeHtml(initial)}</div>
           <div class="profile-user-copy">
             <div class="profile-name-row">
               <h1 id="userHeadingName">${escapeHtml(user.name || 'Shopper')}</h1>
-              ${isGoogleUser
-                ? `<span class="google-provider-badge">${PROFILE_ICONS.googleG}<span>Google Account</span></span>`
-                : `<span class="verified-pill">✓ Verified Account</span>`}
             </div>
             <p class="profile-email-text">${escapeHtml(user.email)}</p>
-            <span class="profile-meta-text">Member since ${escapeHtml(memberSince)}</span>
+            <p class="hg-account-meta-line">
+              <span>${isGoogleUser ? 'Google Account' : 'Verified Account'}</span>
+              <span aria-hidden="true">·</span>
+              <span>Member since ${escapeHtml(memberSince)}</span>
+            </p>
           </div>
         </div>
         <div class="profile-header-actions">
           <button type="button" id="profileLogoutBtn" class="logout-btn">Sign Out</button>
         </div>
-      </div>
+      </section>
 
-      <!-- Main Profile Grid: Wishlist + Alerts + Settings -->
-      <div class="profile-sections-grid">
-        <!-- Left: Wishlist and Alerts Panels -->
-        <div class="profile-main-column">
-          <!-- Wishlist Panel -->
-          <div class="profile-wishlist-panel">
-            <div class="panel-header-row">
-              <h2 class="inline-heading">${PROFILE_ICONS.heart}<span>Saved Wishlist</span></h2>
-              <span class="wishlist-count-tag">${wishlist.length} item${wishlist.length === 1 ? '' : 's'}</span>
-            </div>
-            <div id="wishlistCardsContainer" class="wishlist-cards-list">
-              ${wishlistHtml}
-            </div>
-          </div>
-
-          <!-- Active Price Alerts Panel -->
-          <div class="profile-alerts-panel">
-            <div class="panel-header-row">
-              <h2 class="inline-heading">${PROFILE_ICONS.bell}<span>Active Price Alerts</span></h2>
-              <span class="wishlist-count-tag">${alerts.length} alert${alerts.length === 1 ? '' : 's'}</span>
-            </div>
-            <div id="alertsContainer" class="alerts-cards-list">
-              ${alertsHtml}
-            </div>
-          </div>
-        </div>
-
-        <!-- Right: Edit Profile Settings -->
-        <div class="profile-settings-panel">
-          <h3>Account Settings</h3>
-          <p class="settings-desc">Update your display name or account credentials.</p>
+      <div class="hg-account-grid">
+        <section class="profile-settings-panel hg-account-card" aria-label="User details">
+          <h2>Account Details</h2>
+          <p class="settings-desc">Manage your display name and login settings.</p>
 
           <div id="profileUpdateAlert" class="settings-alert" style="display: none;"></div>
 
@@ -593,7 +333,7 @@ async function renderLoggedInProfile(container, user) {
             <div class="form-group">
               <label for="displayEmailInput">Email Address</label>
               <input type="email" id="displayEmailInput" value="${escapeHtml(user.email)}" disabled class="disabled-input" />
-              <span class="field-hint">Email is linked to your primary account identifier.</span>
+              <span class="field-hint">Linked to your primary Haggle account.</span>
             </div>
 
             <button type="submit" id="saveNameBtn" class="save-settings-btn">
@@ -603,13 +343,12 @@ async function renderLoggedInProfile(container, user) {
 
           ${isGoogleUser ? `
           <div class="password-change-block google-managed-card" style="margin-top:22px; padding-top:18px; border-top:1px solid var(--border);">
-            <h4 class="inline-heading">${PROFILE_ICONS.googleG}<span>Signed in with Google</span></h4>
-            <p style="margin:6px 0 0; font-size:0.82rem; color:var(--text-muted); line-height:1.5;">Your login is protected by your Google account. There is no separate Haggle password to manage or reset.</p>
+            <h3 class="inline-heading">${PROFILE_ICONS.googleG}<span>Signed in with Google</span></h3>
+            <p style="margin:6px 0 0; font-size:0.84rem; color:var(--text-muted); line-height:1.55;">Your login is managed by your Google account. There is no separate Haggle password to manage or reset.</p>
           </div>
           ` : `
-          <!-- Change Password Form -->
           <div class="password-change-block" style="margin-top:22px; padding-top:18px; border-top:1px solid var(--border);">
-            <h4 class="inline-heading">${PROFILE_ICONS.key}<span>Change Password</span></h4>
+            <h3 class="inline-heading">${PROFILE_ICONS.key}<span>Change Password</span></h3>
             <p style="margin:0 0 12px; font-size:0.8rem; color:var(--text-muted);">Use at least 8 characters with a letter and a number.</p>
             <form id="changePasswordForm" class="settings-form">
               <div class="form-group">
@@ -637,14 +376,39 @@ async function renderLoggedInProfile(container, user) {
             </form>
           </div>
           `}
+        </section>
 
-          <div class="security-card">
-            <h4 class="inline-heading">${PROFILE_ICONS.shield}<span>Security &amp; Privacy</span></h4>
+        <aside class="hg-account-side">
+          <section class="hg-account-card" aria-label="Saved pages">
+            <h2>Your Saved Pages</h2>
+            <p class="settings-desc">Wishlist and alerts each have their own dedicated page.</p>
+            <div class="hg-account-shortcuts">
+              <a href="#/wishlist" class="hg-account-shortcut-row">
+                <span class="hg-shortcut-icon" aria-hidden="true">${PROFILE_ICONS.heart}</span>
+                <span class="hg-shortcut-copy">
+                  <strong>Saved Wishlist</strong>
+                  <small>${wishCount} item${wishCount === 1 ? '' : 's'}</small>
+                </span>
+                <span class="hg-shortcut-arrow" aria-hidden="true">→</span>
+              </a>
+              <a href="#/alerts" class="hg-account-shortcut-row">
+                <span class="hg-shortcut-icon" aria-hidden="true">${PROFILE_ICONS.bell}</span>
+                <span class="hg-shortcut-copy">
+                  <strong>Price Drop Alerts</strong>
+                  <small>${alertCount} active</small>
+                </span>
+                <span class="hg-shortcut-arrow" aria-hidden="true">→</span>
+              </a>
+            </div>
+          </section>
+
+          <section class="security-card hg-account-security" aria-label="Security and privacy">
+            <h3 class="inline-heading">${PROFILE_ICONS.shield}<span>Security &amp; Privacy</span></h3>
             <p>${isGoogleUser
-              ? 'Your sign-in token is verified directly with Google. We never receive your Google password or share your data with advertisers.'
-              : 'Your password is cryptographically hashed with bcrypt. We never share your data with advertisers.'}</p>
-          </div>
-        </div>
+              ? 'Your sign-in token is verified directly with Google. We never receive your Google password or share your account data with advertisers.'
+              : 'Your password is cryptographically hashed with bcrypt. We never share your account data with advertisers.'}</p>
+          </section>
+        </aside>
       </div>
     </div>
   `;
@@ -657,18 +421,13 @@ async function renderLoggedInProfile(container, user) {
     }, { once: true });
   }
 
-  // Logout Handler
   container.querySelector('#profileLogoutBtn')?.addEventListener('click', async () => {
     await AuthState.logout();
     window.location.hash = '#/';
   });
 
-  wireWishlistAndAlertsActions(container, () => renderLoggedInProfile(container, user));
-
-  // Declare alertBox before both Change Password and Edit Name handlers
   const alertBox = container.querySelector('#profileUpdateAlert');
 
-  // Wire show/hide password toggles in Change Password form
   container.querySelectorAll('[data-toggle-pwd]').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.preventDefault();
@@ -682,7 +441,6 @@ async function renderLoggedInProfile(container, user) {
     });
   });
 
-  // Change Password Form Handler
   const changePwdForm = container.querySelector('#changePasswordForm');
   changePwdForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -722,7 +480,7 @@ async function renderLoggedInProfile(container, user) {
       if (res && res.token) {
         AuthState.setToken(res.token);
       }
-      alertBox.textContent = '✓ Password updated! Other devices were signed out and a confirmation email is on its way.';
+      alertBox.textContent = 'Password updated! Other devices were signed out.';
       alertBox.className = 'settings-alert success';
       alertBox.style.display = 'block';
       changePwdForm.reset();
@@ -736,7 +494,6 @@ async function renderLoggedInProfile(container, user) {
     }
   });
 
-  // Edit Name Form Handler
   const editForm = container.querySelector('#editProfileForm');
   editForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -750,7 +507,7 @@ async function renderLoggedInProfile(container, user) {
       const res = await updateProfile(token, { name: newName });
       if (res && res.user) {
         if (alertBox) {
-          alertBox.textContent = '✓ Name updated successfully!';
+          alertBox.textContent = 'Name updated successfully.';
           alertBox.className = 'settings-alert success';
           alertBox.style.display = 'block';
         }
@@ -770,4 +527,3 @@ async function renderLoggedInProfile(container, user) {
     }
   });
 }
-

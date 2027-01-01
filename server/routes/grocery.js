@@ -18,7 +18,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { rateLimit } from 'express-rate-limit';
 import { resolveDataDir } from '../data-dir.js';
-import { hasSerpApiKey, getHybridProviderStatus } from '../providers/hybrid.js';
+import { hasSerpApiKey, hasSerperApiKey, getHybridProviderStatus } from '../providers/hybrid.js';
+import { searchQuickCommerceOffers as searchSerperQuickCommerceOffers, getSerperStatus } from '../providers/serper.js';
+import { hasZenRowsApiKey, getZenRowsStatus, fetchQuickCommerceViaZenRows } from '../providers/zenrows.js';
 import { enrichGroceryItemMeta, enrichGroceryItemsBatch, fetchLiveQuickCommercePrices, getQuickCommerceStatus } from '../providers/grocery-scraper.js';
 
 const router = express.Router();
@@ -502,6 +504,46 @@ async function fetchSerpApiGroceryOffers(query) {
   }
 }
 
+const _serperGroceryCache = new Map();
+async function fetchSerperGroceryOffers(query) {
+  const sStatus = getSerperStatus();
+  if (!sStatus.configured || sStatus.cooldownActive) {
+    return [];
+  }
+  const cacheKey = query.toLowerCase().trim();
+  const cached = _serperGroceryCache.get(cacheKey);
+  if (cached && Date.now() - cached.time < SERP_CACHE_TTL_MS) {
+    return cached.items;
+  }
+  try {
+    const items = await searchSerperQuickCommerceOffers(query, matchGroceryStore);
+    _serperGroceryCache.set(cacheKey, { items, time: Date.now() });
+    if (items.length > 0) {
+      ensureLoaded();
+      _groceryItems = [..._groceryItems, ...items].slice(-2000);
+      saveGroceryCatalog();
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+function getGroceryProviderFlags() {
+  const hybrid = getHybridProviderStatus();
+  const zenRows = getZenRowsStatus();
+  const serperReady = hasSerperApiKey() && !hybrid.serperCooldownActive;
+  const serpApiReady = hasSerpApiKey() && !hybrid.serpApiCooldownActive;
+  return {
+    serperConfigured: hasSerperApiKey(),
+    serperReady,
+    zenRowsConfigured: hasZenRowsApiKey(),
+    zenRowsCooldownActive: zenRows.cooldownActive,
+    serpQuotaPaused: !serperReady && !serpApiReady,
+    activeSearchProvider: serperReady ? 'serper' : (serpApiReady ? 'serpapi' : 'direct-only')
+  };
+}
+
 // GET /api/grocery/meta
 router.get('/meta', (_req, res) => {
   res.json({
@@ -526,12 +568,13 @@ router.get('/status', (_req, res) => {
   for (const item of _groceryItems) {
     if (storeCounts[item.storeId] !== undefined) storeCounts[item.storeId]++;
   }
+  const flags = getGroceryProviderFlags();
   res.json({
     ok: true,
     liveOfferCount: _groceryItems.length,
     storeCounts,
     quickCommerceStatus: getQuickCommerceStatus(),
-    serpQuotaPaused: getHybridProviderStatus().serpApiCooldownActive || !hasSerpApiKey()
+    ...flags
   });
 });
 
@@ -546,14 +589,19 @@ router.get('/search', groceryLimiter, async (req, res) => {
   const selectedCategory = GROCERY_CATEGORIES.find(c => c.slug === categorySlug) || null;
   const effectiveQuery = q || selectedCategory?.query || '';
 
-  // 1. Live quick-commerce prices (direct store APIs + SerpApi when available) in parallel
+  // 1. Live quick-commerce prices (Serper.dev → SerpApi fallback + direct store probes) in parallel
+  let serperOffers = [];
   let serpOffers = [];
   let liveQuickOffers = [];
   if (effectiveQuery) {
-    [serpOffers, liveQuickOffers] = await Promise.all([
-      fetchSerpApiGroceryOffers(effectiveQuery),
+    [serperOffers, liveQuickOffers] = await Promise.all([
+      fetchSerperGroceryOffers(effectiveQuery),
       fetchLiveQuickCommercePrices(effectiveQuery, pincode)
     ]);
+    // Only call SerpApi when Serper.dev is not configured or returned nothing
+    if (serperOffers.length === 0 && hasSerpApiKey() && !getHybridProviderStatus().serpApiCooldownActive) {
+      serpOffers = await fetchSerpApiGroceryOffers(effectiveQuery);
+    }
     if (liveQuickOffers.length > 0) {
       _groceryItems = [..._groceryItems, ...liveQuickOffers].slice(-2000);
       saveGroceryCatalog();
@@ -568,7 +616,7 @@ router.get('/search', groceryLimiter, async (req, res) => {
     .filter(t => t.length >= 2);
 
   const storeAllowed = (o) => storeFilter === 'all' || !GROCERY_STORE_MAP.has(storeFilter) || o.storeId === storeFilter;
-  const allStoreScopedOffers = [...liveQuickOffers, ...serpOffers, ..._groceryItems].filter(storeAllowed);
+  const allStoreScopedOffers = [...liveQuickOffers, ...serperOffers, ...serpOffers, ..._groceryItems].filter(storeAllowed);
 
   const localMatches = _groceryItems.filter(item => {
     if (!storeAllowed(item)) return false;
@@ -577,7 +625,7 @@ router.get('/search', groceryLimiter, async (req, res) => {
     const hay = `${item.name} ${item.category || ''}`.toLowerCase();
     return qTokens.some(t => hay.includes(t));
   });
-  const allLiveOffers = [...liveQuickOffers, ...serpOffers, ...localMatches].filter(storeAllowed);
+  const allLiveOffers = [...liveQuickOffers, ...serperOffers, ...serpOffers, ...localMatches].filter(storeAllowed);
 
   // 3. Merge live/synced prices directly onto curated category items so all 3 stores share one row
   const matchedOfferSet = new Set();
@@ -647,7 +695,7 @@ router.get('/search', groceryLimiter, async (req, res) => {
     liveAvailable,
     liveCount: liveProducts.length,
     quickCommerceStatus: getQuickCommerceStatus(),
-    serpQuotaPaused: getHybridProviderStatus().serpApiCooldownActive || !hasSerpApiKey(),
+    ...getGroceryProviderFlags(),
     items: combinedItems
   });
 });
@@ -682,20 +730,42 @@ router.get('/item/:id', groceryLimiter, async (req, res) => {
   const searchQuery = matchedEntry?.query || queryParam || name;
 
   // Check real observed offers strictly across Zepto, Blinkit, Swiggy Instamart
-  const [serpOffers, liveQuickOffers] = await Promise.all([
-    (hasSerpApiKey() && !getHybridProviderStatus().serpApiCooldownActive)
-      ? fetchSerpApiGroceryOffers(searchQuery)
-      : Promise.resolve([]),
+  let [serperOffers, liveQuickOffers] = await Promise.all([
+    fetchSerperGroceryOffers(searchQuery),
     fetchLiveQuickCommercePrices(searchQuery, pincode)
   ]);
+  let serpOffers = [];
+  if (serperOffers.length === 0 && hasSerpApiKey() && !getHybridProviderStatus().serpApiCooldownActive) {
+    serpOffers = await fetchSerpApiGroceryOffers(searchQuery);
+  }
   if (liveQuickOffers.length > 0) {
     _groceryItems = [..._groceryItems, ...liveQuickOffers].slice(-2000);
     saveGroceryCatalog();
   }
-  const observedOffers = [...liveQuickOffers, ...serpOffers, ..._groceryItems].filter(o => {
+
+  let observedOffers = [...liveQuickOffers, ...serperOffers, ...serpOffers, ..._groceryItems].filter(o => {
     if (!GROCERY_STORE_MAP.has(o.storeId)) return false;
     return offerMatchesItem(o.name, name, searchQuery);
   });
+
+  // Optional on-demand ZenRows verification ONLY for stores still missing a price on an opened item page
+  if (hasZenRowsApiKey() && !getZenRowsStatus().cooldownActive) {
+    const missingStores = GROCERY_STORES.filter(st => !observedOffers.some(o => o.storeId === st.id));
+    if (missingStores.length > 0) {
+      const verified = await Promise.allSettled(
+        missingStores.map(st => fetchQuickCommerceViaZenRows(st, searchQuery, parsePriceFromText))
+      );
+      const zenRowsOffers = verified.filter(r => r.status === 'fulfilled').flatMap(r => r.value || []);
+      if (zenRowsOffers.length > 0) {
+        _groceryItems = [..._groceryItems, ...zenRowsOffers].slice(-2000);
+        saveGroceryCatalog();
+        observedOffers = [...zenRowsOffers, ...observedOffers].filter(o => {
+          if (!GROCERY_STORE_MAP.has(o.storeId)) return false;
+          return offerMatchesItem(o.name, name, searchQuery);
+        });
+      }
+    }
+  }
 
   // Build strict 3-store comparison rows (Zepto, Blinkit, Swiggy Instamart ONLY)
   const storeOffers = GROCERY_STORES.map(store => {
@@ -765,7 +835,7 @@ router.get('/item/:id', groceryLimiter, async (req, res) => {
     imageSource: meta?.source || null,
     liveAvailable: priced.length > 0,
     quickCommerceStatus: getQuickCommerceStatus(),
-    serpQuotaPaused: getHybridProviderStatus().serpApiCooldownActive || !hasSerpApiKey(),
+    ...getGroceryProviderFlags(),
     lowestPrice,
     highestPrice,
     savings,

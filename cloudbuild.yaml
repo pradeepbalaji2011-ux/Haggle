@@ -1,0 +1,53 @@
+# Google Cloud Build & Cloud Run deployment pipeline
+# Region asia-south1 (Mumbai) minimizes latency for Indian shoppers.
+# Configure secrets/env vars in Cloud Run console or via Secret Manager:
+#   SERPER_API_KEY, ZENROWS_API_KEY (optional), SERPAPI_KEY (optional backup),
+#   JWT_SECRET, CATALOG_INGEST_TOKEN, UPSTASH_REDIS_REST_URL,
+#   UPSTASH_REDIS_REST_TOKEN, USERS_ENCRYPTION_KEY, SITE_URL.
+
+substitutions:
+  _SERVICE_NAME: haggle
+  _REGION: asia-south1
+  _REPOSITORY: haggle-repo
+
+steps:
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - 'build'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:$COMMIT_SHA'
+      - '.'
+
+  - name: 'gcr.io/cloud-builders/docker'
+    args:
+      - 'push'
+      - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:$COMMIT_SHA'
+
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    entrypoint: gcloud
+    args:
+      - 'run'
+      - 'deploy'
+      - '${_SERVICE_NAME}'
+      - '--image'
+      - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:$COMMIT_SHA'
+      - '--region'
+      - '${_REGION}'
+      - '--platform'
+      - 'managed'
+      - '--allow-unauthenticated'
+      - '--port'
+      - '8080'
+      - '--memory'
+      - '512Mi'
+      - '--cpu'
+      - '1'
+      - '--min-instances'
+      - '0'
+      - '--max-instances'
+      - '5'
+      - '--set-env-vars'
+      - 'NODE_ENV=production,TRUST_PROXY_HOPS=1,IMAGE_PROXY_MODE=redirect,ENABLE_PRICE_SCHEDULER=false,ENABLE_AUTO_REFRESH=false,HYBRID_SKIP_SCRAPE_WHEN_SERP_OK=true,SERPER_CACHE_TTL_MS=43200000'
+
+images:
+  - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:$COMMIT_SHA'

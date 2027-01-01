@@ -12,6 +12,7 @@ import { fetchFeaturedProducts, fetchCatalogStats } from '../api.js';
 import { escapeHtml } from '../product-card.js?v=2';
 import { formatPrice } from '../config.js';
 import { proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from '../img.js';
+import { attachPredictiveSearch } from '../predictive-search.js?v=2';
 
 let currentProducts = [];
 let currentPage = 0;
@@ -511,6 +512,11 @@ export async function renderHomePage(container) {
     if (query) {
       window.location.hash = `#/search/${encodeURIComponent(query)}`;
     }
+  });
+  attachPredictiveSearch({
+    input,
+    form,
+    dropdownId: 'homePredictiveSearch'
   });
 
   container.querySelectorAll('.trend-pill').forEach(btn => {

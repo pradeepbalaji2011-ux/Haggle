@@ -172,7 +172,7 @@ export function updateHeaderAuthUI() {
 
     container.innerHTML = `
       <div class="header-auth-group">
-        <a href="#/profile" class="header-profile-link" title="Open your profile &amp; wishlist (${safeEmail})">
+        <a href="#/profile" class="header-profile-link" title="Open your account details (${safeEmail})">
           <span class="user-avatar-circle" aria-hidden="true">${avatarUrl ? `<img src="${escapeAuthHtml(avatarUrl)}" alt="" class="header-avatar-img" referrerpolicy="no-referrer" />` : initial}</span>
           <span class="user-display-name">${displayName}</span>
         </a>

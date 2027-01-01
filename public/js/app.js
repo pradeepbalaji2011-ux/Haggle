@@ -12,10 +12,11 @@
  */
 
 import { AuthState } from './auth.js';
-import { renderHomePage } from './pages/home.js?v=5';
-import { renderSearchPage } from './pages/search.js?v=3';
+import { renderHomePage } from './pages/home.js?v=6';
+import { renderSearchPage } from './pages/search.js?v=4';
 import { renderProductPage } from './pages/product.js?v=6';
-import { renderProfilePage } from './pages/profile.js?v=2';
+import { renderProfilePage } from './pages/profile.js?v=3';
+import { attachPredictiveSearch } from './predictive-search.js?v=2';
 import { prefetchProductDetail } from './api.js';
 
 const appRoot = document.getElementById('app-root');
@@ -208,19 +209,29 @@ export async function router() {
     return;
   }
 
-  // Route 3: Wishlist & Alerts Page — #/wishlist or #/alerts (works for guests & logged-in users)
-  if (cleanHash === 'wishlist' || cleanHash.startsWith('wishlist') || cleanHash === 'alerts' || cleanHash.startsWith('alerts')) {
+  // Route 3a: Dedicated Wishlist Page — #/wishlist
+  if (cleanHash === 'wishlist' || cleanHash.startsWith('wishlist')) {
     setHeaderSearch('');
-    const isAlerts = cleanHash.startsWith('alerts');
     updateSeoMeta({
-      title: isAlerts ? 'Price Drop Alerts | Haggle' : 'Saved Wishlist | Haggle',
-      description: isAlerts
-        ? 'Manage your target price drop alerts and receive notifications when prices fall across Indian stores.'
-        : 'View and track your saved products across top Indian shopping platforms.',
-      path: isAlerts ? '/alerts' : '/wishlist'
+      title: 'Saved Wishlist | Haggle',
+      description: 'View and track your saved products across top Indian shopping platforms.',
+      path: '/wishlist'
     });
-    const { renderWishlistPage } = await import('./pages/profile.js?v=2');
-    await renderWishlistPage(appRoot, isAlerts ? 'alerts' : 'wishlist');
+    const { renderWishlistPage } = await import('./pages/wishlist.js?v=1');
+    await renderWishlistPage(appRoot);
+    return;
+  }
+
+  // Route 3b: Dedicated Price Drop Alerts Page — #/alerts
+  if (cleanHash === 'alerts' || cleanHash.startsWith('alerts')) {
+    setHeaderSearch('');
+    updateSeoMeta({
+      title: 'Price Drop Alerts | Haggle',
+      description: 'Manage your target price drop alerts and receive notifications when prices fall across Indian stores.',
+      path: '/alerts'
+    });
+    const { renderAlertsPage } = await import('./pages/alerts.js?v=1');
+    await renderAlertsPage(appRoot);
     return;
   }
 
@@ -437,6 +448,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     const q = headerInput?.value.trim();
     if (q) window.location.hash = `#/search/${encodeURIComponent(q)}`;
   });
+  attachPredictiveSearch({
+    input: headerInput,
+    form: headerForm,
+    dropdownId: 'headerPredictiveSearch',
+    inHeader: true
+  });
 
   // Hamburger menu toggle
   const menuToggle = document.getElementById('menuToggle');
@@ -457,6 +474,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  const topbarEl = document.querySelector('.topbar');
+  const syncTopbarOpenClass = () => {
+    if (!topbarEl) return;
+    const anyOpen = (platformsMenu && !platformsMenu.hidden) || (compareMenu && !compareMenu.hidden);
+    topbarEl.classList.toggle('has-open-menu', Boolean(anyOpen));
+  };
+
   // All Platforms dropdown toggle
   const platformsBtn = document.getElementById('allPlatformsBtn');
   const platformsMenu = document.getElementById('allPlatformsMenu');
@@ -464,6 +488,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!platformsBtn || !platformsMenu) return;
     platformsMenu.hidden = true;
     platformsBtn.setAttribute('aria-expanded', 'false');
+    syncTopbarOpenClass();
   };
   if (platformsBtn && platformsMenu) {
     platformsBtn.addEventListener('click', (e) => {
@@ -472,6 +497,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const willOpen = platformsMenu.hidden;
       platformsMenu.hidden = !willOpen;
       platformsBtn.setAttribute('aria-expanded', String(willOpen));
+      syncTopbarOpenClass();
     });
     platformsMenu.querySelectorAll('a').forEach(link => {
       link.addEventListener('click', closePlatformsMenu);
@@ -486,10 +512,33 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Compare dropdown toggle (Product Price Compare & Grocery Compare)
   const compareBtn = document.getElementById('compareMenuBtn');
   const compareMenu = document.getElementById('compareMenu');
+  const positionCompareMenu = () => {
+    if (!compareBtn || !compareMenu || compareMenu.hidden) return;
+    if (window.innerWidth <= 640) {
+      const wrap = compareMenu.parentElement;
+      const btnRect = compareBtn.getBoundingClientRect();
+      const wrapRect = wrap ? wrap.getBoundingClientRect() : btnRect;
+      const vw = window.innerWidth;
+      const menuW = Math.min(328, vw - 24);
+      const desiredScreenLeft = Math.max(12, Math.min(vw - menuW - 12, Math.round(btnRect.left)));
+      compareMenu.style.position = 'absolute';
+      compareMenu.style.top = 'calc(100% + 8px)';
+      compareMenu.style.left = `${Math.round(desiredScreenLeft - wrapRect.left)}px`;
+      compareMenu.style.right = 'auto';
+      compareMenu.style.width = `${menuW}px`;
+    } else {
+      compareMenu.style.position = '';
+      compareMenu.style.top = '';
+      compareMenu.style.left = '';
+      compareMenu.style.right = '';
+      compareMenu.style.width = '';
+    }
+  };
   const closeCompareMenu = () => {
     if (!compareBtn || !compareMenu) return;
     compareMenu.hidden = true;
     compareBtn.setAttribute('aria-expanded', 'false');
+    syncTopbarOpenClass();
   };
   if (compareBtn && compareMenu) {
     compareBtn.addEventListener('click', (e) => {
@@ -498,12 +547,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       const willOpen = compareMenu.hidden;
       compareMenu.hidden = !willOpen;
       compareBtn.setAttribute('aria-expanded', String(willOpen));
+      if (willOpen) positionCompareMenu();
+      syncTopbarOpenClass();
     });
     compareMenu.querySelectorAll('a').forEach(link => {
       link.addEventListener('click', (e) => {
         const href = link.getAttribute('href') || '';
         if (href.startsWith('#/')) {
           e.preventDefault();
+          e.stopPropagation();
           closeCompareMenu();
           window.location.hash = href;
           return;
@@ -511,6 +563,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         setTimeout(closeCompareMenu, 0);
       });
     });
+    window.addEventListener('resize', positionCompareMenu, { passive: true });
+    window.addEventListener('scroll', () => {
+      if (!compareMenu.hidden && window.innerWidth <= 640) positionCompareMenu();
+    }, { passive: true });
     window.addEventListener('hashchange', closeCompareMenu);
     document.addEventListener('click', (e) => {
       if (!compareMenu.hidden && !compareMenu.contains(e.target) && !compareBtn.contains(e.target)) {
@@ -519,15 +575,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // Hydrate header Wishlist & Alerts counts (non-blocking)
-  (async () => {
+  // Hydrate and live-sync header Wishlist & Alerts counts (non-blocking)
+  const refreshHeaderBadges = async () => {
     try {
       const [{ Wishlist }, { PriceAlerts }] = await Promise.all([
         import('./wishlist.js'),
         import('./alerts.js')
       ]);
       const [wishItems, alertItems] = await Promise.all([
-        Wishlist.getAll ? Wishlist.getAll() : (Wishlist.list ? Wishlist.list() : []),
+        Wishlist.getItems ? Wishlist.getItems() : [],
         PriceAlerts.getAlerts ? PriceAlerts.getAlerts() : []
       ]);
       const wBadge = document.getElementById('headerWishlistBadge');
@@ -537,7 +593,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (wBadge) { wBadge.textContent = String(wCount); wBadge.hidden = wCount === 0; }
       if (aBadge) { aBadge.textContent = String(aCount); aBadge.hidden = aCount === 0; }
     } catch {}
-  })();
+  };
+  refreshHeaderBadges();
+  window.addEventListener('wishlist-changed', refreshHeaderBadges);
+  window.addEventListener('alerts-changed', refreshHeaderBadges);
+  window.addEventListener('auth-changed', refreshHeaderBadges);
 
   // Global keyboard shortcuts: '/' focuses search, 'Escape' closes open menus
   document.addEventListener('keydown', (e) => {

@@ -12,6 +12,7 @@ import { renderProductCard, initGlassDashboardGrid, escapeHtml, buildDetailUrl }
 import { renderRecentlyViewedStrip } from '../recently-viewed.js';
 import { proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, PRODUCT_NO_IMG_HTML } from '../img.js';
 import { formatPrice } from '../config.js';
+import { attachPredictiveSearch } from '../predictive-search.js?v=2';
 
 let latestSearchRequestId = 0;
 
@@ -99,6 +100,11 @@ export async function renderSearchPage(container, query) {
     if (newQuery) {
       window.location.hash = `#/search/${encodeURIComponent(newQuery)}`;
     }
+  });
+  attachPredictiveSearch({
+    input,
+    form,
+    dropdownId: 'searchPagePredictive'
   });
 
   const gridContainer = container.querySelector('#searchGridContainer');
