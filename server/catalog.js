@@ -24,6 +24,7 @@ import { resolveDataDir } from './data-dir.js';
 import { TOP_PLATFORMS, matchPlatform } from './platforms.js';
 import { validateAndCleanBuyUrl } from './links.js';
 import { filterRelevantProducts } from './relevance.js';
+import { buildProductSeoTags } from './seo-engine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_SEED_FILE = path.join(__dirname, '../data/catalog.seed.json');
@@ -320,7 +321,7 @@ function mergeEntryByFreshness(map, incoming, fallbackSource = 'restore') {
     return { status: changed ? 'updated' : 'skipped_older' };
   }
 
-  map.set(entry._key, {
+  const mergedNewer = {
     ...existing,
     name: entry.name.length >= existing.name.length ? entry.name : existing.name,
     brand: (entry.brand && entry.brand !== 'Other / Unknown') ? entry.brand : existing.brand,
@@ -343,7 +344,9 @@ function mergeEntryByFreshness(map, incoming, fallbackSource = 'restore') {
     source: entry.source,
     firstSeenAt: earliestCandidates[0] || existing.firstSeenAt || inFirst,
     lastUpdatedAt: inLast
-  });
+  };
+  mergedNewer.seo = buildProductSeoTags(mergedNewer, { platforms: TOP_PLATFORMS, nowIso: inLast });
+  map.set(entry._key, mergedNewer);
   return { status: 'updated' };
 }
 
@@ -1050,7 +1053,7 @@ export function normalizeCatalogEntry(raw, source = 'live') {
   const key = buildCanonicalKey(platform.id, buyUrl, name);
   const safeId = cleanText(raw.id || raw.productId || key, 140) || key;
 
-  return {
+  const normalized = {
     _key: key,
     id: safeId,
     productId: raw.productId ? cleanText(raw.productId, 120) : null,
@@ -1080,6 +1083,8 @@ export function normalizeCatalogEntry(raw, source = 'live') {
     firstSeenAt: nowIso,
     lastUpdatedAt: nowIso
   };
+  normalized.seo = buildProductSeoTags(normalized, { platforms: TOP_PLATFORMS, nowIso });
+  return normalized;
 }
 
 /**
@@ -1109,7 +1114,7 @@ export function upsertCatalogProductsDetailed(items, source = 'live') {
     const prevLow = existing.lowestPrice != null ? existing.lowestPrice : updatedPrice;
     const prevHigh = existing.highestPrice != null ? existing.highestPrice : updatedPrice;
 
-    map.set(entry._key, {
+    const merged = {
       ...existing,
       name: entry.name.length >= existing.name.length ? entry.name : existing.name,
       brand: (entry.brand && entry.brand !== 'Other / Unknown') ? entry.brand : existing.brand,
@@ -1134,7 +1139,9 @@ export function upsertCatalogProductsDetailed(items, source = 'live') {
       source: entry.source,
       firstSeenAt: existing.firstSeenAt || entry.firstSeenAt,
       lastUpdatedAt: entry.lastUpdatedAt
-    });
+    };
+    merged.seo = buildProductSeoTags(merged, { platforms: TOP_PLATFORMS, nowIso: entry.lastUpdatedAt });
+    map.set(entry._key, merged);
     updated++;
   }
 
@@ -1326,4 +1333,35 @@ export function getCatalogStats() {
       seedCount: loadedSeedCount
     }
   };
+}
+
+/**
+ * Automated SEO Engine backfill: enriches every existing catalog entry
+ * missing `seo` tags or using an outdated schema version, then persists.
+ */
+export function backfillCatalogSeo({ force = false } = {}) {
+  const map = loadCatalog();
+  const nowIso = new Date().toISOString();
+  let enriched = 0;
+  let skipped = 0;
+
+  for (const [key, entry] of map.entries()) {
+    const hasCurrentSeo = !force && entry.seo && entry.seo.v === 1 && entry.seo.metaTitle && entry.seo.keywords && entry.seo.canonicalPath;
+    if (hasCurrentSeo) {
+      skipped++;
+      continue;
+    }
+    const tags = buildProductSeoTags(entry, { platforms: TOP_PLATFORMS, nowIso });
+    if (tags) {
+      map.set(key, { ...entry, seo: tags });
+      enriched++;
+    } else {
+      skipped++;
+    }
+  }
+
+  if (enriched > 0) {
+    scheduleFlush();
+  }
+  return { total: map.size, enriched, skipped };
 }

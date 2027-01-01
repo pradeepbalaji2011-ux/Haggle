@@ -28,6 +28,11 @@ import {
   computeDealBreakdown,
   buildProductFaqs
 } from '../product-insights.js';
+import {
+  PLATFORM_PROFILES,
+  filterOffersByPlatformEligibility,
+  getPlatformCoverageSummary
+} from '../platform-eligibility.js?v=1';
 
 let selectedDays = 90;
 let inlineChartInstance = null;
@@ -74,23 +79,8 @@ const PLATFORM_SEARCH_URLS = {
   sangeetha: (q) => `https://www.sangeethamobiles.com/search?q=${encodeURIComponent(q)}`
 };
 
-// "Check availability on other stores": strictly the original 12 platforms + Vijay Sales & BigBasket
-const TOP_12_PLATFORMS = [
-  { id: 'amazon', name: 'Amazon India', badgeColor: '#FF9900' },
-  { id: 'flipkart', name: 'Flipkart', badgeColor: '#2874F0' },
-  { id: 'meesho', name: 'Meesho', badgeColor: '#E91E63' },
-  { id: 'shopsy', name: 'Shopsy', badgeColor: '#7C3AED' },
-  { id: 'indiamart', name: 'IndiaMART', badgeColor: '#00A699' },
-  { id: 'myntra', name: 'Myntra', badgeColor: '#FF3F6C' },
-  { id: 'ajio', name: 'AJIO', badgeColor: '#2C4152' },
-  { id: 'nykaa', name: 'Nykaa', badgeColor: '#FC2779' },
-  { id: 'tatacliq', name: 'Tata CLiQ', badgeColor: '#0F172A' },
-  { id: 'jiomart', name: 'JioMart', badgeColor: '#0078AD' },
-  { id: 'firstcry', name: 'FirstCry', badgeColor: '#FF6F61' },
-  { id: 'snapdeal', name: 'Snapdeal', badgeColor: '#E40046' },
-  { id: 'vijaysales', name: 'Vijay Sales', badgeColor: '#E11D48' },
-  { id: 'bigbasket', name: 'BigBasket', badgeColor: '#689F38' }
-];
+// All 19 approved Indian platforms sourced from shared platform-eligibility.js
+const ALL_PLATFORM_PROFILES = PLATFORM_PROFILES;
 
 function isGoogleUrl(urlStr) {
   try {
@@ -172,7 +162,7 @@ function buildSeedProductData(productId, queryParams = {}) {
   const image = String(queryParams.image || '').trim();
   const brand = String(queryParams.brand || '').trim();
   const platformId = storeName
-    ? (TOP_12_PLATFORMS.find(p => storeName.toLowerCase().includes(p.id) || p.name.toLowerCase() === storeName.toLowerCase())?.id || '')
+    ? (ALL_PLATFORM_PROFILES.find(p => storeName.toLowerCase().includes(p.id) || p.name.toLowerCase() === storeName.toLowerCase())?.id || '')
     : '';
 
   const stores = [];
@@ -306,12 +296,21 @@ async function renderProductContent(container, data, productId, opts = {}) {
   const thumbnails = [...new Set(rawThumbs.filter(u => isValidProductImageUrl(u) || (typeof u === 'string' && u.startsWith('/'))))].slice(0, 8);
   const activeImage = thumbnails[0] || '';
 
-  // Strictly deduplicate store offers (one row per retailer, lowest valid price wins)
-  const stores = dedupeAndAnnotateStores(Array.isArray(data.stores) ? data.stores : []);
-  const matchedTop12Set = new Set(stores.map(s => s.platformId).filter(Boolean));
-  const missingTop12Platforms = TOP_12_PLATFORMS.filter(p => !matchedTop12Set.has(p.id));
-  const top12MatchedCount = TOP_12_PLATFORMS.length - missingTop12Platforms.length;
-  const totalPlatforms = TOP_12_PLATFORMS.length;
+  // Strictly deduplicate store offers and filter out specialty platforms that don't sell this product
+  const rawDedupedStores = dedupeAndAnnotateStores(Array.isArray(data.stores) ? data.stores : []);
+  const eligibilityContext = {
+    name: title,
+    brand,
+    category: data.category || ''
+  };
+  const stores = dedupeAndAnnotateStores(
+    filterOffersByPlatformEligibility(rawDedupedStores, eligibilityContext)
+  );
+  const coverage = getPlatformCoverageSummary(stores, eligibilityContext, ALL_PLATFORM_PROFILES);
+  const missingTop12Platforms = coverage.missingPlatforms;
+  const top12MatchedCount = coverage.matchedCount;
+  const totalPlatforms = coverage.total;
+  const resolvedCategoryLabel = data.categoryLabel || coverage.categoryLabel || 'this product';
   const inStockCount = stores.filter(s => s.inStock !== false).length;
   const outOfStockCount = Math.max(0, stores.length - inStockCount);
 
@@ -659,11 +658,11 @@ async function renderProductContent(container, data, productId, opts = {}) {
 
   const missingTop12Html = missingTop12Platforms.length > 0
     ? `
-      <section class="pdp-section-card pdp-availability-card" aria-label="Check remaining top platforms">
+      <section class="pdp-section-card pdp-availability-card" aria-label="Check remaining relevant platforms">
         <div class="pdp-section-head">
           <div>
             <h2 class="pdp-section-title">Check availability on other stores</h2>
-            <p class="pdp-section-sub">${top12MatchedCount} top Indian stores matched live · search remaining stores directly</p>
+            <p class="pdp-section-sub">${top12MatchedCount} of ${totalPlatforms} relevant ${escapeHtml(resolvedCategoryLabel.toLowerCase())} stores matched live · showing only stores that sell this category</p>
           </div>
         </div>
         <div class="top12-coverage-grid">

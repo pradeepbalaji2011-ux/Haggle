@@ -12,12 +12,13 @@
  */
 
 import { AuthState } from './auth.js';
-import { renderHomePage } from './pages/home.js?v=6';
-import { renderSearchPage } from './pages/search.js?v=4';
-import { renderProductPage } from './pages/product.js?v=6';
+import { renderHomePage } from './pages/home.js?v=7';
+import { renderSearchPage } from './pages/search.js?v=5';
+import { renderProductPage } from './pages/product.js?v=7';
 import { renderProfilePage } from './pages/profile.js?v=3';
 import { attachPredictiveSearch } from './predictive-search.js?v=2';
 import { prefetchProductDetail } from './api.js';
+import { clearListJsonLd } from './seo-client.js';
 
 const appRoot = document.getElementById('app-root');
 
@@ -95,10 +96,11 @@ export async function router() {
     }
   }
 
-  // Remove stale Product structured data unless the new route re-injects it
+  // Remove stale Product / ItemList structured data unless the new route re-injects it
   if (!cleanHash.startsWith('product')) {
     clearProductJsonLd();
   }
+  clearListJsonLd();
 
   // Scroll to top on navigation
   window.scrollTo({ top: 0, behavior: 'instant' });
@@ -161,7 +163,7 @@ export async function router() {
       description: `Browse verified product listings and real-time prices from ${storeName} alongside other top Indian retailers on Haggle.`,
       path: `/platform/${encodeURIComponent(platformId)}`
     });
-    const { renderPlatformPage } = await import('./pages/platform.js?v=3');
+    const { renderPlatformPage } = await import('./pages/platform.js?v=4');
     await renderPlatformPage(appRoot, platformId, platformQuery);
     return;
   }
@@ -217,7 +219,7 @@ export async function router() {
       description: 'View and track your saved products across top Indian shopping platforms.',
       path: '/wishlist'
     });
-    const { renderWishlistPage } = await import('./pages/wishlist.js?v=1');
+    const { renderWishlistPage } = await import('./pages/wishlist.js?v=2');
     await renderWishlistPage(appRoot);
     return;
   }
@@ -230,7 +232,7 @@ export async function router() {
       description: 'Manage your target price drop alerts and receive notifications when prices fall across Indian stores.',
       path: '/alerts'
     });
-    const { renderAlertsPage } = await import('./pages/alerts.js?v=1');
+    const { renderAlertsPage } = await import('./pages/alerts.js?v=2');
     await renderAlertsPage(appRoot);
     return;
   }
@@ -268,7 +270,7 @@ export async function router() {
       description: 'Discover verified cross-store savings and observed price drops across Amazon, Flipkart, Myntra, AJIO and more.',
       path: '/deals'
     });
-    const { renderDealsPage } = await import('./pages/deals.js?v=3');
+    const { renderDealsPage } = await import('./pages/deals.js?v=4');
     await renderDealsPage(appRoot);
     return;
   }

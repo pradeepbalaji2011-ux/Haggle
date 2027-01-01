@@ -92,22 +92,23 @@ test('/api/grocery endpoints return strictly 3 stores, honest non-fabricated pri
   }
 });
 
-test('product.js "Check availability on other stores" lists strictly original 12 + Vijay Sales + BigBasket and uses real Vijay Sales search-listing URL', async () => {
+test('product.js "Check availability on other stores" uses dynamic platform eligibility and real Vijay Sales/BigBasket search URLs', async () => {
   const fs = await import('node:fs');
   const src = fs.readFileSync(new URL('../public/js/pages/product.js', import.meta.url), 'utf8');
   assert.ok(src.includes("vijaysales: (q) => `https://www.vijaysales.com/search-listing?q=${encodeURIComponent(q)}`"));
   assert.ok(src.includes("bigbasket: (q) => `https://www.bigbasket.com/ps/?q=${encodeURIComponent(q)}`"));
+  assert.ok(src.includes('platform-eligibility.js'), 'product.js must import shared platform-eligibility.js');
+  assert.ok(src.includes('getPlatformCoverageSummary('), 'product.js must compute relevant-only missing stores');
+  assert.ok(src.includes('filterOffersByPlatformEligibility('), 'product.js must filter ineligible store offers');
 
-  const blockMatch = src.match(/const TOP_12_PLATFORMS = \[([\s\S]*?)\];/);
-  assert.ok(blockMatch, 'TOP_12_PLATFORMS array must exist');
-  const ids = [...blockMatch[1].matchAll(/id:\s*'([^']+)'/g)].map(m => m[1]);
-  assert.deepEqual(ids, [
-    'amazon', 'flipkart', 'meesho', 'shopsy', 'indiamart', 'myntra',
-    'ajio', 'nykaa', 'tatacliq', 'jiomart', 'firstcry', 'snapdeal',
-    'vijaysales', 'bigbasket'
-  ]);
-  for (const excluded of ['vivo', 'snapmint', 'paiinternational', 'poorvika', 'sangeetha']) {
-    assert.ok(!ids.includes(excluded), `${excluded} must NOT be in Check availability on other stores`);
+  const { getEligiblePlatformIds } = await import('../public/js/platform-eligibility.js');
+  const maggiIds = getEligiblePlatformIds('Maggi 2-Minute Noodles');
+  for (const excluded of ['vivo', 'snapmint', 'paiinternational', 'poorvika', 'sangeetha', 'vijaysales', 'nykaa', 'firstcry', 'myntra', 'ajio']) {
+    assert.ok(!maggiIds.includes(excluded), `${excluded} must NOT appear for Maggi`);
+  }
+  const vivoIds = getEligiblePlatformIds('vivo V50 5G 256GB');
+  for (const included of ['vivo', 'snapmint', 'paiinternational', 'poorvika', 'sangeetha', 'vijaysales', 'amazon', 'flipkart']) {
+    assert.ok(vivoIds.includes(included), `${included} MUST appear for Vivo smartphone`);
   }
 });
 

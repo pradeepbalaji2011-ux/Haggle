@@ -196,6 +196,7 @@ export function buildRobotsTxt(origin) {
     'Allow: /product/',
     'Allow: /platform/',
     'Allow: /deals',
+    'Allow: /grocery',
     'Allow: /extension',
     'Allow: /contact',
     'Allow: /privacy',
@@ -217,6 +218,7 @@ export function buildRobotsTxt(origin) {
     'Disallow: /forgot-password.html',
     '',
     `Sitemap: ${safeOrigin}/sitemap.xml`,
+    `Sitemap: ${safeOrigin}/sitemap_index.xml`,
     ''
   ].join('\n');
 }
@@ -237,6 +239,7 @@ export function buildSitemapXml(
   const staticEntries = [
     { loc: '/', changefreq: 'daily', priority: '1.0', lastmod },
     { loc: '/deals', changefreq: 'hourly', priority: '0.9', lastmod },
+    { loc: '/grocery', changefreq: 'hourly', priority: '0.9', lastmod },
     { loc: '/extension', changefreq: 'weekly', priority: '0.7', lastmod },
     { loc: '/contact', changefreq: 'monthly', priority: '0.4', lastmod },
     { loc: '/privacy', changefreq: 'yearly', priority: '0.3', lastmod },
@@ -276,7 +279,11 @@ export function buildSitemapXml(
     }
   }
 
-  const urls = [...staticEntries, ...platformEntries, ...productEntries]
+  return renderUrlsetXml(safeOrigin, lastmod, [...staticEntries, ...platformEntries, ...productEntries]);
+}
+
+function renderUrlsetXml(safeOrigin, lastmod, entries = [], includeImageNs = true) {
+  const urls = entries
     .map(entry => {
       const lines = [
         '  <url>',
@@ -285,7 +292,7 @@ export function buildSitemapXml(
         `    <changefreq>${escapeXml(entry.changefreq)}</changefreq>`,
         `    <priority>${escapeXml(entry.priority)}</priority>`
       ];
-      if (entry.image?.loc) {
+      if (includeImageNs && entry.image?.loc) {
         lines.push(
           '    <image:image>',
           `      <image:loc>${escapeXml(entry.image.loc)}</image:loc>`,
@@ -298,18 +305,115 @@ export function buildSitemapXml(
     })
     .join('\n');
 
+  const urlsetOpen = includeImageNs
+    ? '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">'
+    : '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">';
+
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">',
+    urlsetOpen,
     urls,
     '</urlset>',
     ''
   ].join('\n');
 }
 
+/**
+ * Generates a W3C sitemap index pointing crawlers to split pages, platforms, and products sitemaps.
+ */
+export function buildSitemapIndexXml(origin, nowIso = new Date().toISOString().slice(0, 10)) {
+  const safeOrigin = sanitizeOrigin(origin) || 'http://localhost:3000';
+  const lastmod = /^\d{4}-\d{2}-\d{2}$/.test(nowIso) ? nowIso : new Date().toISOString().slice(0, 10);
+  const children = [
+    '/sitemap-pages.xml',
+    '/sitemap-platforms.xml',
+    '/sitemap-products.xml'
+  ];
+  const entries = children.map(loc => [
+    '  <sitemap>',
+    `    <loc>${escapeXml(`${safeOrigin}${loc}`)}</loc>`,
+    `    <lastmod>${escapeXml(lastmod)}</lastmod>`,
+    '  </sitemap>'
+  ].join('\n')).join('\n');
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    entries,
+    '</sitemapindex>',
+    ''
+  ].join('\n');
+}
+
+export function buildPagesSitemapXml(origin, nowIso = new Date().toISOString().slice(0, 10)) {
+  const safeOrigin = sanitizeOrigin(origin) || 'http://localhost:3000';
+  const lastmod = /^\d{4}-\d{2}-\d{2}$/.test(nowIso) ? nowIso : new Date().toISOString().slice(0, 10);
+  const entries = [
+    { loc: '/', changefreq: 'daily', priority: '1.0', lastmod },
+    { loc: '/deals', changefreq: 'hourly', priority: '0.9', lastmod },
+    { loc: '/grocery', changefreq: 'hourly', priority: '0.9', lastmod },
+    { loc: '/extension', changefreq: 'weekly', priority: '0.7', lastmod },
+    { loc: '/contact', changefreq: 'monthly', priority: '0.4', lastmod },
+    { loc: '/privacy', changefreq: 'yearly', priority: '0.3', lastmod },
+    { loc: '/terms', changefreq: 'yearly', priority: '0.3', lastmod }
+  ];
+  return renderUrlsetXml(safeOrigin, lastmod, entries, false);
+}
+
+export function buildPlatformsSitemapXml(
+  origin,
+  platforms = TOP_PLATFORMS,
+  nowIso = new Date().toISOString().slice(0, 10)
+) {
+  const safeOrigin = sanitizeOrigin(origin) || 'http://localhost:3000';
+  const lastmod = /^\d{4}-\d{2}-\d{2}$/.test(nowIso) ? nowIso : new Date().toISOString().slice(0, 10);
+  const entries = (Array.isArray(platforms) ? platforms : [])
+    .filter(p => p && typeof p.id === 'string' && /^[a-z0-9-]+$/i.test(p.id))
+    .map(p => ({
+      loc: `/platform/${encodeURIComponent(p.id)}`,
+      changefreq: 'daily',
+      priority: '0.8',
+      lastmod
+    }));
+  return renderUrlsetXml(safeOrigin, lastmod, entries, false);
+}
+
+export function buildProductsSitemapXml(
+  origin,
+  products = [],
+  nowIso = new Date().toISOString().slice(0, 10)
+) {
+  const safeOrigin = sanitizeOrigin(origin) || 'http://localhost:3000';
+  const lastmod = /^\d{4}-\d{2}-\d{2}$/.test(nowIso) ? nowIso : new Date().toISOString().slice(0, 10);
+  const seen = new Set();
+  const entries = [];
+  if (Array.isArray(products)) {
+    for (const item of products) {
+      if (!item || typeof item !== 'object') continue;
+      const pid = String(item.id || item.productId || '').trim();
+      if (!pid || pid.length > 200 || /[<>'"\\\s]/.test(pid)) continue;
+      const loc = `/product/${encodeURIComponent(pid)}`;
+      if (seen.has(loc)) continue;
+      seen.add(loc);
+
+      const imageUrl = safeHttpsOrHttpUrl(item.image || (Array.isArray(item.images) ? item.images[0] : ''));
+      const itemTitle = String(item.seo?.imageAlt || item.name || item.title || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+      entries.push({
+        loc,
+        changefreq: 'daily',
+        priority: Number(item.storeCount || 1) > 1 ? '0.9' : '0.7',
+        lastmod: toIsoDateOnly(item.lastUpdatedAt || item.firstSeenAt, lastmod),
+        image: imageUrl && itemTitle ? { loc: imageUrl, title: itemTitle } : null
+      });
+      if (entries.length >= 49000) break;
+    }
+  }
+  return renderUrlsetXml(safeOrigin, lastmod, entries, true);
+}
+
 function normalizeSeoPath(rawPath = '/') {
   const clean = String(rawPath || '/').split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
-  if (clean === '/' || clean === '/deals' || clean === '/extension' || clean === '/contact') {
+  if (clean === '/' || clean === '/deals' || clean === '/grocery' || clean === '/extension' || clean === '/contact') {
     return clean;
   }
   if (/^\/platform\/[a-z0-9-]+$/i.test(clean)) {
@@ -432,7 +536,7 @@ export function buildProductSeoBundle(product, origin = 'http://localhost:3000',
     p => p && String(p.id).toLowerCase() === platformId
   );
   const storeName = String(product.store || platformObj?.name || (platformId ? platformId.charAt(0).toUpperCase() + platformId.slice(1) : 'Indian Retailers')).trim();
-  const category = String(product.categoryLabel || product.category || '').trim();
+  const category = String(product.categoryLabel || product.category || product.seo?.category || '').trim();
 
   const rawStores = Array.isArray(product.stores) && product.stores.length > 0
     ? product.stores
@@ -874,6 +978,14 @@ export function getSeoRouteMeta(reqPath = '/', platforms = TOP_PLATFORMS) {
       keywords: `deals India, price drops today, cross-store comparison, best online offers, ${SITE_KEYWORDS}`
     };
   }
+  if (seoPath === '/grocery') {
+    return {
+      path: seoPath,
+      title: 'Grocery Price Compare — Zepto, Blinkit & Swiggy Instamart | Haggle',
+      description: 'Compare everyday grocery prices side by side across Zepto, Blinkit, and Swiggy Instamart in India. Check live availability and unit pricing on Haggle.',
+      keywords: `Zepto vs Blinkit vs Instamart, grocery price comparison India, Blinkit price check, Zepto prices, Swiggy Instamart prices, ${SITE_KEYWORDS}`
+    };
+  }
   if (seoPath === '/extension') {
     return {
       path: seoPath,
@@ -988,6 +1100,17 @@ export function buildInitialRouteHtml({
       `<p>Multi-store matches: ${Number(stats.multiStoreCount || 0).toLocaleString('en-IN')} · Observed drops: ${Number(stats.dropCount || 0).toLocaleString('en-IN')} · Indexed products: ${Number(stats.totalProducts || 0).toLocaleString('en-IN')}</p>`,
       listHtml,
       `<nav aria-label="Connected stores"><p>Browse by store: ${storeLinksHtml}</p></nav>`,
+      '</section>'
+    ].join('\n');
+  }
+
+  if (seoPath === '/grocery') {
+    return [
+      '<section style="padding:32px 20px;max-width:1120px;margin:0 auto;">',
+      '<h1>Grocery Price Comparison — Zepto, Blinkit &amp; Swiggy Instamart</h1>',
+      '<p>Compare everyday Indian grocery essentials, fresh produce, dairy, and pantry staples side by side across Zepto, Blinkit, and Swiggy Instamart.</p>',
+      '<p><a href="/deals">Cross-Store Deals</a> · <a href="/">Search All Products</a></p>',
+      `<nav aria-label="Connected stores"><p>Also compare across: ${storeLinksHtml}</p></nav>`,
       '</section>'
     ].join('\n');
   }

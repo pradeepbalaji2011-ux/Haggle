@@ -13,6 +13,7 @@ import { escapeHtml } from '../product-card.js?v=2';
 import { formatPrice } from '../config.js';
 import { proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from '../img.js';
 import { attachPredictiveSearch } from '../predictive-search.js?v=2';
+import { buildCardSeoMicrodata, updateListJsonLd } from '../seo-client.js';
 
 let currentProducts = [];
 let currentPage = 0;
@@ -679,13 +680,29 @@ function renderDealsGrid(viewport) {
     const ratingNum = Number(p.rating);
     const hasRating = Number.isFinite(ratingNum) && ratingNum > 0;
     const proxiedImg = safeImg ? proxyImg(safeImg) : '';
+    const prodId = p.productId || p.id || '';
+    const rawName = decodeEntities(p.name || 'Product');
+    const rawStore = decodeEntities(p.store || 'Verified Store');
+    const seo = buildCardSeoMicrodata({
+      product: p,
+      prodId,
+      name: rawName,
+      brand: decodeEntities(p.brand || ''),
+      store: rawStore,
+      price: currentPriceNum,
+      image: safeImg.startsWith('http') ? safeImg : '',
+      inStock: p.inStock !== false && p.outOfStock !== true,
+      rating: ratingNum,
+      reviews: p.reviews
+    });
 
     return `
-      <a href="${detailUrl}" class="hg-ed-prod-card">
+      <a href="${detailUrl}" class="hg-ed-prod-card" itemscope itemtype="https://schema.org/Product" ${seo.dataAttrs} title="${escapeHtml(seo.altText)}" aria-label="${escapeHtml(`Compare prices for ${seo.altText}`)}">
+        ${seo.microdataHtml}
         <div class="hg-ed-prod-media">
           ${discountPct >= 2 ? `<span class="hg-ed-discount-pill">-${discountPct}%</span>` : ''}
           ${proxiedImg
-            ? `<img src="${escapeHtml(proxiedImg)}" alt="${title}" loading="lazy" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
+            ? `<img src="${escapeHtml(proxiedImg)}" alt="${escapeHtml(seo.altText)}" title="${escapeHtml(seo.altText)}" itemprop="image" loading="lazy" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
             : PRODUCT_NO_IMG_HTML}
         </div>
         <div class="hg-ed-prod-body">
@@ -709,4 +726,5 @@ function renderDealsGrid(viewport) {
   }).join('');
 
   viewport.innerHTML = `<div class="hg-ed-deals-grid">${cardsHtml}</div>`;
+  updateListJsonLd(slice, { listName: 'Featured Deals', pagePath: '/' });
 }

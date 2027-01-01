@@ -27,7 +27,11 @@ import {
   restoreCatalogEntries
 } from '../catalog.js';
 import { buildRefreshQueue, runScheduledRefresh, getRefreshStatus } from '../refresh-queue.js';
-import { TOP_PLATFORMS, TOTAL_PLATFORMS } from '../platforms.js';
+import {
+  TOP_PLATFORMS,
+  filterOffersByPlatformEligibility,
+  getPlatformCoverageSummary
+} from '../platforms.js';
 import { buildPredictiveSuggestions } from '../suggest.js';
 
 const router = Router();
@@ -251,10 +255,23 @@ router.get('/search', searchRateLimiter, async (req, res) => {
         // 1. Filter for query relevance (accessories & model modifiers)
         const relevantProducts = filterRelevantProducts(rawProducts, q);
 
-        // 2. Deduplicate and merge listings of the same product across stores
-        const finalProducts = deduplicateProducts(relevantProducts);
+        // 1b. Filter out blatantly incompatible specialty stores (e.g. Vivo/Poorvika/Nykaa/FirstCry for groceries)
+        const platformEligibleProducts = filterOffersByPlatformEligibility(relevantProducts, q);
 
-        // 3. Prioritize products backed by Top 12 platforms & multi-store offers (without dropping secondary stores)
+        // 2. Deduplicate and merge listings of the same product across stores
+        const finalProducts = deduplicateProducts(platformEligibleProducts).map(p => {
+          if (Array.isArray(p.stores) && p.stores.length > 0) {
+            const cleanStores = filterOffersByPlatformEligibility(p.stores, {
+              name: p.name,
+              brand: p.brand,
+              category: p.category
+            });
+            return { ...p, stores: cleanStores, storeCount: cleanStores.length || p.storeCount };
+          }
+          return p;
+        });
+
+        // 3. Prioritize products backed by eligible platforms & multi-store offers
         const top12IdSet = new Set(TOP_PLATFORMS.map(p => p.id));
         finalProducts.sort((a, b) => {
           const aTop = a.top12Count ?? (top12IdSet.has(a.platformId) ? 1 : 0);
@@ -265,30 +282,22 @@ router.get('/search', searchRateLimiter, async (req, res) => {
           return (b.storeCount || 0) - (a.storeCount || 0);
         });
 
-        const matchedTop12Set = new Set();
-        for (const p of finalProducts) {
-          if (p.platformId && top12IdSet.has(p.platformId)) matchedTop12Set.add(p.platformId);
-          if (Array.isArray(p.stores)) {
-            for (const s of p.stores) {
-              if (s.platformId && top12IdSet.has(s.platformId)) matchedTop12Set.add(s.platformId);
-            }
-          }
-        }
-        const matchedIds = [...matchedTop12Set];
-        const missingIds = TOP_PLATFORMS.map(p => p.id).filter(id => !matchedTop12Set.has(id));
+        const coverage = getPlatformCoverageSummary(finalProducts, q);
 
         const responseData = {
           query: q,
           currency: 'INR',
           products: finalProducts,
           count: finalProducts.length,
+          category: coverage.category,
+          categoryLabel: coverage.categoryLabel,
           top12Coverage: {
-            matchedCount: matchedIds.length,
-            total: TOTAL_PLATFORMS,
-            matchedIds,
-            missingIds
+            matchedCount: coverage.matchedCount,
+            total: coverage.total,
+            matchedIds: coverage.matchedIds,
+            missingIds: coverage.missingIds
           },
-          provider: rawData.provider || 'Live Scraper (Amazon + Flipkart + AJIO + JioMart + IndiaMART + Shopsy + Myntra + Nykaa + Meesho + Tata CLiQ + FirstCry + Snapdeal)'
+          provider: rawData.provider || 'Live Scraper (Approved Indian Platforms)'
         };
 
         if (finalProducts.length > 0) {
@@ -345,28 +354,21 @@ router.get('/search', searchRateLimiter, async (req, res) => {
     if (responseData.products.length === 0) {
       const cat = searchCatalog(q, 40);
       if (cat.products.length > 0) {
-        const dedupedCat = deduplicateProducts(cat.products);
-        const top12IdSet = new Set(TOP_PLATFORMS.map(p => p.id));
-        const matchedSet = new Set();
-        for (const p of dedupedCat) {
-          if (p.platformId && top12IdSet.has(p.platformId)) matchedSet.add(p.platformId);
-          if (Array.isArray(p.stores)) {
-            for (const s of p.stores) {
-              if (s.platformId && top12IdSet.has(s.platformId)) matchedSet.add(s.platformId);
-            }
-          }
-        }
-        const matchedIds = [...matchedSet];
+        const eligibleCat = filterOffersByPlatformEligibility(cat.products, q);
+        const dedupedCat = deduplicateProducts(eligibleCat);
+        const catCoverage = getPlatformCoverageSummary(dedupedCat, q);
         return res.json({
           query: q,
           currency: 'INR',
           products: dedupedCat,
           count: dedupedCat.length,
+          category: catCoverage.category,
+          categoryLabel: catCoverage.categoryLabel,
           top12Coverage: {
-            matchedCount: matchedIds.length,
-            total: TOTAL_PLATFORMS,
-            matchedIds,
-            missingIds: TOP_PLATFORMS.map(p => p.id).filter(id => !matchedSet.has(id))
+            matchedCount: catCoverage.matchedCount,
+            total: catCoverage.total,
+            matchedIds: catCoverage.matchedIds,
+            missingIds: catCoverage.missingIds
           },
           fromCatalog: true,
           cached: true,
@@ -467,9 +469,32 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
           }
           if (catalogHit.rating != null && data.rating == null) data.rating = catalogHit.rating;
           if (catalogHit.reviews != null && data.reviewsCount == null) data.reviewsCount = catalogHit.reviews;
+          if (catalogHit.category && !data.category) data.category = catalogHit.category;
         }
 
-        // Record prices & index verified Top 12 store offers in catalog
+        // Enforce platform-to-category eligibility & honest relevant-platform coverage on every detail response
+        if (Array.isArray(data.stores) && data.stores.length > 0) {
+          const detailContext = {
+            name: data.title || cleanTitle,
+            brand: data.brand || options.brand || '',
+            category: data.category || ''
+          };
+          data.stores = filterOffersByPlatformEligibility(data.stores, detailContext);
+          const detailCoverage = getPlatformCoverageSummary(data.stores, detailContext);
+          data.category = detailCoverage.category;
+          data.categoryLabel = detailCoverage.categoryLabel;
+          data.totalPlatforms = detailCoverage.total;
+          data.comparedCount = data.stores.length;
+          data.top12Coverage = {
+            matchedCount: detailCoverage.matchedCount,
+            total: detailCoverage.total,
+            matchedIds: detailCoverage.matchedIds,
+            missingIds: detailCoverage.missingIds
+          };
+          data.comparedPlatformsNote = `Compared across ${detailCoverage.matchedCount} of ${detailCoverage.total} relevant platforms (${data.stores.length} store${data.stores.length === 1 ? '' : 's'} total)`;
+        }
+
+        // Record prices & index verified eligible store offers in catalog
         if (Array.isArray(data.stores) && data.stores.length > 0) {
           const thumb = Array.isArray(data.thumbnails) && data.thumbnails[0] ? data.thumbnails[0] : (options.image || null);
           upsertCatalogProducts(

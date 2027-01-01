@@ -26,7 +26,7 @@
  *     product data from live pages and only returned hardcoded fabricated products.
  */
 
-import { matchPlatform } from '../platforms.js';
+import { matchPlatform, isPlatformEligibleForProduct } from '../platforms.js';
 import { validateAndCleanBuyUrl } from '../links.js';
 import { filterRelevantProducts } from '../relevance.js';
 import { getPriceHistory, recordPrices, getFormattedPriceHistory } from '../db.js';
@@ -1158,6 +1158,7 @@ export async function searchShopping(query, options = {}) {
   const shouldRun = (id) => {
     if (NON_WORKING_DIRECT_SCRAPERS.has(id)) return false;
     if (allowSet && !allowSet.has(id)) return false;
+    if (!isPlatformEligibleForProduct(id, cleanQuery)) return false;
     return true;
   };
   const runIfEnabled = (id, fn) => {

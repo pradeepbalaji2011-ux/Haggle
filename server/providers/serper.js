@@ -14,7 +14,13 @@
  */
 
 import { validateAndCleanBuyUrl, unwrapTrackingUrl } from '../links.js';
-import { TOP_PLATFORMS, TOTAL_PLATFORMS, matchPlatform } from '../platforms.js';
+import {
+  TOP_PLATFORMS,
+  matchPlatform,
+  getEligiblePlatformIds,
+  filterOffersByPlatformEligibility,
+  getPlatformCoverageSummary
+} from '../platforms.js';
 import { recordPrices, getFormattedPriceHistory } from '../db.js';
 import { filterRelevantProducts } from '../relevance.js';
 
@@ -52,13 +58,6 @@ const AD_TRACKING_PARAMS = [
 ];
 
 const PLATFORM_BY_ID = new Map(TOP_PLATFORMS.map(p => [p.id, p]));
-
-const ORGANIC_GROUPS = [
-  ['amazon', 'flipkart'],
-  ['jiomart', 'tatacliq', 'myntra', 'ajio'],
-  ['vijaysales', 'poorvika', 'sangeetha', 'paiinternational', 'vivo', 'snapmint'],
-  ['nykaa', 'meesho', 'shopsy', 'firstcry', 'snapdeal', 'indiamart', 'bigbasket']
-];
 
 const PLATFORM_DEFAULT_QUERIES = {
   amazon: 'smartphone laptop headphones',
@@ -344,11 +343,20 @@ function buildCoreSearchQuery(rawTitle = '') {
 async function searchOrganicPlatformGroups(query, targetIds = null) {
   const cleanQ = String(query || '').trim();
   if (!cleanQ || !isSerperAvailable()) return [];
-  const targetSet = Array.isArray(targetIds) && targetIds.length > 0 ? new Set(targetIds) : null;
-  const groups = ORGANIC_GROUPS
-    .map(grp => targetSet ? grp.filter(id => targetSet.has(id)) : grp)
-    .filter(grp => grp.length > 0)
-    .slice(0, 2);
+  const eligibleIds = getEligiblePlatformIds(cleanQ);
+  const eligibleSet = new Set(eligibleIds);
+  const candidateIds = Array.isArray(targetIds) && targetIds.length > 0
+    ? targetIds.filter(id => eligibleSet.has(id) && PLATFORM_BY_ID.has(id))
+    : eligibleIds.filter(id => PLATFORM_BY_ID.has(id));
+
+  // Build up to 2 compact site: OR groups strictly from eligible platforms (prioritizing marketplaces + specialists)
+  const groups = [];
+  if (candidateIds.length > 0) {
+    const firstBatch = candidateIds.slice(0, 5);
+    const secondBatch = candidateIds.slice(5, 10);
+    if (firstBatch.length > 0) groups.push(firstBatch);
+    if (secondBatch.length > 0) groups.push(secondBatch);
+  }
 
   if (groups.length === 0) return [];
 
@@ -424,10 +432,12 @@ export async function searchShopping(query, options = {}) {
   }
 
   const relevant = filterRelevantProducts(products, cleanQuery);
-  const foundIds = getDistinctPlatformIds(relevant.length > 0 ? relevant : products);
+  const eligibleInitial = filterOffersByPlatformEligibility(relevant.length > 0 ? relevant : products, cleanQuery);
+  const foundIds = getDistinctPlatformIds(eligibleInitial);
 
   if (!options.skipOrganic && foundIds.size < 5 && isSerperAvailable()) {
-    const missingIds = TOP_PLATFORMS.map(p => p.id).filter(id => !foundIds.has(id));
+    const eligibleIds = getEligiblePlatformIds(cleanQuery);
+    const missingIds = eligibleIds.filter(id => !foundIds.has(id));
     const orgItems = await searchOrganicPlatformGroups(cleanQuery, missingIds);
     const perPlat = new Map();
     for (const item of orgItems) {
@@ -439,15 +449,17 @@ export async function searchShopping(query, options = {}) {
     }
   }
 
-  if (products.length > 0) {
-    recordPrices(products.filter(p => p.price && Number.isFinite(p.price))).catch(() => {});
+  const eligibleProducts = filterOffersByPlatformEligibility(products, cleanQuery);
+
+  if (eligibleProducts.length > 0) {
+    recordPrices(eligibleProducts.filter(p => p.price && Number.isFinite(p.price))).catch(() => {});
   }
 
   return {
     query: cleanQuery,
     currency: 'INR',
-    products,
-    count: products.length,
+    products: eligibleProducts,
+    count: eligibleProducts.length,
     provider: 'Google Shopping via Serper.dev'
   };
 }
@@ -600,16 +612,17 @@ export async function getProductDetail(productId, options = {}) {
     return a.price - b.price;
   });
 
-  const validPrices = stores.map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
+  const detailContext = { name: searchTitle, brand: detectBrand(searchTitle, options.brand) };
+  const eligibleStores = filterOffersByPlatformEligibility(stores, detailContext);
+  const coverage = getPlatformCoverageSummary(eligibleStores, detailContext);
+
+  const validPrices = eligibleStores.map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
   const lowestPrice = validPrices.length > 0 ? Math.min(...validPrices) : null;
   const highestPrice = validPrices.length > 0 ? Math.max(...validPrices) : lowestPrice;
   const avgPrice = validPrices.length > 0
     ? Math.round(validPrices.reduce((sum, p) => sum + p, 0) / validPrices.length)
     : lowestPrice;
   const savings = (lowestPrice && highestPrice && highestPrice > lowestPrice) ? (highestPrice - lowestPrice) : 0;
-
-  const matchedIds = [...getDistinctPlatformIds(stores)];
-  const missingIds = TOP_PLATFORMS.map(p => p.id).filter(id => !matchedIds.includes(id));
 
   const thumbnails = [];
   if (typeof options.image === 'string' && /^https?:\/\//i.test(options.image.trim())) {
@@ -622,9 +635,9 @@ export async function getProductDetail(productId, options = {}) {
   }
 
   const priceHistory = await getFormattedPriceHistory(searchTitle, 200);
-  if (stores.length > 0) {
+  if (eligibleStores.length > 0) {
     recordPrices(
-      stores
+      eligibleStores
         .filter(s => s.price && Number.isFinite(s.price))
         .map(s => ({ productId: cleanId, name: searchTitle, store: s.store, price: s.price, currency: 'INR' }))
     ).catch(() => {});
@@ -633,10 +646,12 @@ export async function getProductDetail(productId, options = {}) {
   return {
     productId: cleanId,
     title: searchTitle,
-    brand: detectBrand(searchTitle, options.brand),
+    brand: detailContext.brand,
+    category: coverage.category,
+    categoryLabel: coverage.categoryLabel,
     description: `${searchTitle} with live multi-platform price comparison across top Indian retailers.`,
     features: [
-      { title: 'Brand', value: detectBrand(searchTitle, options.brand) },
+      { title: 'Brand', value: detailContext.brand },
       { title: 'Product Name', value: searchTitle },
       { title: 'Warranty', value: 'Manufacturer warranty applicable at checkout' }
     ],
@@ -648,18 +663,18 @@ export async function getProductDetail(productId, options = {}) {
     currency: 'INR',
     rating: options.rating != null ? Number(options.rating) : null,
     reviewsCount: options.reviews != null ? Number(options.reviews) : null,
-    stores,
-    comparedCount: stores.length,
-    totalPlatforms: TOTAL_PLATFORMS,
+    stores: eligibleStores,
+    comparedCount: eligibleStores.length,
+    totalPlatforms: coverage.total,
     top12Coverage: {
-      matchedCount: matchedIds.length,
-      total: TOTAL_PLATFORMS,
-      matchedIds,
-      missingIds
+      matchedCount: coverage.matchedCount,
+      total: coverage.total,
+      matchedIds: coverage.matchedIds,
+      missingIds: coverage.missingIds
     },
-    comparedPlatformsNote: `Compared across ${matchedIds.length} of ${TOTAL_PLATFORMS} top platforms (${stores.length} store${stores.length === 1 ? '' : 's'} total)`,
+    comparedPlatformsNote: `Compared across ${coverage.matchedCount} of ${coverage.total} relevant platforms (${eligibleStores.length} store${eligibleStores.length === 1 ? '' : 's'} total)`,
     priceHistory,
-    availabilityStatus: stores.length > 0 ? 'AVAILABLE' : 'Currently not available on any platform'
+    availabilityStatus: eligibleStores.length > 0 ? 'AVAILABLE' : 'Currently not available on any platform'
   };
 }
 

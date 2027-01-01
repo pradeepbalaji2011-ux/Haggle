@@ -8,6 +8,7 @@
 
 import { fetchPlatformProducts } from '../api.js';
 import { renderProductCard, initGlassDashboardGrid, escapeHtml } from '../product-card.js?v=2';
+import { updateListJsonLd } from '../seo-client.js';
 
 export const PLATFORM_META = [
   { id: 'amazon', name: 'Amazon India', domain: 'amazon.in', category: 'General Marketplace', color: '#FF9900', chips: ['Smartphones', 'Laptops', 'Headphones', 'Smartwatches', 'Smart TVs'] },
@@ -326,6 +327,7 @@ export async function renderPlatformPage(container, platformId, query = '') {
       } else {
         gridContainer.innerHTML = filtered.map(renderProductCard).join('');
         initGlassDashboardGrid(gridContainer, { products: filtered });
+        updateListJsonLd(filtered, { listName: `${meta.name} Live Products`, pagePath: `/platform/${encodeURIComponent(meta.id)}` });
       }
     }
 

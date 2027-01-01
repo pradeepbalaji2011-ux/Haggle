@@ -10,6 +10,7 @@ import { fetchCrossStoreDeals } from '../api.js';
 import { renderProductCard, initGlassDashboardGrid, escapeHtml } from '../product-card.js?v=2';
 import { formatPrice } from '../config.js';
 import { PLATFORM_META } from './platform.js?v=2';
+import { updateListJsonLd } from '../seo-client.js';
 
 let activeTab = 'all';
 let activeStore = 'all';
@@ -117,6 +118,7 @@ function renderDealsList(container) {
     gridEl.innerHTML = `<div class="search-results-grid">${items.map(p => renderProductCard(p)).join('')}</div>`;
   }
   initGlassDashboardGrid(gridEl);
+  updateListJsonLd(items, { listName: 'Verified Cross-Store Deals', pagePath: '/deals' });
 }
 
 function syncControlState(container) {

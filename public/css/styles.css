@@ -3690,7 +3690,7 @@ body {
 .search-page-bar input:focus { border-color: var(--cerulean-blue); }
 .search-page-submit {
   background-color: var(--cerulean-blue);
-  color: var(--text-snow);
+  color: #FFFFFF;
 }
 
 /* ── Trend pills ────────────────────────────────────────────────────────── */
@@ -3745,7 +3745,7 @@ body {
 }
 .store-badge-pill.toprated {
   background-color: var(--cerulean-blue);
-  color: var(--text-snow);
+  color: #FFFFFF;
 }
 .card-view-btn { color: var(--cerulean-light); }
 .card-rating { color: #F59E0B; }
@@ -3783,7 +3783,7 @@ body {
 .product-card:hover .shuffle-action-btn,
 .shuffle-product-card:hover .shuffle-action-btn {
   background-color: var(--cerulean-blue);
-  color: var(--text-snow);
+  color: #FFFFFF;
   border-color: var(--cerulean-blue);
 }
 .wishlist-action-btn.saved {
@@ -3792,14 +3792,24 @@ body {
   background-color: rgba(255,45,149,0.08);
 }
 
-/* Wishlist buy link */
+/* Wishlist & Alert buy buttons (white text on emerald in both themes) */
 .wishlist-buy-link {
   background-color: var(--cerulean-blue);
-  color: var(--text-snow);
+  color: #FFFFFF !important;
+  text-decoration: none;
+}
+.wishlist-buy-link:hover {
+  background-color: var(--cerulean-hover);
+  color: #FFFFFF !important;
 }
 .alert-buy-btn {
   background-color: var(--cerulean-blue);
-  color: var(--text-snow);
+  color: #FFFFFF !important;
+  text-decoration: none;
+}
+.alert-buy-btn:hover {
+  background-color: var(--cerulean-hover);
+  color: #FFFFFF !important;
 }
 
 /* Remove / danger buttons */
@@ -9874,10 +9884,13 @@ h1, h2, h3, h4 {
 .rv-thumb-wrap .product-no-img,
 .wishlist-thumb-link .product-no-img,
 .compare-col-img .product-no-img {
-  min-height: 80px;
-  padding: 8px;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+  padding: 6px;
   gap: 4px;
-  font-size: 0.65rem;
+  font-size: 0.62rem;
+  line-height: 1.15;
 }
 
 .rv-thumb-wrap .product-no-img svg,
@@ -16879,7 +16892,29 @@ body {
   background: var(--bg-surface);
   border-radius: 14px;
   padding: 18px;
+  gap: 16px;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.hg-dedicated-item .wishlist-thumb-link {
+  width: 72px;
+  height: 72px;
+  padding: 4px;
+  overflow: hidden;
+  border-radius: 10px;
+}
+
+.hg-dedicated-item .alert-item-info,
+.hg-dedicated-item .wishlist-item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.hg-dedicated-panel {
+  border-top: none !important;
+  border-left: none !important;
+  border-right: none !important;
+  border-bottom: none !important;
 }
 
 .hg-dedicated-item:hover {

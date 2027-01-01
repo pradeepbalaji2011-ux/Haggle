@@ -10,6 +10,7 @@ import { buildAffiliateGoUrl } from '../api.js';
 import { PriceAlerts } from '../alerts.js';
 import { escapeHtml, formatPrice } from '../product-card.js?v=2';
 import { proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from '../img.js';
+import { buildCardSeoMicrodata } from '../seo-client.js';
 
 const ICONS = {
   bell: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
@@ -63,12 +64,23 @@ function renderAlertsList(alerts, activeTab = 'all') {
     const safeBuy = safeExternalUrl(a.buyUrl);
     const trackedBuy = safeBuy ? (buildAffiliateGoUrl(safeBuy, a.platformId || '') || safeBuy) : '';
     const imgUrl = isValidProductImageUrl(a.image) ? proxyImg(a.image) : '';
+    const seo = buildCardSeoMicrodata({
+      product: a,
+      prodId,
+      name: cleanName,
+      brand: decodeEntities(a.brand || ''),
+      store: a.store || 'Indian Store',
+      price: currentP,
+      image: isValidProductImageUrl(a.image) ? a.image : '',
+      inStock: a.inStock !== false
+    });
 
     return `
-      <article class="alert-item-card hg-dedicated-item" data-alert-id="${escapeHtml(prodId)}">
-        <a href="${detailUrl}" class="wishlist-thumb-link">
+      <article class="alert-item-card hg-dedicated-item" data-alert-id="${escapeHtml(prodId)}" itemscope itemtype="https://schema.org/Product" ${seo.dataAttrs}>
+        ${seo.microdataHtml}
+        <a href="${detailUrl}" class="wishlist-thumb-link" title="${escapeHtml(seo.altText)}">
           ${imgUrl
-            ? `<img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(cleanName)}" class="wishlist-item-img" ${IMG_PERF_ATTRS} width="84" height="84" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />`
+            ? `<img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(seo.altText)}" title="${escapeHtml(seo.altText)}" itemprop="image" class="wishlist-item-img" ${IMG_PERF_ATTRS} width="84" height="84" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />`
             : PRODUCT_NO_IMG_HTML}
         </a>
         <div class="alert-item-info">

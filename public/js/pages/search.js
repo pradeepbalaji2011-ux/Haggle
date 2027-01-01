@@ -13,6 +13,7 @@ import { renderRecentlyViewedStrip } from '../recently-viewed.js';
 import { proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, PRODUCT_NO_IMG_HTML } from '../img.js';
 import { formatPrice } from '../config.js';
 import { attachPredictiveSearch } from '../predictive-search.js?v=2';
+import { updateListJsonLd } from '../seo-client.js';
 
 let latestSearchRequestId = 0;
 
@@ -317,6 +318,7 @@ export async function renderSearchPage(container, query) {
         gridContainer.innerHTML = filtered.map(renderProductCard).join('');
         initGlassDashboardGrid(gridContainer, { products: filtered });
         attachQuickCompareButtons(gridContainer, filtered);
+        updateListJsonLd(filtered, { listName: `Search results for ${decodedQuery}`, pagePath: `/` });
       }
     }
 

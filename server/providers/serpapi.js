@@ -7,7 +7,13 @@
  */
 
 import { validateAndCleanBuyUrl, unwrapTrackingUrl } from '../links.js';
-import { TOP_PLATFORMS, TOTAL_PLATFORMS, matchPlatform } from '../platforms.js';
+import {
+  TOP_PLATFORMS,
+  matchPlatform,
+  getEligiblePlatformIds,
+  filterOffersByPlatformEligibility,
+  getPlatformCoverageSummary
+} from '../platforms.js';
 import { getPriceHistory, recordPrices, getFormattedPriceHistory } from '../db.js';
 import { filterRelevantProducts } from '../relevance.js';
 
@@ -243,9 +249,10 @@ function getDistinctTop12Ids(items = []) {
   return ids;
 }
 
-function getMissingTop12Ids(items = []) {
+function getMissingTop12Ids(items = [], query = '') {
   const present = getDistinctTop12Ids(items);
-  return TOP_PLATFORMS.map(p => p.id).filter(id => !present.has(id));
+  const eligibleIds = query ? getEligiblePlatformIds(query) : TOP_PLATFORMS.map(p => p.id);
+  return eligibleIds.filter(id => !present.has(id));
 }
 
 function extractRichSnippetPrice(r) {
@@ -293,13 +300,15 @@ async function searchOrganicTop12Groups(query, targetPlatformIds = null) {
   const cleanQ = String(query || '').trim();
   if (!cleanQ) return [];
 
+  const eligibleIds = getEligiblePlatformIds(cleanQ);
+  const eligibleSet = new Set(eligibleIds);
   const targetSet = Array.isArray(targetPlatformIds) && targetPlatformIds.length > 0
-    ? new Set(targetPlatformIds)
-    : null;
+    ? new Set(targetPlatformIds.filter(id => eligibleSet.has(id)))
+    : eligibleSet;
 
-  // Pick up to 2 balanced groups covering the missing platforms
+  // Pick balanced groups covering strictly the eligible missing platforms
   const groupsToQuery = TOP12_ORGANIC_GROUPS
-    .map(group => targetSet ? group.filter(id => targetSet.has(id)) : group)
+    .map(group => group.filter(id => targetSet.has(id)))
     .filter(group => group.length > 0);
 
   if (groupsToQuery.length === 0) return [];
@@ -572,7 +581,7 @@ export async function searchShopping(query, options = {}) {
   // Run balanced grouped organic search across MISSING Top 12 platforms
   // whenever fewer than 6 distinct Top 12 platforms are represented.
   if (!options.skipOrganic && top12Found.size < 6) {
-    const missingIds = getMissingTop12Ids(relevantProducts);
+    const missingIds = getMissingTop12Ids(relevantProducts, cleanQuery);
     const organicItems = await searchOrganicTop12Groups(cleanQuery, missingIds);
     // Keep up to 2 best results per Top 12 platform so every matched platform appears cleanly
     const perPlatCount = new Map();
@@ -806,7 +815,7 @@ export async function getProductDetail(productId, options = {}) {
 
   if (searchTitle) {
     const coreQuery = buildCoreSearchQuery(searchTitle);
-    const missingTop12 = getMissingTop12Ids(stores);
+    const missingTop12 = getMissingTop12Ids(stores, searchTitle);
     const needShoppingFallback = stores.length < 3 || getDistinctTop12Ids(stores).size < 3;
     const needOrganicTop12 = missingTop12.length >= 2;
 
@@ -969,7 +978,11 @@ export async function getProductDetail(productId, options = {}) {
   const finalTitle = pr.title || options.title || searchTitle || 'Product Details';
   const brand = detectBrand(finalTitle, pr.brand || options.brand);
 
-  const validPrices = stores.map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
+  const detailContext = { name: finalTitle, brand };
+  const eligibleStores = filterOffersByPlatformEligibility(stores, detailContext);
+  const coverage = getPlatformCoverageSummary(eligibleStores, detailContext);
+
+  const validPrices = eligibleStores.map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
   const fallbackOptPrice = options.price ? Number(String(options.price).replace(/[^\d.]/g, '')) : NaN;
   const lowestPrice = validPrices.length > 0
     ? Math.min(...validPrices)
@@ -980,10 +993,8 @@ export async function getProductDetail(productId, options = {}) {
     : lowestPrice;
   const savings = (lowestPrice && highestPrice && highestPrice > lowestPrice) ? (highestPrice - lowestPrice) : 0;
 
-  const uniquePlatforms = new Set(stores.map(s => s.store));
+  const uniquePlatforms = new Set(eligibleStores.map(s => s.store));
   const comparedCount = uniquePlatforms.size;
-  const top12MatchedIds = [...getDistinctTop12Ids(stores)];
-  const top12MissingIds = TOP_PLATFORMS.map(p => p.id).filter(id => !top12MatchedIds.includes(id));
 
   let thumbnails = Array.isArray(pr.thumbnails) && pr.thumbnails.length > 0
     ? pr.thumbnails.filter(t => typeof t === 'string' && /^https?:\/\//i.test(t.trim()))
@@ -994,9 +1005,9 @@ export async function getProductDetail(productId, options = {}) {
 
   const priceHistory = await getFormattedPriceHistory(finalTitle, 200);
 
-  if (stores.length > 0) {
+  if (eligibleStores.length > 0) {
     recordPrices(
-      stores
+      eligibleStores
         .filter(s => s.price && Number.isFinite(s.price))
         .map(s => ({
           productId: cleanId,
@@ -1012,6 +1023,8 @@ export async function getProductDetail(productId, options = {}) {
     productId: cleanId,
     title: finalTitle,
     brand,
+    category: coverage.category,
+    categoryLabel: coverage.categoryLabel,
     description: pr.about_the_product?.description || `${finalTitle} with live multi-platform price comparison across verified Indian retailers.`,
     features: pr.about_the_product?.features || pr.product_attributes || [
       { title: 'Brand', value: brand },
@@ -1026,17 +1039,17 @@ export async function getProductDetail(productId, options = {}) {
     currency: 'INR',
     rating: pr.rating != null ? Number(pr.rating) : (options.rating != null ? Number(options.rating) : null),
     reviewsCount: pr.reviews != null ? Number(pr.reviews) : (options.reviews != null ? Number(options.reviews) : null),
-    stores,
+    stores: eligibleStores,
     comparedCount,
-    totalPlatforms: TOTAL_PLATFORMS,
+    totalPlatforms: coverage.total,
     top12Coverage: {
-      matchedCount: top12MatchedIds.length,
-      total: TOTAL_PLATFORMS,
-      matchedIds: top12MatchedIds,
-      missingIds: top12MissingIds
+      matchedCount: coverage.matchedCount,
+      total: coverage.total,
+      matchedIds: coverage.matchedIds,
+      missingIds: coverage.missingIds
     },
-    comparedPlatformsNote: `Compared across ${top12MatchedIds.length} of ${TOTAL_PLATFORMS} top platforms (${comparedCount} store${comparedCount === 1 ? '' : 's'} total)`,
+    comparedPlatformsNote: `Compared across ${coverage.matchedCount} of ${coverage.total} relevant platforms (${comparedCount} store${comparedCount === 1 ? '' : 's'} total)`,
     priceHistory,
-    availabilityStatus: stores.length > 0 ? 'AVAILABLE' : 'Currently not available on any platform'
+    availabilityStatus: eligibleStores.length > 0 ? 'AVAILABLE' : 'Currently not available on any platform'
   };
 }

@@ -8,6 +8,7 @@
 
 import { formatPrice as formatInr } from './config.js';
 import { proxyImg, decodeEntities as sharedDecodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from './img.js';
+import { buildCardSeoMicrodata } from './seo-client.js';
 
 export function escapeHtml(str = '') {
   return String(str || '').replace(/[&<>"']/g, ch => ({
@@ -84,10 +85,6 @@ export function renderProductCard(product) {
 
   const proxiedImg = safeImg ? proxyImg(safeImg) : '';
 
-  const imageSrc = proxiedImg
-    ? `<img src="${escapeHtml(proxiedImg)}" alt="${escapeHtml(cleanName)}" class="card-img" loading="lazy" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
-    : PRODUCT_NO_IMG_HTML;
-
   const lowestPrice = product.lowestPrice ?? product.price;
   const primaryStore = product.store || (product.stores && product.stores[0]?.store) || 'Verified Retailer';
   const offerCount = Array.isArray(product.stores)
@@ -105,9 +102,27 @@ export function renderProductCard(product) {
     ? `<span class="stock-badge in-stock">\u25CF In stock</span>`
     : `<span class="stock-badge out-of-stock">\u25CB Not available</span>`;
 
+  const seo = buildCardSeoMicrodata({
+    product,
+    prodId,
+    name: cleanName,
+    brand: cleanBrand,
+    store: primaryStore,
+    price: lowestPrice,
+    image: safeImg.startsWith('http') ? safeImg : '',
+    inStock: isAvailable,
+    rating: product.rating,
+    reviews: product.reviews
+  });
+
+  const imageSrc = proxiedImg
+    ? `<img src="${escapeHtml(proxiedImg)}" alt="${escapeHtml(seo.altText)}" title="${escapeHtml(seo.altText)}" itemprop="image" class="card-img" loading="lazy" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
+    : PRODUCT_NO_IMG_HTML;
+
   return `
-    <article class="product-card" data-product-id="${escapeHtml(prodId)}">
-      <a href="${detailUrl}" class="card-link" aria-label="View details for ${escapeHtml(cleanName)}">
+    <article class="product-card" data-product-id="${escapeHtml(prodId)}" itemscope itemtype="https://schema.org/Product" ${seo.dataAttrs}>
+      ${seo.microdataHtml}
+      <a href="${detailUrl}" class="card-link" title="${escapeHtml(seo.altText)}" aria-label="${escapeHtml(`Compare prices for ${seo.altText}`)}">
         <div class="card-image-wrap">
           ${imageSrc}
           <div class="card-badge-row">

@@ -22,9 +22,10 @@ import { startTrendingUpdater } from './chatbot/trending-updater.js';
 import { startPriceScheduler, getPriceSchedulerStatus } from './chatbot/scheduler.js';
 import { isMailerConfigured, getMailerStatus } from './mailer.js';
 import { getPriceHistoryStats, getPriceHistoryPersistenceStatus, hydratePriceHistoryFromRemote, flushPriceHistoryRemotePush } from './db.js';
-import { getCatalogStats, upsertCatalogProducts, hydrateCatalogFromRemote, exportCatalogEntries, findCatalogEntry, getCatalogByPlatform, flushCatalogNow, pushCatalogToRemoteNow } from './catalog.js';
+import { getCatalogStats, upsertCatalogProducts, hydrateCatalogFromRemote, exportCatalogEntries, findCatalogEntry, getCatalogByPlatform, flushCatalogNow, pushCatalogToRemoteNow, backfillCatalogSeo } from './catalog.js';
 import { startAutoRefreshScheduler, getRefreshStatus } from './refresh-queue.js';
-import { resolveSiteOrigin, buildRobotsTxt, buildSitemapXml, isAlternateHostRequest, buildInitialRouteHtml, injectSeoHead, parseProductPath } from './seo.js';
+import { resolveSiteOrigin, buildRobotsTxt, buildSitemapXml, buildSitemapIndexXml, buildPagesSitemapXml, buildPlatformsSitemapXml, buildProductsSitemapXml, isAlternateHostRequest, buildInitialRouteHtml, injectSeoHead, parseProductPath } from './seo.js';
+import { computeSeoCoverage, buildFullProductSeo } from './seo-engine.js';
 import { applyAffiliateTag, resolveApprovedOutboundUrl, recordOutboundClick, getAffiliateStatus } from './affiliate.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -220,6 +221,33 @@ app.get('/api/affiliate/status', (_req, res) => {
   res.json({ ok: true, ...getAffiliateStatus() });
 });
 
+// Automated SEO Engine status & per-product SEO metadata endpoints
+app.get('/api/seo/status', (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60');
+  let entries = [];
+  try {
+    entries = exportCatalogEntries();
+  } catch {
+    entries = [];
+  }
+  const coverage = computeSeoCoverage(entries, resolveSiteOrigin(req));
+  res.json({ ok: true, ...coverage });
+});
+
+app.get('/api/seo/product/:id', (req, res) => {
+  const pid = String(req.params.id || '').trim();
+  if (!pid || pid.length > 240) {
+    return res.status(400).json({ ok: false, error: 'Invalid product ID' });
+  }
+  const entry = findCatalogEntry({ productId: pid });
+  if (!entry) {
+    return res.status(404).json({ ok: false, error: 'Product not found in catalog' });
+  }
+  const { tags, bundle } = buildFullProductSeo(entry, resolveSiteOrigin(req), TOP_PLATFORMS);
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.json({ ok: true, productId: entry.id, seo: tags, bundle });
+});
+
 // Safe public status endpoint for the Haggle Companion download & sync page (#/extension)
 app.get('/api/extension/status', (_req, res) => {
   let version = '1.2.3';
@@ -330,6 +358,36 @@ app.get('/sitemap.xml', (req, res) => {
     catalogProducts = [];
   }
   res.send(buildSitemapXml(resolveSiteOrigin(req), TOP_PLATFORMS, new Date().toISOString().slice(0, 10), catalogProducts));
+});
+
+app.get('/sitemap_index.xml', (req, res) => {
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(buildSitemapIndexXml(resolveSiteOrigin(req), new Date().toISOString().slice(0, 10)));
+});
+
+app.get('/sitemap-pages.xml', (req, res) => {
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(buildPagesSitemapXml(resolveSiteOrigin(req), new Date().toISOString().slice(0, 10)));
+});
+
+app.get('/sitemap-platforms.xml', (req, res) => {
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(buildPlatformsSitemapXml(resolveSiteOrigin(req), TOP_PLATFORMS, new Date().toISOString().slice(0, 10)));
+});
+
+app.get('/sitemap-products.xml', (req, res) => {
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  let catalogProducts = [];
+  try {
+    catalogProducts = exportCatalogEntries();
+  } catch {
+    catalogProducts = [];
+  }
+  res.send(buildProductsSitemapXml(resolveSiteOrigin(req), catalogProducts, new Date().toISOString().slice(0, 10)));
 });
 
 // Static files & frontend SPA fallback (index: false so index.html gets absolute SEO tags)
@@ -524,6 +582,14 @@ async function startServer() {
     await hydrateUsersFromRemote().catch(() => {});
     await hydrateCatalogFromRemote().catch(() => {});
     await hydratePriceHistoryFromRemote().catch(() => {});
+
+    // Run automated SEO Engine backfill across all existing catalog products
+    try {
+      const seoStats = backfillCatalogSeo();
+      console.log(`✓ SEO Engine ready: ${seoStats.enriched} enriched, ${seoStats.skipped} already indexed (${seoStats.total} total).`);
+    } catch (err) {
+      console.warn('[seo-engine] Startup backfill warning:', err?.message || err);
+    }
 
     // Start background trending, price tracker & optional catalog auto-refresh scheduler
     startTrendingUpdater();

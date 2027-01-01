@@ -5,6 +5,22 @@
  * Every offer from any other store is dropped.
  */
 
+import {
+  isPlatformEligibleForProduct,
+  getEligiblePlatformsForProduct,
+  getEligiblePlatformIds,
+  filterOffersByPlatformEligibility,
+  getPlatformCoverageSummary
+} from '../public/js/platform-eligibility.js';
+
+export {
+  isPlatformEligibleForProduct,
+  getEligiblePlatformsForProduct,
+  getEligiblePlatformIds,
+  filterOffersByPlatformEligibility,
+  getPlatformCoverageSummary
+};
+
 export const TOP_PLATFORMS = [
   {
     id: 'amazon',

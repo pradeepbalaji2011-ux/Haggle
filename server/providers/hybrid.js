@@ -26,7 +26,13 @@ import {
 } from './amazon-creators.js';
 import { NEW_STORE_SCRAPERS } from './new-stores.js';
 import { filterRelevantProducts } from '../relevance.js';
-import { TOP_PLATFORMS, TOTAL_PLATFORMS } from '../platforms.js';
+import {
+  TOP_PLATFORMS,
+  TOTAL_PLATFORMS,
+  getEligiblePlatformIds,
+  filterOffersByPlatformEligibility,
+  getPlatformCoverageSummary
+} from '../platforms.js';
 
 export const SERP_FIRST_PLATFORMS = new Set([
   'nykaa', 'meesho', 'jiomart', 'snapdeal', 'tatacliq',
@@ -199,8 +205,8 @@ export async function searchShopping(query, deps = {}) {
         return mergeOfficial({ ...apiRes, activeProvider: providerName }, officialRaw);
       }
 
-      const missingScrapable = TOP_PLATFORMS
-        .map(p => p.id)
+      const eligibleForQuery = getEligiblePlatformIds(query);
+      const missingScrapable = eligibleForQuery
         .filter(id => !coveredIds.has(id) && !NON_WORKING_DIRECT.has(id));
 
       if (missingScrapable.length === 0) {
@@ -346,30 +352,37 @@ export async function getProductDetail(productId, options = {}, deps = {}) {
     });
 
     const base = apiStores.length > 0 ? apiRes : htmlRes;
-    const validPrices = merged.map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
+    const detailContext = {
+      name: base.title || options.title || '',
+      brand: base.brand || options.brand || '',
+      category: base.category || ''
+    };
+    const eligibleMerged = filterOffersByPlatformEligibility(merged, detailContext);
+    const coverage = getPlatformCoverageSummary(eligibleMerged, detailContext);
+    const validPrices = eligibleMerged.map(s => s.price).filter(p => Number.isFinite(p) && p > 0);
     const lowestPrice = validPrices.length > 0 ? Math.min(...validPrices) : base.lowestPrice;
     const highestPrice = validPrices.length > 0 ? Math.max(...validPrices) : base.highestPrice;
     const avgPrice = validPrices.length > 0 ? Math.round(validPrices.reduce((sum, p) => sum + p, 0) / validPrices.length) : base.avgPrice;
     const savings = (lowestPrice && highestPrice && highestPrice > lowestPrice) ? (highestPrice - lowestPrice) : 0;
-    const matchedIds = [...countDistinctTop12(merged)];
-    const missingIds = TOP_PLATFORMS.map(p => p.id).filter(id => !matchedIds.includes(id));
 
     return {
       ...base,
-      stores: merged,
+      category: coverage.category,
+      categoryLabel: coverage.categoryLabel,
+      stores: eligibleMerged,
       lowestPrice,
       highestPrice,
       avgPrice,
       savings,
-      comparedCount: merged.length,
-      totalPlatforms: TOTAL_PLATFORMS,
+      comparedCount: eligibleMerged.length,
+      totalPlatforms: coverage.total,
       top12Coverage: {
-        matchedCount: matchedIds.length,
-        total: TOTAL_PLATFORMS,
-        matchedIds,
-        missingIds
+        matchedCount: coverage.matchedCount,
+        total: coverage.total,
+        matchedIds: coverage.matchedIds,
+        missingIds: coverage.missingIds
       },
-      comparedPlatformsNote: `Compared across ${matchedIds.length} of ${TOTAL_PLATFORMS} top platforms (${merged.length} store${merged.length === 1 ? '' : 's'} total)`,
+      comparedPlatformsNote: `Compared across ${coverage.matchedCount} of ${coverage.total} relevant platforms (${eligibleMerged.length} store${eligibleMerged.length === 1 ? '' : 's'} total)`,
       activeProvider: htmlStores.length > 0 && apiStores.length > 0 ? 'hybrid-merged' : (apiStores.length > 0 ? providerName : 'html-scraper')
     };
   };
