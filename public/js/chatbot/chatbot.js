@@ -10,8 +10,8 @@ import { proxyImg } from '../img.js';
 
 const DEFAULT_STARTERS = [
   { label: 'Best deals', desc: 'Lowest observed prices today', msg: 'What are the best deals right now?' },
-  { label: 'Catalog overview', desc: 'Browse stores & categories', msg: 'How many products are in Haggle?' },
-  { label: 'Supported stores', desc: 'Top Indian retailers', msg: 'Which stores does Haggle support?' },
+  { label: 'Shop by budget', desc: 'Find products in your range', msg: 'Show me phones under ₹20,000' },
+  { label: 'Compare groceries', desc: 'Compare packs and prices', msg: 'How does grocery comparison work?' },
   { label: 'How Haggle works', desc: 'Alerts, extension & web app', msg: 'How do I use Haggle?' }
 ];
 
@@ -62,6 +62,15 @@ function readPageContext() {
   const pathname = String(window.location.pathname || '');
   const ctx = { route: hash || pathname || '/' };
 
+  try {
+    const pin = localStorage.getItem('haggle_grocery_pincode');
+    if (/^[1-9]\d{5}$/.test(pin || '')) ctx.pincode = pin;
+  } catch { /* Storage is optional. */ }
+  if (ctx.route.includes('/grocery')) {
+    ctx.productTitle = document.querySelector('.gpdp-title')?.textContent?.trim().slice(0, 200);
+    ctx.pincode ||= '560102';
+    return ctx;
+  }
   const hashProd = hash.match(/^#\/product\/([^?]+)/);
   const pathProd = pathname.match(/^\/product\/([^/?#]+)/);
   const rawId = hashProd ? hashProd[1] : (pathProd ? pathProd[1] : '');
@@ -256,7 +265,12 @@ class HaggleAssistant {
     if (chipsEl) chipsEl.innerHTML = '';
 
     const ctx = readPageContext();
-    const starters = ctx.productTitle ? PRODUCT_STARTERS : DEFAULT_STARTERS;
+    const starters = ctx.route.includes('/grocery') ? [
+      { label:'Check prices', desc:'Use your delivery area', msg:ctx.productTitle ? 'Compare prices for this product' : 'Amul Taaza milk 500 ml price' },
+      { label:'Compare pack sizes', desc:'Calculate cost per kg', msg:'500 g for ₹80 vs 1 kg for ₹150' },
+      { label:'Change location', desc:'Delivery by pincode', msg:'How to change grocery location?' },
+      { label:'Missing prices', desc:'Understand store coverage', msg:'Why are grocery prices missing?' }
+    ] : ctx.productTitle ? PRODUCT_STARTERS : DEFAULT_STARTERS;
     const heading = ctx.productTitle
       ? `Questions about this product?`
       : 'Ask anything about Haggle';
@@ -470,7 +484,8 @@ class HaggleAssistant {
 
     const historyForApi = this.messages.slice(-10).map(m => ({
       role: m.role === 'bot' ? 'assistant' : 'user',
-      content: m.content
+      content: m.content,
+      focusId: m.focusId
     }));
     const pageContext = readPageContext();
 
@@ -520,7 +535,7 @@ class HaggleAssistant {
               this.scrollToBottom();
             }
             if (data.done) {
-              this.messages.push({ role: 'bot', content: fullText });
+              this.messages.push({ role: 'bot', content: fullText, focusId: data.cards?.[0]?.id });
               if (data.verdict) this.renderVerdict(bubble, data.verdict);
               if (Array.isArray(data.cards) && data.cards.length > 0) this.renderCards(bubble, data.cards);
               if (Array.isArray(data.specTable) && data.specTable.length > 0) this.renderSpecTable(bubble, data.specTable);

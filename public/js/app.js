@@ -12,7 +12,7 @@
  */
 
 import { AuthState } from './auth.js';
-import { renderHomePage } from './pages/home.js?v=9';
+import { renderHomePage } from './pages/home.js?v=10';
 import { renderSearchPage } from './pages/search.js?v=6';
 import { renderProductPage, cancelProductRender } from './pages/product.js?v=9';
 import { renderProfilePage } from './pages/profile.js?v=3';
@@ -336,7 +336,7 @@ export async function router() {
       description: 'Download the Haggle Companion browser extension to compare live prices on product pages and sync fresh prices across top Indian stores.',
       path: '/extension'
     });
-    const { renderExtensionPage } = await import('./pages/extension.js?v=2');
+    const { renderExtensionPage } = await import('./pages/extension.js?v=3');
     await renderExtensionPage(appRoot);
     return;
   }

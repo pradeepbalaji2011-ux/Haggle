@@ -422,8 +422,12 @@ export function generateDeterministicResponse(intent, entity = {}, retrievedData
 
   // 6. No matching products found
   if (!p1) {
-    text = `I checked Haggle's verified catalog and live connected stores for **"${query}"**, but didn't find a matching listing right now.\n\n**Tips:**\n• Try a shorter brand or model name (e.g., *"realme"*, *"Acer laptop"*, *"earbuds"*, *"stroller"*)\n• Or browse one of our **top supported retailers** directly.`;
-    spokenSummary = `I couldn't find verified listings for ${query} right now. Try a shorter name or browse Deals.`;
+    const scope = [entity.targetStore, entity.budgetMin ? 'from ' + fmt(entity.budgetMin) : '', entity.budgetMax ? 'up to ' + fmt(entity.budgetMax) : ''].filter(Boolean).join(' ');
+    text = !entity.productName && !entity.targetStore && !scope
+      ? 'Which product do you mean? Send its brand, model and variant, or open a product page and ask again.'
+      : `I couldn’t verify a matching listing for **${query}** ${scope}. Try a different model, size, retailer or budget.`.replace(' .','.');
+    if (retrievedData.source === 'timeout') text += ' The live search is taking longer than usual. Try again shortly.';
+    spokenSummary = text.replaceAll('**','');
     return {
       text,
       spokenSummary,
@@ -445,11 +449,11 @@ export function generateDeterministicResponse(intent, entity = {}, retrievedData
 
   // Build real insights & cards (single focused card on single-product detail/spec intents)
   const isSingleProductIntent = [
-    'product_summary', 'specifications', 'spec_attribute', 'reviews_ratings',
+    'product_summary', 'specifications', 'spec_attribute', 'reviews_ratings', 'suitability',
     'warranty_delivery', 'availability', 'price_history', 'price_drop_trend', 'should_i_buy'
   ].includes(intent);
   cards = buildProductCards(isSingleProductIntent ? products.slice(0, 1) : products);
-  const { insights, stores: dedupedStores, deal, faqs } = buildProductInsights(p1, historyStats);
+  const { insights, stores: dedupedStores, faqs } = buildProductInsights(p1, historyStats);
   if (Array.isArray(insights?.groupedSpecs) && insights.groupedSpecs.length > 0) {
     specTable = insights.groupedSpecs.slice(0, 4).map(g => ({
       group: g.title || g.group || 'Specifications',
@@ -483,7 +487,7 @@ export function generateDeterministicResponse(intent, entity = {}, retrievedData
           text += `\nYou save **${fmt(highestStore.price - lowestStore.price)}** choosing ${lowestStore.store} over ${highestStore.store}.`;
         }
       } else {
-        text += `Currently observed on **${lowestStore.store}**${lowestStore.delivery ? ` · ${lowestStore.delivery}` : ''}. Open the product page to check live availability across other stores.`;
+        text += `Observed on **${lowestStore.store}**${lowestStore.delivery ? ` · ${lowestStore.delivery}` : ''}. Open the product page to check live availability across other stores.`;
       }
 
       spokenSummary = `The lowest observed price for ${p1.name} is ${fmt(lowestStore.price)} on ${lowestStore.store}.`;
@@ -495,74 +499,48 @@ export function generateDeterministicResponse(intent, entity = {}, retrievedData
       break;
     }
 
-    case 'price_history': {
-      if (historyStats && historyStats.hasHistory) {
-        const trackingNote = historyStats.daysTracked < 7
-          ? `Tracked since ${historyStats.firstTrackedDate} — additional points record automatically.\n\n`
-          : '';
-        text = `**Observed Price History — ${p1.name}**\n${trackingNote}` +
-          `• **Lowest Recorded:** ${fmt(historyStats.lowestEver)}\n` +
-          `• **Highest Recorded:** ${fmt(historyStats.highestEver)}\n` +
-          `• **Average Price:** ${fmt(historyStats.averagePrice)}\n` +
-          `• **Current Price:** ${fmt(historyStats.activePrice)}\n\n` +
-          `**Assessment:** ${historyStats.buyReason}`;
-        spokenSummary = `Lowest recorded for ${p1.name} is ${fmt(historyStats.lowestEver)}, highest is ${fmt(historyStats.highestEver)}, and current is ${fmt(historyStats.activePrice)}.`;
-        miniChart = historyStats.recentPoints || null;
-        verdict = {
-          level: historyStats.buySignal === 'GREAT_TIME' ? 'good' : (historyStats.buySignal === 'WAIT' ? 'wait' : 'fair'),
-          label: historyStats.buySignal === 'GREAT_TIME' ? 'Near lowest recorded' : (historyStats.buySignal === 'WAIT' ? 'Near recorded peak' : 'Fair observed price')
-        };
-      } else {
-        text = `**Price History — ${p1.name}**\nHaggle has just started recording this listing at **${fmt(lowestStore.price)}** on ${lowestStore.store}. Set a target price alert on the product page to be emailed automatically when it drops.`;
-        spokenSummary = `I've started recording ${p1.name} at ${fmt(lowestStore.price)} on ${lowestStore.store}.`;
-      }
-      chips = [
-        { label: 'Should I buy now?', msg: `Should I buy ${p1.name} now?` },
-        { label: 'Compare stores', msg: `Price of ${p1.name} on all sites` },
-        { label: 'Set price alert', msg: 'How do I set a price alert?' }
-      ];
-      break;
-    }
-
+    case 'price_history':
     case 'price_drop_trend':
     case 'should_i_buy': {
-      if (historyStats && historyStats.hasHistory) {
-        const isLow = historyStats.buySignal === 'GREAT_TIME';
-        const isHigh = historyStats.buySignal === 'WAIT';
-        verdict = {
-          level: isLow ? 'good' : (isHigh ? 'wait' : 'fair'),
-          label: isLow ? 'Good time to buy' : (isHigh ? 'Consider waiting' : 'Fair market price')
-        };
-        if (isLow) {
-          text = `**Recommendation: Good time to buy**\n\n**${p1.name}** is **${fmt(historyStats.activePrice)}** on ${lowestStore.store} — within 3% of its lowest recorded price (**${fmt(historyStats.lowestEver)}**).\n\n• **Average recorded:** ${fmt(historyStats.averagePrice)}\n• **Highest recorded:** ${fmt(historyStats.highestEver)}`;
-          spokenSummary = `Good time to buy ${p1.name} at ${fmt(historyStats.activePrice)}, close to its recorded low.`;
-        } else if (isHigh) {
-          text = `**Recommendation: Consider waiting**\n\n**${p1.name}** is currently **${fmt(historyStats.activePrice)}**, near its highest recorded point (**${fmt(historyStats.highestEver)}**).\n\n• **Average recorded:** ${fmt(historyStats.averagePrice)}\n• **Lowest recorded:** ${fmt(historyStats.lowestEver)}\n\nSetting a target price drop alert lets you catch a dip without checking manually.`;
-          spokenSummary = `You may want to wait on ${p1.name}. At ${fmt(historyStats.activePrice)}, it is near its recorded peak.`;
-        } else {
-          text = `**Recommendation: Fair observed price**\n\n**${p1.name}** is **${fmt(historyStats.activePrice)}**, near its average of **${fmt(historyStats.averagePrice)}** (low: ${fmt(historyStats.lowestEver)} · high: ${fmt(historyStats.highestEver)}). Reasonable to buy now if you need it, or set an alert to wait for a drop.`;
-          spokenSummary = `${p1.name} is at a fair observed price of ${fmt(historyStats.activePrice)}.`;
+      const stats = historyStats;
+      const isHistory = intent === 'price_history';
+      const forecast = intent === 'price_drop_trend';
+      const labels = {
+        GREAT_TIME: ['good', 'Good time to buy'],
+        WAIT: ['wait', 'Consider waiting'],
+        FAIR: ['fair', 'Fair observed price']
+      };
+      const label = labels[stats?.buySignal];
+      if (label) verdict = { level: label[0], label: label[1] };
+      const headline = isHistory ? 'Price History' : label?.[1] || 'Too little evidence to call the timing';
+      text = `**${headline}**\n**${p1.name}** was listed at **${fmt(lowestStore.price)}** on ${lowestStore.store}.\n`;
+      if (entity.quotedPrice) {
+        const diff = entity.quotedPrice - lowestStore.price;
+        text += `\nYour quote of **${fmt(entity.quotedPrice)}** ` +
+          (diff === 0 ? 'matches that listing.' : `is **${fmt(Math.abs(diff))} ${diff > 0 ? 'higher' : 'lower'}**. Check the exact variant, fees and offer conditions.`) + '\n';
+        if (diff !== 0) {
+          verdict = null;
+          text = text.replace('**' + headline + '**', '**Your quote compared with Haggle**');
         }
-        miniChart = historyStats.recentPoints || null;
-      } else {
-        verdict = deal?.score != null ? {
-          level: deal.label?.toLowerCase().includes('great') ? 'good' : (deal.label?.toLowerCase().includes('high') ? 'wait' : 'fair'),
-          label: deal.label || 'Observed offer'
-        } : null;
-        text = `**${p1.name}** is currently **${fmt(lowestStore.price)}** on **${lowestStore.store}**`;
-        if (p1.originalPrice && p1.originalPrice > lowestStore.price) {
-          const pct = Math.round(((p1.originalPrice - lowestStore.price) / p1.originalPrice) * 100);
-          text += ` (**${pct}% below MRP** of ${fmt(p1.originalPrice)}).`;
-        } else {
-          text += `.`;
-        }
-        text += `\n\nWe don't have multi-day price history for this listing yet. Buy now if you need it, or set a target drop alert on the product page so Haggle emails you when it dips.`;
-        spokenSummary = `${p1.name} is ${fmt(lowestStore.price)} on ${lowestStore.store}. Set an alert if you want to wait for a drop.`;
       }
+      if (stats?.hasHistory) {
+        text += `\nAcross ${stats.sampleDays} tracked day${stats.sampleDays === 1 ? '' : 's'} since ${stats.firstTrackedDate}, daily closing prices ranged from **${fmt(stats.lowestEver)}** to **${fmt(stats.highestEver)}**, averaging **${fmt(stats.averagePrice)}**.\n`;
+        if (stats.change7d && label) {
+          const { diff, pct } = stats.change7d;
+          text += diff ? `The listing is ${fmt(Math.abs(diff))} (${Math.abs(pct)}%) ${diff < 0 ? 'lower' : 'higher'} than about a week ago.\n` : 'The price is unchanged from about a week ago.\n';
+        }
+        text += stats.buyReason;
+        if (stats.sampleDays > 1) miniChart = stats.recentPoints;
+      } else {
+        text += `\nI don’t have enough price history for this exact listing${entity.days ? ' in the last ' + entity.days + ' days' : ''} to judge timing. Compare the final checkout price and set an alert if you can wait.`;
+      }
+      if (forecast) text += '\nI can’t predict a future price or a sale date.';
+      if (stats?.buySignal === 'WAIT') text += `\nAn alert near the observed average of ${fmt(stats.averagePrice)} could help.`;
+      spokenSummary = text.replaceAll('**', '');
       chips = [
-        { label: 'Full specs & details', msg: `All details and specs of ${p1.name}` },
-        { label: 'Price history', msg: `Show price history of ${p1.name}` },
-        { label: 'Similar options', msg: `Similar cheaper alternatives to ${p1.name}` }
+        { label: 'Compare stores', msg: `Price of ${p1.name} on all sites` },
+        { label: 'Set an alert', msg: 'How do I set a price alert?' },
+        { label: 'Cheaper options', msg: `Cheaper alternatives to ${p1.name}` }
       ];
       break;
     }
@@ -570,6 +548,11 @@ export function generateDeterministicResponse(intent, entity = {}, retrievedData
     case 'compare_products': {
       const p2 = products[1];
       if (p2) {
+        const other = buildProductInsights(p2).insights.specs || [];
+        const attributes = new Map(other.map(s => [s.label, s.value]));
+        const rows = (insights.specs || []).filter(s => attributes.has(s.label)).slice(0, 8)
+          .map(s => ({label:s.label, value:`${s.value} vs ${attributes.get(s.label)}`}));
+        specTable = rows.length ? [{group:'First vs second listing', rows}] : [];
         const diff = Math.abs(p1.price - p2.price);
         const cheaper = p1.price <= p2.price ? p1 : p2;
         const r1 = p1.rating ? `${p1.rating}★` : 'No rating published';
@@ -578,11 +561,11 @@ export function generateDeterministicResponse(intent, entity = {}, retrievedData
           `• **${p1.name}** — **${fmt(p1.price)}** on ${p1.store} (${r1})\n` +
           `• **${p2.name}** — **${fmt(p2.price)}** on ${p2.store} (${r2})\n\n` +
           (diff > 0
-            ? `**Price difference:** **${cheaper.name}** is **${fmt(diff)}** cheaper right now.`
-            : `Both are currently listed at the exact same price (${fmt(p1.price)}).`);
+            ? `**Price difference:** **${cheaper.name}** is **${fmt(diff)}** cheaper at the observed prices.`
+            : `Both had the same observed price (${fmt(p1.price)}).`);
         spokenSummary = `${p1.name} is ${fmt(p1.price)} on ${p1.store}, and ${p2.name} is ${fmt(p2.price)} on ${p2.store}.`;
       } else {
-        text = `I found **${p1.name}** at **${fmt(p1.price)}** on ${p1.store}. Specify a second product name that exists in Haggle to compare side-by-side!`;
+        text = `I found **${p1.name}** at **${fmt(p1.price)}** on ${p1.store}. I couldn’t verify both requested models. Check the name and variant of the missing product.`;
         spokenSummary = `Found ${p1.name} at ${fmt(p1.price)}. Mention a second product to compare.`;
       }
       chips = defaultChips;
@@ -591,15 +574,22 @@ export function generateDeterministicResponse(intent, entity = {}, retrievedData
 
     case 'best_deal':
     case 'offers_discounts': {
-      const ranked = [...products].sort((a, b) => a.price - b.price);
+      const discount = intent === 'offers_discounts' || /discount/i.test(extras.userMessage || '');
+      const ranked = [...products].sort((a, b) => discount ? (b.discountPercent || 0) - (a.discountPercent || 0) : a.price - b.price);
       const cheapest = ranked[0];
-      text = `**Lowest price match:** **${cheapest.name}** at **${fmt(cheapest.price)}** on **${cheapest.store}**.\n\n**Options ranked by price:**\n`;
+      cards = buildProductCards(ranked);
+      text = `**${discount ? 'Published offers' : 'Lowest price match'}** — **${cheapest.name}** at **${fmt(cheapest.price)}** on **${cheapest.store}**.\n\n**Options ranked by ${discount ? 'discount' : 'price'}**\n`;
       ranked.slice(0, 4).forEach((p, i) => {
         const dNote = p.discountPercent ? ` · ${Math.round(p.discountPercent)}% off` : '';
         const rNote = p.rating ? ` · ${p.rating}★` : '';
         text += `${i + 1}. **${p.name}** — **${fmt(p.price)}** (${p.store}${dNote}${rNote})\n`;
       });
-      spokenSummary = `Lowest option is ${cheapest.name} at ${fmt(cheapest.price)} on ${cheapest.store}.`;
+      if (discount) {
+        if (cheapest.originalPrice > cheapest.price) text += `\nYou save ${fmt(cheapest.originalPrice - cheapest.price)} against the listed MRP of ${fmt(cheapest.originalPrice)}.`;
+        else text += '\nI don’t have a confirmed MRP for this listing.';
+        if (/coupon|bank|cashback|promo/i.test(extras.userMessage)) text += ' Confirm any coupon or bank eligibility at checkout. I haven’t verified a code.';
+      }
+      spokenSummary = `The first option is ${cheapest.name} at ${fmt(cheapest.price)} on ${cheapest.store}.`;
       chips = [
         { label: 'Should I buy now?', msg: `Should I buy ${cheapest.name} now?` },
         { label: 'View specs', msg: `Specs of ${cheapest.name}` }
@@ -608,7 +598,7 @@ export function generateDeterministicResponse(intent, entity = {}, retrievedData
     }
 
     case 'category_browsing': {
-      const budgetNote = entity.budgetMax ? ` under ${fmt(entity.budgetMax)}` : (entity.budgetMin ? ` above ${fmt(entity.budgetMin)}` : '');
+      const budgetNote = (entity.budgetMin ? ' from ' + fmt(entity.budgetMin) : '') + (entity.budgetMax ? ' up to ' + fmt(entity.budgetMax) : '');
       text = `**Verified matches${budgetNote}:**\n\n`;
       products.slice(0, 4).forEach((p, i) => {
         const rNote = p.rating ? ` · ${p.rating}★` : '';
@@ -620,6 +610,26 @@ export function generateDeterministicResponse(intent, entity = {}, retrievedData
         { label: 'Cheapest option', msg: `Cheapest ${query} right now` },
         { label: 'Best deals', msg: 'What are the best deals right now?' }
       ];
+      break;
+    }
+
+    case 'suitability': {
+      const checks = {
+        gaming: 'processor and graphics performance, cooling, memory and display refresh rate',
+        photography: 'stabilisation, sensor size, lens options and independent photo samples',
+        'video editing': 'processor, graphics acceleration, RAM and sustained performance',
+        coding: 'keyboard, RAM, processor and operating system compatibility',
+        running: 'fit, cushioning, grip and the return window for size exchanges',
+        travel: 'weight, battery life, charging options and warranty coverage',
+        students: 'battery life, portability, required software and overall cost',
+        college: 'battery life, portability, required software and overall cost',
+        'office work': 'battery life, keyboard, connectivity and software support'
+      };
+      const facts = (insights.specs || []).slice(0,5).map(s => '• ' + s.label + ' — ' + s.value);
+      text = `For **${entity.useCase}**, check ${checks[entity.useCase]}.\n\n**${p1.name}** was listed at ${fmt(p1.price)} on ${p1.store}.\n` +
+        facts.join('\n') + '\nI can’t confirm real-world performance from listing details alone.';
+      spokenSummary = text.replaceAll('**','');
+      chips = [{label:'Full specs', msg:'Show me its specs'}, {label:'Compare prices',msg:'Compare prices for this product'}];
       break;
     }
 
@@ -693,6 +703,7 @@ export function generateDeterministicResponse(intent, entity = {}, retrievedData
 
     case 'alternatives': {
       const alts = products.slice(1, 4);
+      cards = buildProductCards(alts);
       if (alts.length > 0) {
         text = `**Similar verified alternatives to ${p1.name}:**\n\n`;
         alts.forEach((a, i) => {
@@ -735,6 +746,15 @@ export function generateDeterministicResponse(intent, entity = {}, retrievedData
     }
   }
 
+  if (entity.stores?.length > 1 && intent === 'compare_platforms') {
+    const missing = entity.stores.filter(name => !dedupedStores.some(s => s.store.toLowerCase() === name.toLowerCase()));
+    if (missing.length) text += '\nI couldn’t verify this exact variant at ' + missing.join(', ') + '.';
+  }
+  if (p1.lastSeenAt && Number.isFinite(Date.parse(p1.lastSeenAt))) {
+    const checked = new Date(p1.lastSeenAt).toLocaleString('en-IN', {dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'});
+    text += `\n\n${products.length > 1 && !isSingleProductIntent ? 'First listing checked' : 'Checked'} ${checked} IST.`;
+    if (Date.now() - Date.parse(p1.lastSeenAt) > 86400000) text += ' This price may be stale. Recheck before buying.';
+  }
   return {
     text,
     spokenSummary,
@@ -770,8 +790,8 @@ export async function generateVerifiedResponse({
 
   // Fast deterministic path for FAQ, overview, platform browse, spec lookups, or when no products found
   if (
-    products.length === 0 ||
-    ['haggle_faq', 'catalog_overview', 'platform_catalog', 'greeting', 'thanks', 'goodbye', 'general_help', 'spec_attribute', 'product_summary'].includes(intent)
+    products.length === 0 || ['should_i_buy','price_history','price_drop_trend','compare_products','compare_platforms','offers_discounts'].includes(intent) ||
+    ['suitability', 'haggle_faq', 'catalog_overview', 'platform_catalog', 'greeting', 'thanks', 'goodbye', 'general_help', 'spec_attribute', 'product_summary'].includes(intent)
   ) {
     return { ...deterministic, source: 'verified_catalog' };
   }

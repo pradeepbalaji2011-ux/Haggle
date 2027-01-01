@@ -1,26 +1,19 @@
 /**
  * server/chatbot/catalog-lookup.js
  * Fast local product lookup across Haggle's verified catalog (server/catalog.js)
- * AND recorded price history (price_history.json).
+ * Historical records are used only for timelines, never as current offers.
  * Strictly real data — never invents products, prices, ratings, or specs.
  */
 
-import fs from 'node:fs';
-import path from 'node:path';
-import { resolveDataDir } from '../data-dir.js';
 import {
   exportCatalogEntries,
   findCatalogEntry,
   getCatalogByPlatform,
-  getCatalogStats,
-  searchCatalog
+  getCatalogStats
 } from '../catalog.js';
 import { TOP_PLATFORMS } from '../platforms.js';
 import { classifyProductCategory, getCategoryLabel } from '../category.js';
-import { filterRelevantProducts } from '../relevance.js';
-
-const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
-const priceHistoryPath = path.join(DATA_DIR, 'price_history.json');
+import { isProductAccessory, queryHasAccessory, extractModifiers } from '../relevance.js';
 
 const STOP_WORDS = new Set([
   'what', 'whats', 'is', 'are', 'the', 'price', 'prices', 'of', 'today', 'now', 'current',
@@ -34,45 +27,6 @@ const STOP_WORDS = new Set([
   'colour', 'material', 'fabric', 'size', 'processor', 'cpu', 'chip', 'os', 'rating', 'reviews',
   'review', 'discount', 'mrp', 'warranty', 'delivery', 'brand', 'weight', 'connectivity', '5g', '4g'
 ]);
-
-const QUERY_SYNONYMS = {
-  mobile: ['smartphone', 'phone', '5g', '4g'],
-  mobiles: ['smartphone', 'phone', '5g', '4g'],
-  phone: ['smartphone', 'mobile', '5g', '4g'],
-  phones: ['smartphone', 'mobile', '5g', '4g'],
-  smartphone: ['phone', 'mobile'],
-  laptop: ['notebook', 'ultrabook', 'macbook', 'aspire', 'ideapad', 'pavilion', 'vivobook'],
-  laptops: ['notebook', 'ultrabook', 'macbook'],
-  earbuds: ['tws', 'airdopes', 'earphone', 'bluetooth', 'buds', 'headphone'],
-  earphone: ['earbuds', 'tws', 'headphone'],
-  earphones: ['earbuds', 'tws', 'headphones'],
-  headphones: ['headphone', 'earbuds', 'headset', 'wireless'],
-  shoe: ['shoes', 'sneaker', 'sneakers', 'footwear', 'running', 'trainer'],
-  shoes: ['shoe', 'sneakers', 'sneaker', 'footwear', 'running'],
-  sneakers: ['shoes', 'shoe', 'sneaker'],
-  tv: ['television', 'smart tv', 'led', 'oled', 'qled'],
-  fridge: ['refrigerator'],
-  refrigerator: ['fridge'],
-  ac: ['air conditioner'],
-  stroller: ['pram', 'buggy', 'baby'],
-  pram: ['stroller', 'baby'],
-  watch: ['smartwatch', 'analog', 'digital watch'],
-  tshirt: ['t-shirt', 'tee'],
-  shirt: ['t-shirt', 'kurta', 'top'],
-  kurta: ['kurti', 'ethnic'],
-  saree: ['sari'],
-  bag: ['backpack', 'handbag', 'tote']
-};
-
-function readPriceHistory() {
-  try {
-    const raw = fs.readFileSync(priceHistoryPath, 'utf8');
-    const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? arr : [];
-  } catch {
-    return [];
-  }
-}
 
 export function resolvePlatformId(rawStore = '') {
   const s = String(rawStore || '').toLowerCase().trim();
@@ -89,14 +43,15 @@ export function resolvePlatformId(rawStore = '') {
 function normalizeCatalogProduct(entry, siblingOffers = []) {
   if (!entry) return null;
   const price = Number(entry.price || 0);
+  const mrp = Number(entry.originalPrice || entry.mrp);
   if (!Number.isFinite(price) || price <= 0) return null;
   const storeName = entry.store || 'Verified Store';
   const baseOffer = {
     store: storeName,
     platformId: entry.platformId || resolvePlatformId(storeName),
     price,
-    originalPrice: Number(entry.originalPrice) > price ? Number(entry.originalPrice) : null,
-    discountPercent: Number(entry.discountPercent) > 0 ? Number(entry.discountPercent) : null,
+    originalPrice: mrp > price ? mrp : null,
+    discountPercent: mrp > price ? Math.round((mrp - price) * 100 / mrp) : null,
     buyUrl: entry.buyUrl || '',
     rating: Number(entry.rating) > 0 ? Number(entry.rating) : null,
     reviews: Number(entry.reviews) > 0 ? Number(entry.reviews) : null,
@@ -142,8 +97,8 @@ function normalizeCatalogProduct(entry, siblingOffers = []) {
     price: lowest.price,
     lowestPrice: lowest.price,
     highestPrice: highest.price,
-    originalPrice: entry.originalPrice && Number(entry.originalPrice) > lowest.price ? Number(entry.originalPrice) : null,
-    discountPercent: entry.discountPercent && Number(entry.discountPercent) > 0 ? Number(entry.discountPercent) : null,
+    originalPrice: lowest.originalPrice,
+    discountPercent: lowest.discountPercent,
     store: lowest.store,
     platformId: lowest.platformId,
     buyUrl: lowest.buyUrl || entry.buyUrl || '',
@@ -155,18 +110,9 @@ function normalizeCatalogProduct(entry, siblingOffers = []) {
     inStock: entry.inStock !== false,
     storeCount: stores.length,
     stores,
-    lastSeenAt: entry.lastSeenAt || entry.updatedAt || null,
+    lastSeenAt: entry.lastSeenAt || entry.lastUpdatedAt || entry.updatedAt || null,
     source: 'verified_catalog'
   };
-}
-
-function getCoreTokens(text = '') {
-  return String(text || '')
-    .toLowerCase()
-    .replace(/['’]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter(w => w.length >= 2 && !STOP_WORDS.has(w));
 }
 
 /**
@@ -176,19 +122,10 @@ export function getCatalogProductById(productId = '', buyUrl = '') {
   if (!productId && !buyUrl) return null;
   try {
     const entry = findCatalogEntry({ productId, buyUrl });
-    if (!entry) return null;
-    const siblingTokens = getCoreTokens(entry.name).slice(0, 4).join(' ');
-    const siblingRes = siblingTokens ? searchCatalog(siblingTokens, 10) : [];
-    const siblings = Array.isArray(siblingRes) ? siblingRes : (siblingRes?.products || []);
-    const matchedSiblings = siblings.filter(s => {
-      if ((s.productId || s.id) === (entry.productId || entry.id)) return false;
-      const aTokens = new Set(getCoreTokens(entry.name));
-      const bTokens = getCoreTokens(s.name);
-      if (bTokens.length === 0) return false;
-      const overlap = bTokens.filter(t => aTokens.has(t)).length;
-      return overlap / Math.min(aTokens.size || 1, bTokens.length) >= 0.72;
-    });
-    return normalizeCatalogProduct(entry, matchedSiblings);
+    if (!entry || entry.inStock === false) return null;
+    const matches = exportCatalogEntries().filter(e => e.inStock !== false && identity(e) === identity(entry) && e.price > 0)
+      .sort((a,b) => a.price - b.price);
+    return normalizeCatalogProduct(matches[0] || entry, matches.slice(1));
   } catch {
     return null;
   }
@@ -204,7 +141,7 @@ export function lookupPlatformCatalog(platformId, { query = '', budgetMin = null
   try {
     const rawRes = getCatalogByPlatform(pid, query || '', 80);
     const raw = Array.isArray(rawRes) ? rawRes : (rawRes?.products || []);
-    let filtered = raw.map(e => normalizeCatalogProduct(e)).filter(Boolean);
+    let filtered = raw.filter(e => e.inStock !== false).map(e => normalizeCatalogProduct(e)).filter(Boolean);
     const totalInPlatform = filtered.length;
     if (Number.isFinite(budgetMin) && budgetMin > 0) {
       filtered = filtered.filter(p => p.price >= budgetMin);
@@ -237,7 +174,7 @@ export function lookupPlatformCatalog(platformId, { query = '', budgetMin = null
 export function getCatalogOverview() {
   try {
     const stats = getCatalogStats();
-    const all = exportCatalogEntries().map(e => normalizeCatalogProduct(e)).filter(Boolean);
+    const all = exportCatalogEntries().filter(e => e.inStock !== false).map(e => normalizeCatalogProduct(e)).filter(Boolean);
     const byCategory = {};
     for (const p of all) {
       const cat = p.category || 'Other';
@@ -265,150 +202,112 @@ export function getCatalogOverview() {
   }
 }
 
-/**
- * Searches Haggle's verified catalog (all 453+ real products) AND recorded price history
- * for products matching a natural language query.
- * @param {string} userMessage
- * @param {object} [opts]
- * @returns {Array<object>}
- */
-export function searchHaggleCatalog(userMessage, opts = {}) {
-  if (!userMessage || typeof userMessage !== 'string') return [];
+function words(value) {
+  return String(value || '').toLowerCase().replace(/['’]/g, '').replace(/(\d)\s+(gb|tb|ml|kg|mah|inch|hz|mp)\b/g, '$1$2')
+    .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/);
+}
 
-  const tokens = getCoreTokens(userMessage);
-  const limit = Number(opts.limit) > 0 ? Number(opts.limit) : 6;
-  const targetPlatform = opts.targetStore ? resolvePlatformId(opts.targetStore) : '';
-  const budgetMin = Number.isFinite(Number(opts.budgetMin)) && Number(opts.budgetMin) > 0 ? Number(opts.budgetMin) : null;
-  const budgetMax = Number.isFinite(Number(opts.budgetMax)) && Number(opts.budgetMax) > 0 ? Number(opts.budgetMax) : null;
+function termsFor(query) {
+  return words(query).filter(t => t && (!STOP_WORDS.has(t) || /^(5g|4g|camera|battery|ram|storage|screen|display|processor)$/.test(t)));
+}
 
-  if (tokens.length === 0 && !targetPlatform && !budgetMax) return [];
-
-  // Expand synonyms for broader recall across real titles
-  const expandedSet = new Set(tokens);
-  for (const t of tokens) {
-    const syns = QUERY_SYNONYMS[t];
-    if (syns) syns.forEach(s => expandedSet.add(s));
+const aliases = {
+  smartphone: ['smartphones','mobiles','mobile','phones','phone','iphone','5g','4g','lte'],
+  laptop: ['laptops','notebook','ultrabook','macbook','ideapad','vivobook'],
+  earbuds: ['earphones','tws','airdopes','buds','earbud','earphone'],
+  shoe: ['shoes','sneakers','sneaker','footwear','trainer'],
+  tv: ['tvs','television'], fridge: ['refrigerator','refrigerators'], stroller: ['pram'],
+  kurta: ['kurti'], saree: ['sari'], bag: ['backpack','handbag','tote']
+};
+const synonyms = new Map();
+for (const [key, list] of Object.entries(aliases)) {
+  for (const t of [key, ...list]) {
+    if (!['5g','4g','lte','iphone','macbook','airdopes','ideapad','vivobook'].includes(t)) synonyms.set(t, [key, ...list]);
   }
-  const expandedTokens = Array.from(expandedSet);
+}
 
-  const scored = [];
-  const seenIds = new Set();
-
-  // 1. Primary: Search Haggle's verified catalog (server/catalog.js)
-  try {
-    const entriesRes = targetPlatform
-      ? getCatalogByPlatform(targetPlatform, '', 200)
-      : exportCatalogEntries();
-    const entries = Array.isArray(entriesRes) ? entriesRes : (entriesRes?.products || []);
-
-    for (const entry of entries) {
-      if (!entry || !entry.name) continue;
-      const price = Number(entry.price || 0);
-      if (!Number.isFinite(price) || price <= 0) continue;
-      if (budgetMin !== null && price < budgetMin) continue;
-      if (budgetMax !== null && price > budgetMax) continue;
-
-      const haystack = [
-        entry.name,
-        entry.brand && entry.brand !== 'Other / Unknown' ? entry.brand : '',
-        entry.category || '',
-        entry.store || '',
-        entry.description || '',
-        Array.isArray(entry.specs) ? entry.specs.map(s => `${s?.label || s?.key || ''} ${s?.value || ''}`).join(' ') : ''
-      ].join(' ').toLowerCase();
-
-      if (tokens.length === 0) {
-        scored.push({
-          entry,
-          score: 0.6,
-          matchedCount: 1,
-          exactMatch: false,
-          hasDiscount: (Number(entry.discountPercent) || 0) > 0
-        });
-        continue;
-      }
-
-      const exactMatches = tokens.filter(t => haystack.includes(t)).length;
-      const synMatches = expandedTokens.filter(t => haystack.includes(t)).length;
-      const phraseHit = tokens.length >= 2 && haystack.includes(tokens.join(' '));
-      if (exactMatches === 0 && synMatches === 0) continue;
-
-      const score = (exactMatches / tokens.length) * 0.8 + (Math.min(synMatches, tokens.length) / tokens.length) * 0.25 + (phraseHit ? 0.35 : 0);
-      scored.push({
-        entry,
-        score,
-        matchedCount: exactMatches,
-        exactMatch: exactMatches === tokens.length,
-        hasDiscount: (Number(entry.discountPercent) || 0) > 0
-      });
-    }
-  } catch {
-    // Fall through to price_history.json
+// Apply the same constraints to catalogue, cached and live offers. Never use
+// unfiltered fallback results when the requested model or budget is missing.
+export function matchesRequest(entry, query, opts = {}) {
+  const price = Number(entry.price);
+  if (!entry.name || !(price > 0) || !Number.isFinite(price) || entry.inStock === false || entry.outOfStock) return false;
+  if ((opts.budgetMin != null && price < opts.budgetMin) || (opts.budgetMax != null && price > opts.budgetMax)) return false;
+  const stores = opts.stores?.length ? opts.stores : opts.targetStore ? [opts.targetStore] : [];
+  if (stores.length && !stores.some(s => (resolvePlatformId(s) || s.toLowerCase()) === (entry.platformId || resolvePlatformId(entry.store) || entry.store?.toLowerCase()))) return false;
+  const terms = termsFor(query);
+  if (!terms.length) return false;
+  const title = words(entry.name);
+  const tokens = new Set([...title, ...words(entry.brand)]);
+  const q = terms.join(' ');
+  if (!queryHasAccessory(q) && !/\b(bag|backpack|bagpack|sleeve|cover|protector)\b/.test(q)) {
+    if (/\b(phones?|mobiles?|smartphones?|iphone|narzo|redmi)\b/.test(q)
+        && classifyProductCategory(entry) !== 'smartphones') return false;
+    if (/\b(laptops?|macbook|notebook)\b/.test(q) &&
+        (classifyProductCategory(entry) !== 'laptops' ||
+        /\b(bag|backpack|bagpack|protective|protection|sleeve|case|cover|protector|for macbook)\b/i.test(entry.name))) return false;
   }
+  if (isProductAccessory(entry.name) && !queryHasAccessory(q) && /\b(phone|phones|mobile|smartphone|iphone|galaxy|pixel|redmi|narzo|laptop|tablet|ipad|macbook|watch|tv)\b/.test(q)) return false;
+  if (/\d/.test(q.replace(/\b(?:[45]g|\d+(?:gb|tb|inch|mah))\b/g,'')) && !queryHasAccessory(q)) {
+    const requested = extractModifiers(q);
+    if (extractModifiers(entry.name.split('|')[0]).some(mod => !requested.includes(mod))) return false;
+  }
+  return terms.every(t => tokens.has(t) || synonyms.get(t)?.some(word => tokens.has(word))
+    || (t.length > 3 && t.endsWith('s') && tokens.has(t.slice(0, -1)))
+    || (t === 'smart' && terms.includes('tv') && tokens.has('smarttv')));
+}
 
-  scored.sort((a, b) => {
-    if (a.exactMatch !== b.exactMatch) return a.exactMatch ? -1 : 1;
-    if (Math.abs(b.score - a.score) > 0.05) return b.score - a.score;
-    if (opts.preferDiscount && a.hasDiscount !== b.hasDiscount) return a.hasDiscount ? -1 : 1;
-    if (opts.preferCheapest) return Number(a.entry.price) - Number(b.entry.price);
-    return b.matchedCount - a.matchedCount || (Number(b.entry.rating) || 0) - (Number(a.entry.rating) || 0);
-  });
+function identity(entry) {
+  // Never merge colour, storage, multipack or size variants on fuzzy overlap.
+  return words(entry.name).join(' ');
+}
 
+export function searchHaggleCatalog(query, opts = {}) {
+  if (!query || typeof query !== 'string') return [];
+  const entries = exportCatalogEntries().filter(e => matchesRequest(e, query, opts));
+  const grouped = new Map();
+  for (const e of entries) {
+    const key = identity(e);
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(e);
+  }
   const results = [];
-  for (const item of scored) {
-    if (tokens.length >= 2 && item.score < 0.4 && !item.exactMatch) continue;
-    const idKey = item.entry.productId || item.entry.id || item.entry.name.toLowerCase();
-    if (seenIds.has(idKey)) continue;
-    seenIds.add(idKey);
-    const normalized = normalizeCatalogProduct(item.entry);
-    if (normalized) results.push(normalized);
-    if (results.length >= limit) break;
+  for (const group of grouped.values()) {
+    group.sort((a,b) => a.price - b.price);
+    results.push(normalizeCatalogProduct(group[0], group.slice(1)));
   }
-
-  if (results.length > 0) {
-    if (tokens.length > 0) {
-      const cleaned = filterRelevantProducts(results, userMessage);
-      if (cleaned.length > 0) return cleaned.slice(0, limit);
+  const needle = termsFor(query).join(' ');
+  results.sort((a,b) => {
+    if (opts.preferNetwork) {
+      const network = opts.preferNetwork.toLowerCase();
+      const diff = Number(words(b.name).includes(network)) - Number(words(a.name).includes(network));
+      if (diff) return diff;
     }
-    return results.slice(0, limit);
-  }
+    if (opts.preferDiscount) return (b.discountPercent || 0) - (a.discountPercent || 0) || a.price - b.price;
+    if (opts.preferCheapest) return a.price - b.price;
+    return Number(identity(b) === needle) - Number(identity(a) === needle)
+      || Number(identity(b).includes(needle)) - Number(identity(a).includes(needle))
+      || (Date.parse(b.lastSeenAt) || 0) - (Date.parse(a.lastSeenAt) || 0) || a.price - b.price;
+  });
+  return results.slice(0, opts.limit || 6);
+}
 
-  // 2. Secondary: Search recorded price_history.json
-  if (tokens.length > 0) {
-    const history = readPriceHistory();
-    const hScored = [];
-    const seen = new Set();
-    for (const h of history) {
-      if (!h.name || seen.has(h.name)) continue;
-      if (budgetMax !== null && Number(h.price) > budgetMax) continue;
-      if (budgetMin !== null && Number(h.price) < budgetMin) continue;
-      const text = h.name.toLowerCase();
-      const matched = tokens.filter(t => text.includes(t));
-      if (matched.length > 0) {
-        seen.add(h.name);
-        const score = matched.length / tokens.length;
-        hScored.push({
-          product: normalizeCatalogProduct({
-            productId: h.product_id || h.product_key || '',
-            name: h.name,
-            store: h.store || 'Verified Store',
-            price: h.price,
-            buyUrl: h.buy_url || '',
-            platformId: h.platform_id || ''
-          }),
-          score,
-          matchedCount: matched.length
-        });
-      }
-    }
-    hScored.sort((a, b) => b.score - a.score || b.matchedCount - a.matchedCount);
-    return hScored
-      .filter(r => r.product && r.score >= 0.45)
-      .slice(0, limit)
-      .map(r => r.product);
-  }
-
-  return [];
+export function findAlternatives(product, opts) {
+  if (!product || !product.category || /^(other|general|essentials)/i.test(product.category)) return [];
+  const kind = {
+    'Mobiles':'phone', 'Laptops & Tablets':/ipad|tablet/i.test(product.name) ? 'tablet' : 'laptop',
+    'Footwear': /shoes?|sneaker/i.test(product.name) ? 'shoe' : null
+  }[product.category];
+  const terms = new Set(termsFor(product.name).filter(t => t.length > 3 && !/^(black|white|grey|blue|size|light|green|slim|premium|with|women|mens)$/.test(t)));
+  const seen = new Set([identity(product)]);
+  return exportCatalogEntries().filter(e => e.inStock !== false && e.price > 0 &&
+    (!opts.cheaper || e.price < product.price) && (!opts.budgetMax || e.price <= opts.budgetMax)
+    && (!opts.budgetMin || e.price >= opts.budgetMin) &&
+    (!opts.targetStore || resolvePlatformId(opts.targetStore) === e.platformId)
+    && getCategoryLabel(classifyProductCategory(e)) === product.category
+    && isProductAccessory(e.name) === isProductAccessory(product.name)
+    && (kind ? matchesRequest(e, kind) : termsFor(e.name).some(t => terms.has(t))))
+    .sort((a,b) => Math.abs(a.price - product.price) - Math.abs(b.price - product.price))
+    .filter(e => !seen.has(identity(e)) && seen.add(identity(e))).slice(0,3).map(e => normalizeCatalogProduct(e));
 }
 
 /**

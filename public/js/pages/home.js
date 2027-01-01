@@ -85,7 +85,7 @@ const HERO_SLIDES = [
     ctaLabel: 'Get Extension',
     ctaHref: '#/extension',
     badgeTop: 'COMPANION',
-    badgeBig: 'v1.2.3',
+    badgeBig: 'v1.2.5',
     badgeBot: 'FREE TOOL',
     image: '/images/editorial/promo-tech.jpg',
     alt: 'Modern matte smartwatch with forest green band'

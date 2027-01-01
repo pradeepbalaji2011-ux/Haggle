@@ -1053,4 +1053,32 @@ router.post('/ingest', groceryLimiter, (req, res) => {
   res.json({ ok: true, accepted, coverageAccepted });
 });
 
+// The assistant reads the same scoped observations as the comparison page.
+// Keep city listings and nearby searches out of local price rankings.
+export function groceryFacts(pin, query, ids = []) {
+  ensureLoaded();
+  const area = coverage(pin);
+  const words = query.toLowerCase().replace(/(?:\d+\s*[x×]\s*)?\d+(?:\.\d+)?\s*(ml|ltr|litres?|kg|g|l|pc[s]?)\b/g, ' ')
+    .split(/[^a-z0-9]+/).filter(t => t.length > 1);
+  const size = packSize(query);
+  const matches = row => {
+    if (blocked(area, row.storeId) || (ids.length && !ids.includes(row.storeId))) return false;
+    const tokens = new Set(row.name.toLowerCase().split(/[^a-z0-9]+/));
+    return words.length && words.every(t => tokens.has(t)) && (!size ||
+      (size === (packSize(row.unit) || packSize(row.name)) && packCount(query) === packCount(row.unit + ' ' + row.name)));
+  };
+  const offers = recentOffers(pin, true).filter(matches).sort(preferredOffer);
+  const references = referencesFor(area, '', '').filter(matches);
+  const products = [];
+  const seen = new Set();
+  for (const row of [...offers, ...references]) {
+    const key = JSON.stringify([row.storeId, row.name.toLowerCase(), row.unit]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    products.push({ name:row.name, unit:row.unit, price:row.price, storeId:row.storeId, updatedAt:row.updatedAt,
+      scope:row.city ? 'city reference' : row.approximate ? 'nearby' : 'pincode' });
+  }
+  return { area, products };
+}
+
 export default router;

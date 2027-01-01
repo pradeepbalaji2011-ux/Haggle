@@ -10,6 +10,7 @@
  * 5. Optional Ollama JSON-mode parser with instant deterministic rule-based fallback.
  */
 
+import { shoppingLanguage } from './shopping-language.js';
 import { detectKnowledgeTopic } from './knowledge.js';
 
 // Common typo & short-form normalizations
@@ -41,7 +42,7 @@ const TYPO_MAP = {
 
 // Target stores (12 supported Indian platforms)
 const STORE_PATTERNS = [
-  'amazon india', 'amazon', 'flipkart', 'meesho', 'myntra', 'nykaa', 'ajio', 'jiomart', 'shopsy',
+  'bigbasket', 'croma', 'reliance digital', 'vijay sales', 'amazon india', 'amazon', 'flipkart', 'meesho', 'myntra', 'nykaa', 'ajio', 'jiomart', 'shopsy',
   'tata cliq', 'tatacliq', 'firstcry', 'snapdeal', 'indiamart', 'india mart'
 ];
 
@@ -86,7 +87,7 @@ export function normalizeText(text = '') {
 
   const words = clean.split(/\s+/);
   const expanded = words.map(w => TYPO_MAP[w] || w);
-  return expanded.join(' ');
+  return expanded.join(' ').replace(/\bgalaxy galaxy\b/g, 'galaxy').replace(/\bsmart smart tv\b/g, 'smart tv');
 }
 
 function detectSpecAttribute(raw = '') {
@@ -102,13 +103,14 @@ function detectSpecAttribute(raw = '') {
 export function parseQueryRuleBased(message, history = [], pageContext = null) {
   const raw = String(message || '').trim();
   const rawLower = raw.toLowerCase();
-  const norm = normalizeText(raw);
+  const language = shoppingLanguage(raw);
+  const norm = normalizeText(language.text);
 
   let intent = 'current_price';
   let faqTopic = null;
   let specAttribute = null;
-  let budgetMin = null;
-  let budgetMax = null;
+  let { budgetMin, budgetMax } = language;
+  const { quotedPrice, days } = language;
   let targetStore = null;
 
   // 1. Detect target store
@@ -120,33 +122,12 @@ export function parseQueryRuleBased(message, history = [], pageContext = null) {
     }
   }
 
-  // 2. Budget extraction: "under 20000", "below 3k", "between 10000 and 15000", "< 25k"
-  const underMatch = norm.match(/(?:under|below|less than|within|upto|up to|sub|max|budget)\s*(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)?)(?:\s*(k|thousand|lakh))?/i)
-    || norm.match(/<=?\s*(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)?)(?:\s*(k|thousand|lakh))?/i);
-  if (underMatch) {
-    let num = Number(underMatch[1].replace(/,/g, ''));
-    if (underMatch[2]?.toLowerCase() === 'k' || underMatch[2]?.toLowerCase() === 'thousand') num *= 1000;
-    if (underMatch[2]?.toLowerCase() === 'lakh') num *= 100000;
-    budgetMax = num;
-  }
-
-  const aboveMatch = norm.match(/(?:above|over|more than|min|starting from)\s*(?:rs\.?|inr|₹)?\s*(\d+(?:,\d+)?)(?:\s*(k|thousand|lakh))?/i);
-  if (aboveMatch) {
-    let num = Number(aboveMatch[1].replace(/,/g, ''));
-    if (aboveMatch[2]?.toLowerCase() === 'k' || aboveMatch[2]?.toLowerCase() === 'thousand') num *= 1000;
-    if (aboveMatch[2]?.toLowerCase() === 'lakh') num *= 100000;
-    budgetMin = num;
-  }
-
-  const betweenMatch = norm.match(/(?:between|from)\s*(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?k?)\s*(?:to|and|-)\s*(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?k?)/i);
-  if (betweenMatch) {
-    const parseK = s => s.toLowerCase().endsWith('k') ? Number(s.slice(0, -1)) * 1000 : Number(s);
-    budgetMin = parseK(betweenMatch[1]);
-    budgetMax = parseK(betweenMatch[2]);
-  }
-
   // 3. Check Haggle platform / FAQ / conversational knowledge intents first (only when NOT asking a specific product price/spec)
-  const knowledgeTopic = detectKnowledgeTopic(raw);
+  let knowledgeTopic = detectKnowledgeTopic(raw);
+  if (knowledgeTopic === 'price_history_faq' && (language.intent || pageContext?.productTitle || history.length || /\d/.test(raw))) knowledgeTopic = null;
+  if ((budgetMin || budgetMax || quotedPrice) && ['preferences','accuracy','business_model','about_haggle'].includes(knowledgeTopic)) knowledgeTopic = null;
+  if (knowledgeTopic === 'platforms' && /cheap|discount|price|compare|\d|sells|available/i.test(raw)) knowledgeTopic = null;
+  if (language.intent && ['privacy_terms','accuracy','trust_safety'].includes(knowledgeTopic)) knowledgeTopic = null;
   const looksLikeSpecificProductQuery = /\b(price\s+of|specs?\s+of|specifications?\s+of|details?\s+of|history\s+of|compare\s+.+\s+(and|vs|with)|reviews?\s+of|rating\s+of|discount\s+on|mrp\s+of|battery\s+of|ram\s+of|camera\s+of)\b/i.test(rawLower);
   if (knowledgeTopic && (!looksLikeSpecificProductQuery || ['greeting', 'thanks', 'goodbye'].includes(knowledgeTopic))) {
     return {
@@ -177,17 +158,22 @@ export function parseQueryRuleBased(message, history = [], pageContext = null) {
   }
 
   // 5. Platform catalog browse ("show products on Flipkart", "what's on IndiaMART?", "cheapest item on AJIO", "products from Myntra")
-  const isPlatformBrowse = targetStore && /\b(show|list|browse|what'?s?|what\s+(all|products?|items?|deals?)|available|catalog|cheapest|top|best)\b/i.test(rawLower) &&
-    !/\b(iphone|samsung|galaxy|macbook|redmi|realme|oneplus|boat|nike|adidas|sony|acer|hp|dell|lenovo|bonfino|fridge|refrigerator|tv|television|smartwatch|airdopes)\b/i.test(rawLower);
+  const storePattern = new RegExp('\\b(?:' + STORE_PATTERNS.join('|') + ')\\b', 'ig');
+  const stores = [...new Set((raw.match(storePattern) || []).map(canonicalizeStore))];
+  const stripStores = value => value.replace(storePattern, '').replace(/\s+/g, ' ').trim()
+    .replace(/(?:^| )(?:on|at|from|in|across|between|vs|and|or|versus|with|for)(?: (?:and|or|vs|versus))?$/i, '').trim();
+  const isPlatformBrowse = stores.length === 1 && stripStores(norm).split(' ').every(token =>
+    !token || /^(show|browse|list|what|is|are|the|available|catalog|cheapest|top|best|items?|deals?|products?|here|on|from|at|in)$/i.test(token));
+  if (stores.length > 1) targetStore = null;
 
   // Check if user is asking for product-specific intent
   const detectedAttr = detectSpecAttribute(rawLower);
 
-  if (/trend|popular|top search|what.*people.*buy|hot\s+(deals?|products?)/i.test(norm)) {
+  if (/trending|popular|top search|what.*people.*buy|hot\s+(deals?|products?)/i.test(norm)) {
     intent = 'trending';
-  } else if (/history|graph|chart|past price|timeline|historical|previous price/i.test(norm)) {
+  } else if (/history|price trend|graph|chart|past price|timeline|historical|previous price/i.test(norm)) {
     intent = 'price_history';
-  } else if (/drop|fall|decrease|will.*price.*drop|going to drop|down/i.test(norm)) {
+  } else if (/\b(drop|dropped|fall|decrease|down|cheaper soon)\b/i.test(norm)) {
     intent = 'price_drop_trend';
   } else if (/compare.*and|vs\b|versus|difference between/i.test(norm) || (norm.includes('compare') && norm.includes('with'))) {
     intent = 'compare_products';
@@ -225,9 +211,57 @@ export function parseQueryRuleBased(message, history = [], pageContext = null) {
     intent = 'general_help';
   }
 
+  if (/^(?:show|find|list|recommend|suggest) (?:me )?/.test(norm) && intent === 'spec_attribute' && !/\b(?:of|for)\b/.test(norm)) intent = 'category_browsing';
+  if (language.intent) intent = language.intent;
+  if (language.quotedPrice) intent = 'should_i_buy';
+  if (/\b(?:lowest (?:price )?ever|all[- ]time low|lowest recorded|price trend)\b/i.test(raw)) intent = 'price_history';
+  if (/\b(?:good time|right time|worth it|buy now or wait|should i buy|good price for|good deal for|buy this now|buy it now|is this a good deal|is this product good)\b/i.test(raw)) intent = 'should_i_buy';
+  if (/\b(?:best price|lowest price) (?:for|of)\b/i.test(raw)) intent = 'compare_platforms';
+  if (/^what is (?:this|it|this product|this item)$/i.test(norm)) intent = 'product_summary';
+  if (detectedAttr && /^(?:what about|how much|how many|how about|and|its)\b/i.test(norm) && !/\b(?:price|cost)\b/i.test(norm)) {
+    intent = 'spec_attribute';
+    specAttribute = detectedAttr;
+  }
+  if (stores.length > 1) intent = 'compare_platforms';
+  if (/^(?:should i (?:buy|wait)|buy now|buy or wait|buy now or wait|worth it|good time to buy|is it worth it|abhi kharidu)(?: now)?$/i.test(norm)) intent = 'should_i_buy';
+  if (/^(?:cheaper|similar)(?: options| alternatives)?$/i.test(norm)) intent = 'alternatives';
+  if (detectedAttr && /^(?:(?:what|how) about |and |its )?(?:battery|ram|storage|processor|screen|camera|display|colour|color|fabric|size|material|warranty|5g|4g|brand)$/i.test(norm)) {
+    intent = 'spec_attribute';
+    specAttribute = detectedAttr;
+  }
+  if ((budgetMin || budgetMax) && !['platform_catalog','alternatives','compare_products','should_i_buy'].includes(intent)) intent = 'category_browsing';
+  if (/\b(?:price|cost|rate)\b/i.test(norm) && intent === 'spec_attribute') intent = 'current_price';
+
   // 6. Extract product name
   let productName = intent === 'platform_catalog' ? null : extractProductName(norm);
 
+  if (language.name) productName = normalizeText(language.name);
+  if (productName) {
+    productName = stripStores(productName)
+      .replace(/^(?:compare (?:prices? )?(?:for |of |on )?|(?:best|lowest|cheapest) (?:price |deal )?(?:on |for |of )?|(?:show|list|find|recommend|suggest|top|good) (?:me )?(?:the )?(?:best )?|(?:what|how) about |and |also |(?:the )?(?:price|specs|reviews|battery|ram|storage|camera|material|rating|discount|mrp|warranty) (?:for|of|on) )/i, '')
+      .replace(/\s+(?:price|cost|now|today|right now|on all sites|in india)$/i,'').trim();
+    productName = productName.replace(/^(?:the |budget |a |an |good |top |best )+/i,'')
+      .replace(/^(?:should i buy|price of|check price of|can you recommend) /i,'')
+      .replace(/\s+(?:in stock|available|price history|price trend|current price|price drop)$/,'');
+    if (/^(?:what is its|how much does it|what are its|does it|does this|how about|how much is it|is this|this|its|it|what about|any)\b/i.test(norm)
+        && /\b(?:price|cost|rating|reviews?|specs|history|offers?|warranty|stock|features?|display|battery|camera|ram|storage|delivery|return policy)\b/i.test(norm)
+        && !/\d/.test(norm)) productName = null;
+    if (productName === 'the') productName = '';
+    if (/^(?:it|this|its|that|price|prices|history|price history|price chart|specs|rating|reviews|cheaper|cheapest|best deals?|similar options|cheaper (?:alternatives|options)|should i (?:buy|wait)|buy now|buy or wait|buy now or wait|is it worth it|worth it|good time to buy|compare stores|compare prices|what about|is it|and|here|where is it cheapest|will it get cheaper|is it in stock|on|for|now|any offers|is this a good deal|any coupons|abhi kharidu|what is the price)$/i.test(productName)
+      || (intent === 'spec_attribute' && detectedAttr && productName && productName.split(' ').length <= 1 && detectSpecAttribute(productName))
+      || /^(?:this|that|its|current) (?:one|item|product|listing|device|phone|laptop|watch|shoe|tv|model)$/i.test(productName)) productName = null;
+  }
+
+  const attrQuery = norm.match(/^how (?:much|many) (?:ram|storage|battery|memory|cameras?) does (?:the )?(.+?) have$/);
+  if (attrQuery) productName = attrQuery[1];
+  if (stores.length > 1) productName = productName?.replace(/^which (?:store|site|platform) is cheaper (?:or |and )?for /, '');
+  if (/^(?:is (?:this|now|it) (?:a |the )?(?:good|right|best) time to buy|(?:what|when) (?:time )?should i buy (?:this|it)(?: phone| product)?|should i buy (?:it |this )?now or wait(?: for a price drop)?|should i buy (?:it|this)(?: now)?|will (?:the |its )?price drop|can i buy (?:this|it)(?: now)?|how is the price trend|what is (?:a )?good price for (?:this|it)(?: phone| product)?|what is (?:its|the) lowest price ever|my|is this product good|is it a good deal|is this a good deal|this (?:phone|laptop|product)|what is this product)$/i.test(norm)) productName = null;
+  const useCase = norm.match(/^(?:is|will) (.+?) (?:good|suitable|work|enough) for (gaming|photography|video editing|coding|students|office work|travel|running|college)$/);
+  if (useCase) {
+    intent = 'suitability';
+    productName = /^(?:it|this|this product|this phone|this laptop)$/.test(useCase[1]) ? null : useCase[1];
+  }
+  let followUp = false;
   // Clean trailing spec attribute words only if we already captured them cleanly
   if (productName && /\b(here|this\s+store|this\s+platform)\b/i.test(productName)) {
     productName = null;
@@ -237,30 +271,40 @@ export function parseQueryRuleBased(message, history = [], pageContext = null) {
   const refersToCurrentProduct = /\b(this|it|its|that|this product|this item|this phone|this laptop|this shoe|this one|current product|this listing)\b/i.test(rawLower);
   const isFollowUp = !productName || refersToCurrentProduct || /^(and|what about|how about|in|on|is it|does it|its|also)\b/i.test(raw);
 
-  if (isFollowUp && !['trending', 'best_deal', 'catalog_overview', 'platform_catalog', 'general_help', 'compare_products'].includes(intent)) {
-    if (refersToCurrentProduct && pageContext?.productTitle) {
-      productName = pageContext.productTitle;
-    } else if (!productName && pageContext?.productTitle && ['specifications', 'spec_attribute', 'product_summary', 'price_history', 'price_drop_trend', 'should_i_buy', 'compare_platforms', 'reviews_ratings', 'warranty_delivery', 'availability', 'offers_discounts', 'alternatives'].includes(intent)) {
-      productName = pageContext.productTitle;
-    } else if (Array.isArray(history) && history.length > 0) {
-      const prevProduct = findLastProductInHistory(history);
-      if (prevProduct) {
-        if (!productName) {
-          productName = prevProduct;
-        } else if (norm.includes('gb') || norm.includes('pro') || norm.includes('plus') || norm.includes('max')) {
-          const baseName = prevProduct.replace(/\b\d+\s*(gb|tb)\b/gi, '').trim();
-          productName = `${baseName} ${productName}`.trim();
-        }
+  if (isFollowUp && !['trending', 'catalog_overview', 'platform_catalog', 'general_help', 'compare_products'].includes(intent)) {
+    const prior = findLastProductInHistory(history);
+    const focus = pageContext?.productTitle || prior?.productName;
+    if (focus && (!productName || /^this (?:phone|product|item|laptop)/i.test(productName))) {
+      productName = focus;
+      followUp = true;
+      if (!pageContext?.productTitle && prior && !budgetMin && !budgetMax && targetStore) {
+        budgetMin = prior.budgetMin;
+        budgetMax = prior.budgetMax;
       }
+      if (!targetStore && stores.length === 0 && intent !== 'compare_platforms' && !pageContext?.productTitle) targetStore = prior?.targetStore || null;
+    } else if (focus && productName && /^(?:the )?(?:\d+\s*(?:gb|tb)|pro|max|plus|ultra)(?: (?:version|variant|model))?$/i.test(productName)) {
+      productName = focus.replace(/\b\d+\s*(?:gb|tb)\b/gi, '').trim() + ' ' + productName.replace(/ (?:version|variant|model)$/i,'');
     }
   }
 
+  if (/^(?:what are the |show me |show |any )?(?:best |top )?deals?$/i.test(norm)) {
+    intent = 'best_deal';
+    productName = null;
+  }
   // Resolve target store from active platform page if user says "here" / "this platform"
   if (!targetStore && pageContext?.platformId && /\b(here|this\s+(store|platform|site))\b/i.test(rawLower)) {
     targetStore = canonicalizeStore(pageContext.platformId);
     if (!productName) intent = 'platform_catalog';
   }
 
+  if (/^(?:which (?:one )?is better|which (?:one )?is cheaper|which (?:one )?should i (?:choose|buy)|compare (?:them|both))$/i.test(norm)) {
+    const prior = findLastProductInHistory(history);
+    if (prior?.secondProduct) {
+      return { intent:'compare_products', entity:prior, rawQuery:raw, resolvedQuery:prior.productName };
+    }
+    productName = null;
+    intent = 'compare_products';
+  }
   // 8. Detect comparison entities ("Compare iPhone 15 and Galaxy S24")
   let secondProduct = null;
   if (intent === 'compare_products') {
@@ -268,6 +312,7 @@ export function parseQueryRuleBased(message, history = [], pageContext = null) {
     if (compMatch) {
       productName = cleanProductName(compMatch[1].replace(/^compare\s+/i, ''));
       secondProduct = cleanProductName(compMatch[2]);
+      if (/^(it|this|this product|this one)$/i.test(productName)) productName = pageContext?.productTitle || findLastProductInHistory(history)?.productName || null;
     }
   }
 
@@ -276,6 +321,7 @@ export function parseQueryRuleBased(message, history = [], pageContext = null) {
     faqTopic,
     entity: {
       productName: productName ? cleanProductName(productName) : null,
+      quotedPrice, days, stores, followUp, useCase: useCase?.[2],
       secondProduct: secondProduct ? cleanProductName(secondProduct) : null,
       budgetMin,
       budgetMax,
@@ -338,10 +384,10 @@ function cleanProductName(name) {
 function findLastProductInHistory(history) {
   for (let i = history.length - 1; i >= 0; i--) {
     const msg = history[i];
-    if ((msg?.role === 'user' || msg?.role === 'assistant') && typeof msg.content === 'string') {
+    if (msg?.role === 'user' && typeof msg.content === 'string') {
       const parsed = parseQueryRuleBased(msg.content);
       if (parsed.entity?.productName && parsed.entity.productName.length > 2) {
-        return parsed.entity.productName;
+        return parsed.entity;
       }
     }
   }
@@ -354,11 +400,7 @@ function findLastProductInHistory(history) {
 export async function extractIntentAndEntities(message, history = [], ollamaUrl = 'http://localhost:11434', modelName = 'llama3.2:3b', pageContext = null) {
   const fallback = parseQueryRuleBased(message, history, pageContext);
 
-  // Fast-path deterministic intents to keep latency instant
-  if ([
-    'trending', 'general_help', 'haggle_faq', 'catalog_overview',
-    'platform_catalog', 'greeting', 'thanks', 'goodbye', 'spec_attribute'
-  ].includes(fallback.intent)) {
+  if (fallback.entity.followUp || fallback.entity.days || fallback.entity.quotedPrice || fallback.entity.budgetMax || fallback.entity.budgetMin || fallback.entity.stores?.length || fallback.intent !== 'current_price') {
     return { ...fallback, parsedBy: 'rule_based' };
   }
 

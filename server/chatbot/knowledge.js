@@ -2,15 +2,16 @@
  * server/chatbot/knowledge.js — Verified Haggle Platform Knowledge Base
  *
  * Strictly truthful answers about Haggle, its 12 supported Indian platforms,
- * Chrome Extension v1.2.3, installable web app (PWA), price history, alerts,
+ * Chrome Extension, installable web app (PWA), price history, alerts,
  * wishlist, Google sign-in, support email, privacy/terms, and conversational intents.
  * Zero fabricated claims, zero WhatsApp sign-in references.
  */
 
+import { readFileSync } from 'node:fs';
 import { TOP_PLATFORMS } from '../platforms.js';
 
 const SUPPORT_EMAIL = 'haggledeals26@gmail.com';
-const EXTENSION_VERSION = '1.2.3';
+const EXTENSION_VERSION = JSON.parse(readFileSync(new URL("../../extension/manifest.json", import.meta.url))).version;
 
 export function buildPlatformSummaryLines(stats = null) {
   const byPlatform = stats?.byPlatform || {};
@@ -188,7 +189,7 @@ export function buildKnowledgeResponse(topic, stats = null, userQuery = '') {
 
     case 'extension':
       return {
-        text: `**Haggle Price Sync Companion (v${EXTENSION_VERSION})** is our Chrome/Edge extension that helps verify real store prices as you browse:\n\n• **One-click page sync** — capture the live price on any of our top supported Indian retailers\n• **Automatic round-robin queue** — checks queued catalog products with store-safe spacing and CAPTCHA pause\n• **Catalog counters** — displays both price checks synced by you and unique listings in the Haggle catalog\n\n**How to install:**\n1. Open **Extension** in Haggle's top menu and download the ZIP.\n2. Unzip the folder, open \`chrome://extensions\`, and turn on **Developer mode**.\n3. Click **Load unpacked** and select the unzipped folder.`,
+        text: `**Haggle Price Sync Companion (v${EXTENSION_VERSION})** is our Chrome/Edge extension that helps verify real store prices as you browse:\n\n• **One-click page sync** — capture the live price on any of our top supported Indian retailers\n• **Automatic round-robin queue** — checks queued catalog products with store-safe spacing and CAPTCHA pause\n• **Local grocery prices** — enter the delivery pincode selected at the store for a manual sync.\n• **Catalog counters** — displays both price checks synced by you and unique listings in the Haggle catalog\n\n**How to install:**\n1. Open **Extension** in Haggle's top menu and download the ZIP.\n2. Unzip the folder, open \`chrome://extensions\`, and turn on **Developer mode**.\n3. Click **Load unpacked** and select the unzipped folder. For an update, extract into the same folder and click **Reload** on the extension card.`,
         spokenSummary: `Haggle Price Sync Companion version ${EXTENSION_VERSION} syncs real store prices from top supported Indian retailers.`,
         actionLinks: [
           { label: 'Open Extension Page', href: '#/extension' }

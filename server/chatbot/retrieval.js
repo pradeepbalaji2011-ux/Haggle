@@ -11,10 +11,10 @@
 
 import { searchShopping as htmlSearchShopping } from '../providers/html-scraper.js';
 import { searchShopping as hybridSearchShopping } from '../providers/hybrid.js';
-import { filterRelevantProducts } from '../relevance.js';
-import { deduplicateProducts } from '../dedupe.js';
+
+
 import { recordPrices, getPriceHistory } from '../db.js';
-import { searchHaggleCatalog, getCatalogProductById } from './catalog-lookup.js';
+import { searchHaggleCatalog, getCatalogProductById, matchesRequest } from './catalog-lookup.js';
 
 const FRESHNESS_LIMIT_MS = 6 * 60 * 60 * 1000; // 6 hours
 const MAX_CACHE_ENTRIES = 300;
@@ -51,34 +51,24 @@ export async function retrieveProductData(query = '', forceLive = false, useHybr
   const opts = options && typeof options === 'object' ? options : {};
 
   // 0. Exact productId lookup (e.g. user asking about the product page they're viewing)
-  if (opts.productId && !forceLive) {
-    const exact = getCatalogProductById(opts.productId, opts.buyUrl || '');
-    if (exact) {
-      const related = searchHaggleCatalog(exact.name, {
-        limit: 5,
-        budgetMax: opts.budgetMax,
-        budgetMin: opts.budgetMin
-      }).filter(p => (p.productId || p.id) !== (exact.productId || exact.id));
-      return {
-        query: query || exact.name,
-        products: [exact, ...related.slice(0, 4)],
-        source: 'verified_catalog_exact',
-        timestamp: new Date().toISOString()
-      };
-    }
+  if (opts.productId && !forceLive && !opts.targetStore && !opts.stores?.length && !opts.budgetMin && !opts.budgetMax) {
+    const exact = getCatalogProductById(opts.productId);
+    if (exact) return { query: exact.name, products: [exact], source: 'verified_catalog_exact' };
   }
 
   if (!query || typeof query !== 'string') {
     return { query, products: [], source: 'empty', timestamp: new Date().toISOString() };
   }
 
-  const key = getCacheKey(query, opts.targetStore || '');
+  const key = JSON.stringify([getCacheKey(query), opts, useHybrid]);
   const now = Date.now();
 
   // 1. Instant verified catalog match (no external latency or bandwidth!)
   if (!forceLive) {
     const catalogMatches = searchHaggleCatalog(query, {
       limit: 6,
+      preferNetwork: opts.preferNetwork,
+      stores: opts.stores,
       targetStore: opts.targetStore || '',
       budgetMin: opts.budgetMin,
       budgetMax: opts.budgetMax,
@@ -115,8 +105,20 @@ export async function retrieveProductData(query = '', forceLive = false, useHybr
       const raw = await searchFn(query);
       const rawProducts = raw.products || [];
 
-      const relevant = filterRelevantProducts(rawProducts, query);
-      const deduplicated = deduplicateProducts(relevant.length > 0 ? relevant : rawProducts);
+      const deduplicated = [];
+      const seen = new Set();
+      for (const row of rawProducts) {
+        const name = row.name || row.title;
+        for (const offer of row.stores?.length ? row.stores : [row]) {
+          const product = { ...row, ...offer, name: offer.name || name, stores: [offer],
+            lowestPrice: Number(offer.price), price: Number(offer.price), lastSeenAt: new Date().toISOString() };
+          const id = JSON.stringify([product.name, product.store]);
+          if (!matchesRequest(product, query, opts) || seen.has(id)) continue;
+          seen.add(id);
+          deduplicated.push(product);
+        }
+      }
+      deduplicated.sort((a,b) => opts.preferDiscount ? (b.discountPercent || 0) - (a.discountPercent || 0) : a.price - b.price);
 
       if (deduplicated.length > 0) {
         recordPrices(deduplicated).catch(err => console.warn('[retrieval] Record prices failed:', err.message));
@@ -148,85 +150,68 @@ export async function retrieveProductData(query = '', forceLive = false, useHybr
   return livePromise;
 }
 
-/**
- * Calculates statistical price history metrics for a product
- */
-export async function analyzePriceHistory(productName, currentPrice = null) {
-  if (!productName) return null;
+const DAY = 86400000;
 
-  const records = await getPriceHistory(productName, 100);
-
-  if (!records || records.length === 0) {
-    return {
-      hasHistory: false,
-      productName,
-      message: `Haggle has just started tracking ${productName}. Real historical points record automatically over time.`
-    };
-  }
-
-  const prices = records.map(r => r.price).filter(p => Number.isFinite(p) && p > 0);
-  if (prices.length === 0) {
-    return { hasHistory: false, productName };
-  }
-
+export function summarizeHistory(rows, productName, currentPrice, options = {}) {
+  const now = options.now ?? Date.now();
+  const key = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  // Keep one closing observation per Indian calendar day. A frequently
+  // refreshed price should not outweigh the rest of the month.
+  const daily = new Map();
+  const records = rows.filter(r => {
+    const ts = Date.parse(r.recorded_at);
+    return ts <= now && (!options.days || now - ts <= options.days * DAY)
+      && key(r.name) === key(productName) && (!options.store || key(r.store) === key(options.store))
+      && (!options.productId || !r.product_id || options.productId === r.product_id)
+      && (!r.currency || r.currency === 'INR') && Number.isFinite(r.price) && r.price > 0;
+  }).sort((a,b) => Date.parse(a.recorded_at) - Date.parse(b.recorded_at));
+  for (const row of records) daily.set(Math.floor((Date.parse(row.recorded_at) + 19800000) / DAY), row);
+  const points = [...daily.values()];
+  if (!points.length) return { hasHistory:false, productName };
+  const activePrice = currentPrice || points.at(-1).price;
+  const prices = points.map(p => p.price);
   const lowestEver = Math.min(...prices);
   const highestEver = Math.max(...prices);
-  const averagePrice = Math.round(prices.reduce((a, b) => a + b, 0) / prices.length);
-
-  records.sort((a, b) => new Date(a.recorded_at) - new Date(b.recorded_at));
-  const firstTracked = records[0].recorded_at;
-  const daysTracked = Math.max(1, Math.round((Date.now() - new Date(firstTracked).getTime()) / (1000 * 3600 * 24)));
-
-  const activePrice = currentPrice || prices[prices.length - 1];
-  const currentVsAvgPct = Math.round(((activePrice - averagePrice) / averagePrice) * 100);
-
-  const now = Date.now();
-  const getChangeSince = (days) => {
-    const targetDate = now - days * 24 * 3600 * 1000;
-    const oldRecord = records.find(r => new Date(r.recorded_at).getTime() >= targetDate);
-    if (!oldRecord || !oldRecord.price) return null;
-    const diff = activePrice - oldRecord.price;
-    const pct = Math.round((diff / oldRecord.price) * 100);
-    return { diff, pct, oldPrice: oldRecord.price };
-  };
-
-  const change7d = getChangeSince(7);
-  const change30d = getChangeSince(30);
-  const change90d = getChangeSince(90);
-
-  let buySignal = 'GOOD_TIME';
-  let buyReason = 'Price is close to the observed average.';
-
-  if (activePrice <= lowestEver || activePrice <= Math.round(lowestEver * 1.03)) {
-    buySignal = 'GREAT_TIME';
-    buyReason = `Current price (₹${activePrice.toLocaleString('en-IN')}) is at or within 3% of the lowest recorded price (₹${lowestEver.toLocaleString('en-IN')}).`;
-  } else if (activePrice < averagePrice) {
-    buySignal = 'GOOD_TIME';
-    buyReason = `Current price is ${Math.abs(currentVsAvgPct)}% below the observed average of ₹${averagePrice.toLocaleString('en-IN')}.`;
-  } else if (activePrice >= highestEver || activePrice >= Math.round(highestEver * 0.97)) {
-    buySignal = 'WAIT';
-    buyReason = `Price is near its highest recorded point (₹${highestEver.toLocaleString('en-IN')}). Setting a price drop alert may help you save.`;
+  const averagePrice = Math.round(prices.reduce((sum,p) => sum + p, 0) / prices.length);
+  const first = Date.parse(points[0].recorded_at);
+  const last = Date.parse(points.at(-1).recorded_at);
+  const daysTracked = Math.floor((last - first) / DAY) + 1;
+  const stamp = Date.parse(options.observedAt || points.at(-1).recorded_at);
+  const fresh = stamp <= now && now - stamp <= DAY && now - last <= 7 * DAY;
+  let buySignal = 'INSUFFICIENT';
+  let buyReason = 'I need observations on at least three days spanning a week to judge timing.';
+  if (!fresh) buyReason = 'The last check is too old to judge today’s deal. Check the retailer before deciding.';
+  else if (points.length >= 3 && last - first >= 7 * DAY) {
+    if (activePrice < averagePrice && activePrice <= lowestEver * 1.03) {
+      buySignal = 'GREAT_TIME';
+      buyReason = 'This is below the daily average and at or near the observed low.';
+    } else if (activePrice > averagePrice * 1.03 && activePrice >= highestEver * 0.97) {
+      buySignal = 'WAIT';
+      buyReason = 'This is above the daily average and near or above the recorded high.';
+    } else {
+      buySignal = 'FAIR';
+      buyReason = 'The data shows no strong reason to rush. Buy if you need it and the checkout total fits your budget.';
+    }
   }
-
-  return {
-    hasHistory: true,
-    productName,
-    activePrice,
-    lowestEver,
-    highestEver,
-    averagePrice,
-    firstTrackedDate: new Date(firstTracked).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
-    daysTracked,
-    currentVsAvgPct,
-    change7d,
-    change30d,
-    change90d,
-    buySignal,
-    buyReason,
-    recentPoints: records.slice(-10).map(r => ({
-      date: new Date(r.recorded_at).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }),
-      price: r.price,
-      store: r.store
-    }))
+  const change = days => {
+    const target = now - days * DAY;
+    const prior = points.findLast(p => Date.parse(p.recorded_at) <= target);
+    if (!prior || target - Date.parse(prior.recorded_at) > 2 * DAY) return null;
+    const diff = activePrice - prior.price;
+    return { oldPrice:prior.price, diff, pct:Math.round(100 * diff / prior.price) };
   };
+  const date = (time, year) => new Date(time).toLocaleDateString('en-IN', {
+    timeZone:'Asia/Kolkata', month:'short', day:'numeric', year
+  });
+  return { hasHistory:true, productName, activePrice, averagePrice, lowestEver, highestEver,
+    firstTrackedDate:date(first, 'numeric'), daysTracked, sampleDays:points.length,
+    currentVsAvgPct: Math.round(100 * (activePrice - averagePrice) / averagePrice),
+    change7d:change(7), change30d:change(30), change90d:change(90), buySignal, buyReason,
+    recentPoints:points.slice(-10).map(r => ({date:date(r.recorded_at), price:r.price, store:r.store})) };
+}
+
+export async function analyzePriceHistory(productName, currentPrice = null, options = {}) {
+  if (!productName) return null;
+  const rows = await getPriceHistory(productName, 2000);
+  return summarizeHistory(rows, productName, currentPrice, options);
 }

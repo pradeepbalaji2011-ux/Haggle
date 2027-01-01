@@ -13,7 +13,9 @@ import express from 'express';
 import { extractIntentAndEntities } from '../chatbot/nlu.js';
 import { retrieveProductData, analyzePriceHistory } from '../chatbot/retrieval.js';
 import { generateVerifiedResponse } from '../chatbot/generator.js';
-import { getCatalogOverview, lookupPlatformCatalog } from '../chatbot/catalog-lookup.js';
+import { shoppingGuide, shoppingMath } from '../chatbot/shopping-guides.js';
+import { groceryAnswer } from '../chatbot/grocery.js';
+import { getCatalogOverview, lookupPlatformCatalog, findAlternatives } from '../chatbot/catalog-lookup.js';
 import { getCatalogStats } from '../catalog.js';
 import { getFeaturedProducts } from '../featured.js';
 import fs from 'node:fs';
@@ -59,6 +61,7 @@ function sanitizePageContext(raw) {
   const clean = (v, max = 180) => (typeof v === 'string' ? v.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, max) : '');
   const ctx = {
     route: clean(raw.route, 80),
+    pincode: /^[1-9]\d{5}$/.test(raw.pincode) ? String(raw.pincode) : null,
     productId: clean(raw.productId, 140),
     productTitle: clean(raw.productTitle, 220),
     platformId: clean(raw.platformId, 40),
@@ -66,7 +69,7 @@ function sanitizePageContext(raw) {
     store: clean(raw.store, 60),
     price: Number.isFinite(Number(raw.price)) && Number(raw.price) > 0 ? Number(raw.price) : null
   };
-  return (ctx.productId || ctx.productTitle || ctx.platformId || ctx.route) ? ctx : null;
+  return (ctx.productId || ctx.productTitle || ctx.platformId || ctx.route || ctx.pincode) ? ctx : null;
 }
 
 function checkRateLimit(ip) {
@@ -96,7 +99,21 @@ const rateLimitCleanup = setInterval(() => {
 }, 5 * 60 * 1000);
 if (rateLimitCleanup.unref) rateLimitCleanup.unref();
 
-router.post('/', async (req, res) => {
+// A slow retailer should never keep the chat panel waiting indefinitely.
+// Retrieval still warms its bounded cache after the chat response is sent.
+async function lookup(query, options) {
+  let timer;
+  try {
+    return await Promise.race([
+      retrieveProductData(query, false, true, options),
+      new Promise(resolve => { timer = setTimeout(() => resolve({ query, products:[], source:'timeout' }), 6500); })
+    ]);
+  } finally { clearTimeout(timer); }
+}
+
+router.post('/', (req, res, next) => answer(req, res).catch(next));
+
+async function answer(req, res) {
   const ip = req.ip || req.connection?.remoteAddress || 'unknown';
   if (!checkRateLimit(ip)) {
     return res.status(429).json({ error: 'Too many requests. Please wait a moment.' });
@@ -125,7 +142,8 @@ router.post('/', async (req, res) => {
     .filter(m => m && typeof m === 'object' && typeof m.content === 'string')
     .map(m => ({
       role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: m.content.slice(0, maxMsgLen)
+      content: m.content.slice(0, maxMsgLen),
+      focusId: m.role === 'assistant' && typeof m.focusId === 'string' ? m.focusId.slice(0,140) : ''
     }));
 
   const ollamaBase = sanitizeOllamaUrl(process.env.OLLAMA_URL || config.ollama?.baseUrl || 'http://localhost:11434');
@@ -133,7 +151,7 @@ router.post('/', async (req, res) => {
 
   // 1. NLU with pageContext + history
   const parsed = await extractIntentAndEntities(userQuery, safeHistory, ollamaBase, ollamaModel, pageContext);
-  const intent = parsed.intent;
+  let intent = parsed.intent;
   const entity = parsed.entity || {};
   const productName = entity.productName;
 
@@ -148,7 +166,10 @@ router.post('/', async (req, res) => {
     platformInfo: null
   };
 
-  if (intent === 'catalog_overview') {
+  const direct = shoppingMath(userQuery) || shoppingGuide(userQuery) || groceryAnswer(userQuery, entity, pageContext, safeHistory);
+  if (direct) {
+    intent = direct.source || 'calculation';
+  } else if (intent === 'catalog_overview') {
     extras.catalogOverview = getCatalogOverview();
   } else if (intent === 'platform_catalog' && (entity.targetStore || pageContext?.platformId)) {
     const sortMode = /cheapest|lowest/i.test(userQuery)
@@ -203,55 +224,44 @@ router.post('/', async (req, res) => {
     let candidates = overview.topDeals.length > 0 ? overview.topDeals : overview.lowestPriced;
     if (entity.budgetMax) {
       const filtered = candidates.filter(p => p.price <= entity.budgetMax);
-      if (filtered.length > 0) candidates = filtered;
+      candidates = filtered;
     }
     retrievedData = { query: userQuery, products: candidates.slice(0, 5), source: 'verified_catalog' };
   } else if (productName || pageContext?.productId) {
-    const matchesPageProduct = Boolean(
-      pageContext?.productId &&
-      (!productName || (pageContext.productTitle && productName.toLowerCase() === pageContext.productTitle.toLowerCase()))
-    );
-    retrievedData = await retrieveProductData(productName || pageContext?.productTitle || userQuery, false, true, {
-      productId: matchesPageProduct ? pageContext.productId : '',
-      targetStore: entity.targetStore || '',
-      budgetMin: entity.budgetMin,
-      budgetMax: entity.budgetMax,
-      preferDiscount: intent === 'offers_discounts' || intent === 'best_deal',
-      preferCheapest: /cheapest|lowest/i.test(userQuery)
-    });
-
-    if (entity.secondProduct && intent === 'compare_products') {
-      const p2Data = await retrieveProductData(entity.secondProduct, false, true);
-      if (p2Data.products && p2Data.products.length > 0) {
-        retrievedData.products = [
-          ...(retrievedData.products.slice(0, 1)),
-          ...(p2Data.products.slice(0, 1))
-        ];
-      }
+    const matchesPage = pageContext?.productId && (!productName || productName.toLowerCase() === pageContext.productTitle?.toLowerCase());
+    const opts = {
+      productId: matchesPage ? pageContext.productId : (entity.followUp ? safeHistory.at(-1)?.focusId : ''),
+      targetStore: entity.targetStore, stores: entity.stores,
+      budgetMin: entity.budgetMin, budgetMax: entity.budgetMax,
+      preferNetwork: entity.specAttribute === 'connectivity' ? userQuery.match(/\b[45]g\b/i)?.[0] : null,
+      preferDiscount: /discount|biggest saving/i.test(userQuery),
+      preferCheapest: ['current_price','compare_platforms','best_deal','should_i_buy','price_history','price_drop_trend'].includes(intent) || /cheapest|lowest|best price|sasta|saste/i.test(userQuery)
+    };
+    const first = lookup(productName || pageContext.productTitle, intent === 'alternatives'
+      ? {productId:opts.productId} : opts);
+    if (intent === 'compare_products') {
+      const [left,right] = await Promise.all([first, entity.secondProduct ? lookup(entity.secondProduct, {}) : null]);
+      const products = [left.products[0], right?.products[0]].filter(Boolean);
+      if (products.length === 2 && products[0].name === products[1].name) products.pop();
+      retrievedData = { ...left, products };
+    } else {
+      retrievedData = await first;
     }
-
-    if (['price_history', 'price_drop_trend', 'should_i_buy', 'best_deal', 'product_summary'].includes(intent)) {
-      const activePrice = retrievedData.products[0]?.price || null;
-      const historyName = retrievedData.products[0]?.name || productName;
-      historyStats = await analyzePriceHistory(historyName, activePrice);
+    const product = retrievedData.products[0];
+    if (product && intent === 'alternatives') {
+      retrievedData = { ...retrievedData, products:[product, ...findAlternatives(product, {
+        ...opts, cheaper:/cheap|less|budget|sast/i.test(userQuery)
+      })] };
     }
-  } else if (['category_browsing', 'alternatives'].includes(intent)) {
-    retrievedData = await retrieveProductData(userQuery, false, true, {
-      targetStore: entity.targetStore || '',
-      budgetMin: entity.budgetMin,
-      budgetMax: entity.budgetMax,
-      preferCheapest: /cheapest|lowest/i.test(userQuery)
-    });
-  }
-
-  // Apply budget filter strictly when matched
-  if (entity.budgetMax && retrievedData.products.length > 0) {
-    const underBudget = retrievedData.products.filter(p => p.price <= entity.budgetMax);
-    if (underBudget.length > 0) retrievedData.products = underBudget;
+    if (product && ['price_history', 'price_drop_trend', 'should_i_buy', 'product_summary'].includes(intent)) {
+      historyStats = await analyzePriceHistory(product.name, product.price, {
+        store:product.store, productId:product.productId || product.id, days:entity.days, observedAt:product.lastSeenAt
+      });
+    }
   }
 
   // 3. Generate verified response
-  const generated = await generateVerifiedResponse({
+  const generated = direct || await generateVerifiedResponse({
     userMessage: userQuery,
     intent,
     entity,
@@ -302,8 +312,8 @@ router.post('/', async (req, res) => {
     if (clientClosed || res.writableEnded) return;
     const token = (i === 0 ? '' : ' ') + words[i];
     res.write(`data: ${JSON.stringify({ token })}\n\n`);
-    if (words.length < 180) {
-      await new Promise(r => setTimeout(r, 8));
+    if (words.length < 100) {
+      await new Promise(r => setTimeout(r, 3));
     }
   }
 
@@ -324,7 +334,7 @@ router.post('/', async (req, res) => {
   })}\n\n`);
 
   res.end();
-});
+}
 
 router.get('/status', async (req, res) => {
   let timeoutId;
@@ -340,7 +350,7 @@ router.get('/status', async (req, res) => {
       ollamaOnline: true,
       models,
       configuredModel: config.ollama.model,
-      engine: 'verified_catalog_knowledge_v3'
+      engine: 'verified_shopping_v4'
     });
   } catch {
     res.json({
@@ -348,8 +358,8 @@ router.get('/status', async (req, res) => {
       ollamaOnline: false,
       models: [],
       configuredModel: config.ollama.model,
-      fallback: 'verified_catalog_knowledge_v3',
-      engine: 'verified_catalog_knowledge_v3'
+      fallback: 'verified_shopping_v4',
+      engine: 'verified_shopping_v4'
     });
   } finally {
     if (timeoutId) clearTimeout(timeoutId);

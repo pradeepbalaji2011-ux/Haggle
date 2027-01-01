@@ -62,7 +62,7 @@ export async function renderExtensionPage(container) {
     status = null;
   }
 
-  const version = status?.version || '1.2.4';
+  const version = status?.version || '1.2.5';
   const downloadUrl = status?.downloadUrl || '/downloads/haggle-companion-extension.zip';
   const zipSize = formatKb(status?.zipSizeBytes);
   const catalogTotal = Number(status?.catalogTotal || 0);
@@ -143,6 +143,7 @@ export async function renderExtensionPage(container) {
       <div class="ext-columns">
         <section class="ext-panel">
           <h2 class="ext-panel-title">Install in under a minute</h2>
+          <p>Already installed? Extract the new ZIP into the same folder, then open <code>chrome://extensions</code> and click Reload on Haggle Companion.</p>
           <ol class="ext-list">
             <li>Download <strong>haggle-companion-extension.zip</strong> above and extract the folder.</li>
             <li>Open <code class="ext-code">chrome://extensions</code>, enable <strong>Developer mode</strong>, and click <strong>Load unpacked</strong>.</li>
@@ -154,6 +155,7 @@ export async function renderExtensionPage(container) {
         <section class="ext-panel">
           <h2 class="ext-panel-title">Included in v${escapeHtml(version)}</h2>
           <ul class="ext-list">
+            <li><strong>Local grocery sync</strong> lets authorised operators enter the store’s selected pincode when syncing visible grocery cards.</li>
             <li><strong>Cross-category Turbo rotation:</strong> Cycles unseen products across different categories and stores with per-store spacing and automatic 3m &rarr; 10m &rarr; 20m challenge backoff.</li>
             <li><strong>Multi-store parser:</strong> Reads real prices from embedded JSON, server-rendered state, and structured metadata while filtering non-product UI icons.</li>
             <li><strong>Accurate challenge handling:</strong> Distinguishes real CAPTCHA gates from normal scripts and flags client-rendered pages for browser-tab sync.</li>

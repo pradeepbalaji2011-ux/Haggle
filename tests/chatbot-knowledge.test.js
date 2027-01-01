@@ -9,7 +9,7 @@ test('Knowledge base detects and answers all core Haggle platform topics truthfu
   const cases = [
     ['How do I use Haggle?', 'about_haggle', 'top Indian retailers'],
     ['Which stores does Haggle support?', 'platforms', 'IndiaMART'],
-    ['Tell me about the Haggle Chrome extension', 'extension', '1.2.3'],
+    ['Tell me about the Haggle Chrome extension', 'extension', '1.2.5'],
     ['How do I install the Haggle web app?', 'pwa', 'Add to Home Screen'],
     ['Can I sign in with WhatsApp?', 'account', 'only sign-in method'],
     ['How do I set a price alert?', 'alerts', 'Price Drop Alert'],
