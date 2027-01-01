@@ -21,7 +21,7 @@ import { resolveDataDir } from '../data-dir.js';
 import { hasSerpApiKey, hasSerperApiKey, getHybridProviderStatus } from '../providers/hybrid.js';
 import { searchQuickCommerceOffers as searchSerperQuickCommerceOffers, getSerperStatus } from '../providers/serper.js';
 import { hasZenRowsApiKey, getZenRowsStatus, fetchQuickCommerceViaZenRows } from '../providers/zenrows.js';
-import { enrichGroceryItemMeta, enrichGroceryItemsBatch, fetchLiveQuickCommercePrices, getQuickCommerceStatus } from '../providers/grocery-scraper.js';
+import { getCachedGroceryMeta, enrichGroceryItemMeta, enrichGroceryItemsBatch, fetchLiveQuickCommercePrices, getQuickCommerceStatus } from '../providers/grocery-scraper.js';
 
 const router = express.Router();
 const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
@@ -264,6 +264,7 @@ function sanitizePincode(raw) {
 }
 
 function parsePriceFromText(text = '') {
+  if (/^\d+(?:\.\d+)?$/.test(String(text).trim())) return Number(text) || null;
   const m = String(text || '').match(/(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)/i);
   if (!m) return null;
   const val = Number(m[1].replace(/,/g, ''));
@@ -277,7 +278,6 @@ function normalizeTitleKey(name = '') {
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()
     .split(/\s+/)
-    .slice(0, 6)
     .join(' ');
 }
 
@@ -292,17 +292,33 @@ function getCoreTokens(text = '') {
     .filter(t => t.length >= 2);
 }
 
-function offerMatchesItem(offerName, itemName, itemQuery = '') {
-  const offerTokens = new Set(getCoreTokens(offerName));
-  const targetTokens = getCoreTokens(itemQuery || itemName);
-  if (offerTokens.size === 0 || targetTokens.length === 0) return false;
-  const targetKey = normalizeTitleKey(itemName);
-  const offerKey = normalizeTitleKey(offerName);
-  if (targetKey && offerKey && targetKey === offerKey) return true;
-  const nonUnit = targetTokens.filter(t => !/^\d+(g|kg|ml|l|pcs|pc)?$/.test(t));
-  const required = nonUnit.length > 0 ? nonUnit : targetTokens;
-  const hits = required.filter(t => offerTokens.has(t)).length;
-  return hits >= required.length || (required.length >= 3 && hits >= required.length - 1 && hits / required.length >= 0.7);
+function packCount(text) {
+  const value = String(text);
+  return Number(value.match(/\b(\d+)\s*[x×]\s*\d+/i)?.[1] || value.match(/\bpack of (\d+)/i)?.[1] || 1);
+}
+
+function packSize(text) {
+  const m = String(text).toLowerCase().replace(/(\d)\s*[x×]\s*/g, '$1 x ').match(/\b(\d+(?:\.\d+)?)\s*(kgs?|grams?|gm|g|ml|litres?|liters?|ltr|l|pcs?|pieces?|eggs?)\b/);
+  if (!m) return '';
+  const unit = m[2];
+  const factor = /^(kg|l)/.test(unit) ? 1000 : 1;
+  const kind = /^(kg|g)/.test(unit) ? 'g' : /^(ml|l)/.test(unit) ? 'ml' : 'pc';
+  return Number(m[1]) * factor + kind;
+}
+
+function offerMatchesItem(offer, itemName, itemQuery, unit) {
+  const expected = packSize(unit) || packSize(itemQuery) || packSize(itemName);
+  const actual = packSize(offer.name) || packSize(offer.unit);
+  if (expected && actual !== expected) return false;
+  if (packCount(offer.name + ' ' + (offer.unit || '')) !== packCount(itemName + ' ' + unit)) return false;
+  const tokens = text => getCoreTokens(String(text).replace(/['’]/g, '').replace(/(\d)\s+(kg|ml|gm|g|l|pcs?)\b/gi, '$1$2'));
+  const offered = new Set(tokens(offer.name));
+  const required = tokens(itemQuery || itemName).filter(t => !/^\d+(g|kg|ml|l|pcs|pc)?$/.test(t));
+  return required.length > 0 && required.every(t => offered.has(t));
+}
+
+function preferredOffer(a, b) {
+  return Number(Boolean(b.pincode)) - Number(Boolean(a.pincode)) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
 }
 
 function buildDirectCompareItem(item, categorySlug = null, matchingOffers = [], storeFilter = 'all') {
@@ -313,7 +329,7 @@ function buildDirectCompareItem(item, categorySlug = null, matchingOffers = [], 
   for (const store of allowedStores) {
     const storeMatches = matchingOffers
       .filter(o => o.storeId === store.id && Number.isFinite(Number(o.price)) && Number(o.price) > 0)
-      .sort((a, b) => Number(a.price) - Number(b.price));
+      .sort(preferredOffer);
     const best = storeMatches[0] || null;
     if (best && !matchedImage && best.image) matchedImage = best.image;
     prices[store.id] = best
@@ -357,11 +373,11 @@ function buildDirectCompareItem(item, categorySlug = null, matchingOffers = [], 
   };
 }
 
-function groupOffersIntoProducts(offers = []) {
+function groupOffersIntoProducts(offers = [], storeFilter) {
   const groups = new Map();
   for (const offer of offers) {
     if (!GROCERY_STORE_MAP.has(offer.storeId)) continue;
-    const key = normalizeTitleKey(offer.name);
+    const key = normalizeTitleKey(offer.name) + ' ' + (packSize(offer.name) || packSize(offer.unit)) + 'x' + packCount(offer.unit);
     if (!key) continue;
     let group = groups.get(key);
     if (!group) {
@@ -378,9 +394,10 @@ function groupOffersIntoProducts(offers = []) {
     }
     if (!group.image && offer.image) group.image = offer.image;
     const prev = group.prices[offer.storeId];
-    if (!prev || offer.price < prev.price) {
+    if (!prev || preferredOffer(offer, prev) < 0) {
       group.prices[offer.storeId] = {
         storeId: offer.storeId,
+        pincode: offer.pincode || null,
         price: Number(offer.price),
         mrp: offer.mrp ? Number(offer.mrp) : null,
         buyUrl: offer.buyUrl || GROCERY_STORE_MAP.get(offer.storeId).searchUrl(offer.name),
@@ -390,6 +407,9 @@ function groupOffersIntoProducts(offers = []) {
   }
 
   return Array.from(groups.values()).map(g => {
+    const links = buildDirectCompareItem(g, g.category, [], storeFilter);
+    const storeCount = Object.keys(g.prices).length;
+    g.prices = { ...links.prices, ...g.prices };
     const vals = Object.values(g.prices).map(p => p.price).filter(n => Number.isFinite(n) && n > 0);
     const lowestPrice = vals.length > 0 ? Math.min(...vals) : null;
     const highestPrice = vals.length > 0 ? Math.max(...vals) : null;
@@ -402,7 +422,7 @@ function groupOffersIntoProducts(offers = []) {
       highestPrice,
       savings: (lowestPrice != null && highestPrice != null && highestPrice > lowestPrice) ? (highestPrice - lowestPrice) : 0,
       cheapestStoreId,
-      storeCount: Object.keys(g.prices).length
+      storeCount
     };
   }).sort((a, b) => (b.storeCount - a.storeCount) || ((a.lowestPrice || 999999) - (b.lowestPrice || 999999)));
 }
@@ -448,7 +468,7 @@ async function fetchSerpApiGroceryOffers(query) {
       if (!store) continue;
       const price = Number(s.extracted_price) > 0 ? Number(s.extracted_price) : parsePriceFromText(s.price || '');
       if (!price) continue;
-      const cleanName = String(s.title || query).trim();
+      const cleanName = String(s.title || '').trim();
       if (!cleanName) continue;
       items.push({
         storeId: store.id,
@@ -475,7 +495,7 @@ async function fetchSerpApiGroceryOffers(query) {
           ].join(' '));
       if (!price) continue;
 
-      const cleanName = String(r.title || query)
+      const cleanName = String(r.title || '')
         .replace(/\s*[-|:–—]\s*(Zepto|Blinkit|Swiggy Instamart|Swiggy|Buy Online).*$/i, '')
         .trim();
       if (!cleanName) continue;
@@ -493,11 +513,6 @@ async function fetchSerpApiGroceryOffers(query) {
     }
 
     _serpCache.set(cacheKey, { items, time: Date.now() });
-    if (items.length > 0) {
-      ensureLoaded();
-      _groceryItems = [..._groceryItems, ...items].slice(-2000);
-      saveGroceryCatalog();
-    }
     return items;
   } catch {
     return [];
@@ -518,11 +533,6 @@ async function fetchSerperGroceryOffers(query) {
   try {
     const items = await searchSerperQuickCommerceOffers(query, matchGroceryStore);
     _serperGroceryCache.set(cacheKey, { items, time: Date.now() });
-    if (items.length > 0) {
-      ensureLoaded();
-      _groceryItems = [..._groceryItems, ...items].slice(-2000);
-      saveGroceryCatalog();
-    }
     return items;
   } catch {
     return [];
@@ -578,6 +588,94 @@ router.get('/status', (_req, res) => {
   });
 });
 
+// Share in-flight work across requests. A slow provider may populate a later
+// response, but it cannot hold the initial page or discard faster results.
+const refreshes = new Map();
+const MAX_AGE = 24 * 60 * 60 * 1000;
+
+function recentOffers(pincode) {
+  const now = Date.now();
+  return _groceryItems.filter(o => (!o.pincode || o.pincode === pincode)
+    && o.inStock !== false && now - Date.parse(o.updatedAt) <= MAX_AGE);
+}
+
+function remember(offers, pincode = null) {
+  const valid = offers.filter(isValidGroceryOffer).map(o => ({ ...o, pincode: o.pincode || pincode }));
+  if (!valid.length) return;
+  const unique = new Map();
+  for (const o of [..._groceryItems, ...valid]) {
+    unique.set(JSON.stringify([o.storeId, o.name, o.unit, o.price, o.updatedAt, o.pincode]), o);
+  }
+  _groceryItems = [...unique.values()].slice(-2000);
+  saveGroceryCatalog();
+}
+
+function productQuery(item) {
+  return packSize(item.query) ? item.query : (item.query + ' ' + item.unit).trim();
+}
+
+// Query each curated item rather than asking a search engine to match an
+// entire aisle in one phrase. Reuse the same 30-minute cache as details.
+async function refreshCategory(category, pincode) {
+  let index = 0;
+  async function worker() {
+    while (index < category.items.length) {
+      const item = category.items[index++];
+      const query = productQuery(item);
+      const known = recentOffers(pincode).filter(o => Date.now() - Date.parse(o.updatedAt) < SERP_CACHE_TTL_MS
+        && offerMatchesItem(o, item.name, item.query, item.unit));
+      if (new Set(known.map(o => o.storeId)).size === GROCERY_STORES.length) continue;
+      const rows = await fetchSerperGroceryOffers(query);
+      remember(rows);
+      if (!rows.length && (!hasSerperApiKey() || getSerperStatus().cooldownActive)) remember(await fetchSerpApiGroceryOffers(query));
+    }
+  }
+  await Promise.allSettled([worker(), worker()]);
+}
+
+async function refreshPrices(query, pincode, item, poll, category) {
+  if (!query) return false;
+  const key = JSON.stringify([query.toLowerCase(), pincode, item?.name, item?.unit, category?.slug]);
+  let job = refreshes.get(key);
+  if (!job && !poll && refreshes.size < 64) {
+    const missing = () => {
+      const available = recentOffers(pincode).filter(o => offerMatchesItem(o, item.name, item.query, item.unit));
+      return GROCERY_STORES.filter(st => !available.some(o => o.storeId === st.id && Date.now() - Date.parse(o.updatedAt) < SERP_CACHE_TTL_MS));
+    };
+    if (item && !missing().length) return false;
+    job = (async () => {
+      await Promise.allSettled([
+        fetchLiveQuickCommercePrices(query, pincode).then(rows => remember(rows, pincode)),
+        category ? refreshCategory(category, pincode) : fetchSerperGroceryOffers(query).then(async rows => {
+          remember(rows);
+          if ((!rows.length || (item && missing().length)) && hasSerpApiKey() && !getHybridProviderStatus().serpApiCooldownActive) {
+            remember(await fetchSerpApiGroceryOffers(query));
+          }
+        })
+      ]);
+      if (item && hasZenRowsApiKey() && !getZenRowsStatus().cooldownActive) {
+        await Promise.allSettled(missing().map(async store => {
+          remember(await fetchQuickCommerceViaZenRows(store, query, parsePriceFromText));
+        }));
+      }
+    })().finally(() => refreshes.delete(key));
+    refreshes.set(key, job);
+  }
+  if (!job) return false;
+  let timer;
+  try {
+    await Promise.race([job, new Promise(resolve => { timer = setTimeout(resolve, poll ? 5000 : 1500); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+  return refreshes.has(key);
+}
+
+function applyCachedImages(items) {
+  for (const item of items) item.image ||= getCachedGroceryMeta(item.name)?.image || null;
+  void enrichGroceryItemsBatch(items, { concurrency: 2, timeBudgetMs: 3000 }).catch(() => {});
+}
+
 // GET /api/grocery/search
 router.get('/search', groceryLimiter, async (req, res) => {
   ensureLoaded();
@@ -589,26 +687,8 @@ router.get('/search', groceryLimiter, async (req, res) => {
   const selectedCategory = GROCERY_CATEGORIES.find(c => c.slug === categorySlug) || null;
   const effectiveQuery = q || selectedCategory?.query || '';
 
-  // 1. Live quick-commerce prices (Serper.dev → SerpApi fallback + direct store probes) in parallel
-  let serperOffers = [];
-  let serpOffers = [];
-  let liveQuickOffers = [];
-  if (effectiveQuery) {
-    [serperOffers, liveQuickOffers] = await Promise.all([
-      fetchSerperGroceryOffers(effectiveQuery),
-      fetchLiveQuickCommercePrices(effectiveQuery, pincode)
-    ]);
-    // Only call SerpApi when Serper.dev is not configured or returned nothing
-    if (serperOffers.length === 0 && hasSerpApiKey() && !getHybridProviderStatus().serpApiCooldownActive) {
-      serpOffers = await fetchSerpApiGroceryOffers(effectiveQuery);
-    }
-    if (liveQuickOffers.length > 0) {
-      _groceryItems = [..._groceryItems, ...liveQuickOffers].slice(-2000);
-      saveGroceryCatalog();
-    }
-  }
-
-  // 2. Match synced/cached real offers strictly from Zepto, Blinkit, Swiggy Instamart
+  const refreshing = await refreshPrices(effectiveQuery, pincode, null, req.query.poll === '1', q ? null : selectedCategory);
+  const scopedOffers = recentOffers(pincode);
   const qTokens = effectiveQuery
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
@@ -616,23 +696,23 @@ router.get('/search', groceryLimiter, async (req, res) => {
     .filter(t => t.length >= 2);
 
   const storeAllowed = (o) => storeFilter === 'all' || !GROCERY_STORE_MAP.has(storeFilter) || o.storeId === storeFilter;
-  const allStoreScopedOffers = [...liveQuickOffers, ...serperOffers, ...serpOffers, ..._groceryItems].filter(storeAllowed);
+  const allStoreScopedOffers = scopedOffers.filter(storeAllowed);
 
-  const localMatches = _groceryItems.filter(item => {
+  const localMatches = scopedOffers.filter(item => {
     if (!storeAllowed(item)) return false;
     if (selectedCategory && item.category === selectedCategory.slug && !q) return true;
     if (qTokens.length === 0) return true;
     const hay = `${item.name} ${item.category || ''}`.toLowerCase();
     return qTokens.some(t => hay.includes(t));
   });
-  const allLiveOffers = [...liveQuickOffers, ...serperOffers, ...serpOffers, ...localMatches].filter(storeAllowed);
+  const allLiveOffers = localMatches;
 
   // 3. Merge live/synced prices directly onto curated category items so all 3 stores share one row
   const matchedOfferSet = new Set();
   const curatedCandidates = [];
   if (selectedCategory && !q) {
     for (const it of selectedCategory.items) {
-      const matched = allStoreScopedOffers.filter(o => offerMatchesItem(o.name, it.name, it.query));
+      const matched = allStoreScopedOffers.filter(o => offerMatchesItem(o, it.name, it.query, it.unit));
       for (const o of matched) matchedOfferSet.add(o);
       curatedCandidates.push(buildDirectCompareItem(it, selectedCategory.slug, matched, storeFilter));
     }
@@ -642,7 +722,7 @@ router.get('/search', groceryLimiter, async (req, res) => {
       for (const it of cat.items) {
         const hay = `${it.name} ${it.query} ${cat.name}`.toLowerCase();
         if (qTokens.some(t => hay.includes(t))) {
-          const matched = allStoreScopedOffers.filter(o => offerMatchesItem(o.name, it.name, it.query));
+          const matched = allStoreScopedOffers.filter(o => offerMatchesItem(o, it.name, it.query, it.unit));
           for (const o of matched) matchedOfferSet.add(o);
           catHits.push(buildDirectCompareItem(it, cat.slug, matched, storeFilter));
         }
@@ -653,7 +733,7 @@ router.get('/search', groceryLimiter, async (req, res) => {
 
   // Group any remaining live offers that didn't map onto a curated item
   const unmatchedLiveOffers = allLiveOffers.filter(o => !matchedOfferSet.has(o));
-  const extraLiveProducts = groupOffersIntoProducts(unmatchedLiveOffers).slice(0, 20);
+  const extraLiveProducts = groupOffersIntoProducts(unmatchedLiveOffers, storeFilter).slice(0, 20);
 
   const pricedCurated = curatedCandidates.filter(it => it.hasLivePrice);
   const unpricedCurated = curatedCandidates.filter(it => !it.hasLivePrice);
@@ -683,9 +763,10 @@ router.get('/search', groceryLimiter, async (req, res) => {
     }));
 
   // Enrich with real product images & metadata (zero SerpApi quota; never fabricates prices)
-  await enrichGroceryItemsBatch(combinedItems, { concurrency: 2, timeBudgetMs: 6500 });
+  applyCachedImages(combinedItems);
 
-  res.json({
+  res.set('Cache-Control', 'no-store').json({
+    refreshing,
     ok: true,
     query: q,
     category: selectedCategory ? { slug: selectedCategory.slug, name: selectedCategory.name } : null,
@@ -725,51 +806,18 @@ router.get('/item/:id', groceryLimiter, async (req, res) => {
     if (matchedEntry) break;
   }
 
-  const name = matchedEntry?.name || nameParam || 'Grocery Essential';
+  const name = matchedEntry?.name || nameParam || queryParam || 'Grocery Essential';
   const unit = matchedEntry?.unit || unitParam || 'Standard pack';
-  const searchQuery = matchedEntry?.query || queryParam || name;
+  const searchQuery = matchedEntry?.query || nameParam || queryParam || name;
 
-  // Check real observed offers strictly across Zepto, Blinkit, Swiggy Instamart
-  let [serperOffers, liveQuickOffers] = await Promise.all([
-    fetchSerperGroceryOffers(searchQuery),
-    fetchLiveQuickCommercePrices(searchQuery, pincode)
-  ]);
-  let serpOffers = [];
-  if (serperOffers.length === 0 && hasSerpApiKey() && !getHybridProviderStatus().serpApiCooldownActive) {
-    serpOffers = await fetchSerpApiGroceryOffers(searchQuery);
-  }
-  if (liveQuickOffers.length > 0) {
-    _groceryItems = [..._groceryItems, ...liveQuickOffers].slice(-2000);
-    saveGroceryCatalog();
-  }
-
-  let observedOffers = [...liveQuickOffers, ...serperOffers, ...serpOffers, ..._groceryItems].filter(o => {
-    if (!GROCERY_STORE_MAP.has(o.storeId)) return false;
-    return offerMatchesItem(o.name, name, searchQuery);
-  });
-
-  // Optional on-demand ZenRows verification ONLY for stores still missing a price on an opened item page
-  if (hasZenRowsApiKey() && !getZenRowsStatus().cooldownActive) {
-    const missingStores = GROCERY_STORES.filter(st => !observedOffers.some(o => o.storeId === st.id));
-    if (missingStores.length > 0) {
-      const verified = await Promise.allSettled(
-        missingStores.map(st => fetchQuickCommerceViaZenRows(st, searchQuery, parsePriceFromText))
-      );
-      const zenRowsOffers = verified.filter(r => r.status === 'fulfilled').flatMap(r => r.value || []);
-      if (zenRowsOffers.length > 0) {
-        _groceryItems = [..._groceryItems, ...zenRowsOffers].slice(-2000);
-        saveGroceryCatalog();
-        observedOffers = [...zenRowsOffers, ...observedOffers].filter(o => {
-          if (!GROCERY_STORE_MAP.has(o.storeId)) return false;
-          return offerMatchesItem(o.name, name, searchQuery);
-        });
-      }
-    }
-  }
+  void enrichGroceryItemMeta({ name, query: searchQuery }).catch(() => {});
+  const lookup = matchedEntry ? productQuery(matchedEntry) : searchQuery;
+  const refreshing = await refreshPrices(lookup, pincode, { name, unit, query: searchQuery }, req.query.poll === '1');
+  const observedOffers = recentOffers(pincode).filter(o => offerMatchesItem(o, name, searchQuery, unit));
 
   // Build strict 3-store comparison rows (Zepto, Blinkit, Swiggy Instamart ONLY)
   const storeOffers = GROCERY_STORES.map(store => {
-    const matching = observedOffers.filter(o => o.storeId === store.id).sort((a, b) => a.price - b.price);
+    const matching = observedOffers.filter(o => o.storeId === store.id).sort(preferredOffer);
     const best = matching[0] || null;
     return {
       storeId: store.id,
@@ -781,8 +829,9 @@ router.get('/item/:id', groceryLimiter, async (req, res) => {
       domain: store.domain,
       price: best ? Number(best.price) : null,
       mrp: best?.mrp ? Number(best.mrp) : null,
-      delivery: store.id === 'zepto' ? '10–15 min delivery' : (store.id === 'blinkit' ? '10–15 min delivery' : '10–20 min delivery'),
-      inStock: true,
+      delivery: 'Check at store',
+      inStock: best?.inStock ?? null,
+      pincode: best?.pincode || null,
       buyUrl: best?.buyUrl || store.searchUrl(searchQuery),
       updatedAt: best?.updatedAt || null,
       directSearchOnly: !best
@@ -809,16 +858,17 @@ router.get('/item/:id', groceryLimiter, async (req, res) => {
     .sort((a, b) => new Date(a.date) - new Date(b.date));
 
   // Enrich product details & real image via zero-quota scraper
-  const meta = await enrichGroceryItemMeta({ name, query: searchQuery });
+  const meta = getCachedGroceryMeta(name);
 
   // Similar items in same category (also enriched from cache if present)
   const relatedRaw = (matchedCat?.items || GROCERY_CATEGORIES[2].items)
     .filter(it => it.name.toLowerCase() !== name.toLowerCase())
     .slice(0, 4)
     .map(it => buildDirectCompareItem(it, matchedCat?.slug || GROCERY_CATEGORIES[2].slug));
-  await enrichGroceryItemsBatch(relatedRaw, { concurrency: 2, timeBudgetMs: 3000 });
+  applyCachedImages(relatedRaw);
 
-  res.json({
+  res.set('Cache-Control', 'no-store').json({
+    refreshing,
     ok: true,
     id: itemId || `dir-${encodeURIComponent(name.toLowerCase().replace(/[^a-z0-9]+/g, '-')).slice(0, 48)}`,
     name,
@@ -874,7 +924,7 @@ router.post('/ingest', groceryLimiter, (req, res) => {
       mrp: Number.isFinite(Number(raw.mrp)) && Number(raw.mrp) > price ? Number(raw.mrp) : null,
       image: typeof raw.image === 'string' && /^https:\/\//i.test(raw.image.trim()) ? raw.image.trim() : null,
       buyUrl: typeof raw.buyUrl === 'string' && /^https?:\/\//i.test(raw.buyUrl.trim()) ? raw.buyUrl.trim() : store.searchUrl(name),
-      pincode: sanitizePincode(raw.pincode),
+      pincode: raw.pincode ? sanitizePincode(raw.pincode) : null,
       updatedAt: new Date().toISOString()
     };
     if (isValidGroceryOffer(candidate)) {

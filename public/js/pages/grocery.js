@@ -9,7 +9,7 @@
  * items display honest direct one-tap compare links for all 3 stores.
  */
 
-import { fetchGroceryMeta, searchGrocery } from '../api.js';
+import { refreshGroceryResults, fetchGroceryMeta, searchGrocery } from '../api.js?v=grocery2';
 import { escapeHtml } from '../product-card.js?v=2';
 import { formatPrice } from '../config.js';
 import { proxyImg, isValidProductImageUrl, IMG_FALLBACK } from '../img.js';
@@ -430,9 +430,11 @@ export async function renderGroceryPage(container, queryParams = {}) {
   // Results View (category or search)
   bodyEl.innerHTML = `<div class="groc-loading">Checking Zepto, Blinkit &amp; Swiggy Instamart…</div>`;
 
+  const route = location.href;
+  const load = poll => searchGrocery({ poll, q: query, category, store: storeFilter, pincode });
   let data;
   try {
-    data = await searchGrocery({ q: query, category, store: storeFilter, pincode });
+    data = await load(false);
   } catch (err) {
     if (reqId !== latestReqId) return;
     bodyEl.innerHTML = `<div class="search-empty-box"><h3>Could not load grocery comparison</h3><p>${escapeHtml(err?.message || 'Please try again shortly.')}</p><a href="#/grocery" class="back-home-btn">← Browse Categories</a></div>`;
@@ -440,68 +442,73 @@ export async function renderGroceryPage(container, queryParams = {}) {
   }
   if (reqId !== latestReqId) return;
 
-  const activeStores = Array.isArray(data.stores) && data.stores.length > 0 ? data.stores : stores;
-  const items = Array.isArray(data.items) ? data.items : [];
-  const listIds = new Set(readGroceryList().map(x => x.id));
-  const heading = query ? `Results for “${query}”` : (data.category?.name || 'Grocery Essentials');
+  void refreshGroceryResults(data, load, draw, () => location.href !== route || reqId !== latestReqId || !bodyEl.isConnected);
 
-  const noticeHtml = data.liveAvailable
-    ? `<div class="groc-notice is-live">Showing <strong>${data.liveCount}</strong> verified live price match${data.liveCount === 1 ? '' : 'es'} across Zepto, Blinkit &amp; Swiggy Instamart.</div>`
-    : `
-      <div class="groc-notice is-direct">
-        <div>
-          <strong>Direct Compare Mode</strong>
-          <span>Zepto &amp; Swiggy Instamart block datacenter requests with AWS WAF, and Blinkit blocks them with Cloudflare 403${data.serpQuotaPaused ? ' (no active search API quota available right now)' : ''}. Open any store below for live prices in pincode <strong>${escapeHtml(pincode)}</strong>, or sync real prices from your browser via <a href="#/extension">Haggle Companion →</a></span>
+  function draw(data) {
+    const activeStores = Array.isArray(data.stores) && data.stores.length > 0 ? data.stores : stores;
+    const items = Array.isArray(data.items) ? data.items : [];
+    const listIds = new Set(readGroceryList().map(x => x.id));
+    const heading = query ? `Results for “${query}”` : (data.category?.name || 'Grocery Essentials');
+
+    const noticeHtml = data.liveAvailable
+      ? `<div class="groc-notice is-live">Showing <strong>${data.liveCount}</strong> observed price match${data.liveCount === 1 ? '' : 'es'} across Zepto, Blinkit &amp; Swiggy Instamart.</div>`
+      : `
+        <div class="groc-notice is-direct">
+          <div>
+            <strong>Check store prices</strong>
+            <span>No matching prices yet. Check the stores below for availability in <strong>${escapeHtml(pincode)}</strong>.</span>
+          </div>
+          <div class="groc-notice-links">
+            ${activeStores.map(st => `<a href="${escapeHtml(safeExternalUrl(st.searchUrl))}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(storeLogoUrl(st))}" alt="" class="groc-notice-logo" decoding="async" />Open ${escapeHtml(st.name.replace('Swiggy ', ''))} ↗</a>`).join('')}
+          </div>
         </div>
-        <div class="groc-notice-links">
-          ${activeStores.map(st => `<a href="${escapeHtml(safeExternalUrl(st.searchUrl))}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(storeLogoUrl(st))}" alt="" class="groc-notice-logo" decoding="async" />Open ${escapeHtml(st.name.replace('Swiggy ', ''))} ↗</a>`).join('')}
+      `;
+
+    bodyEl.innerHTML = `
+      <div class="groc-results-layout">
+        <aside class="groc-sidebar" aria-label="Grocery categories">
+          <a href="#/grocery" class="groc-side-link groc-side-all">← All Categories</a>
+          ${categories.map(cat => `
+            <a href="${buildHash({ q: '', cat: cat.slug })}" class="groc-side-link ${category === cat.slug && !query ? 'is-active' : ''}">
+              ${escapeHtml(cat.name)}
+            </a>
+          `).join('')}
+        </aside>
+        <div class="groc-results-main">
+          <div class="groc-results-head">
+            <h2>${escapeHtml(heading)}</h2>
+            <span class="groc-results-meta">${items.length} item${items.length === 1 ? '' : 's'} · Comparing ${activeStores.length} quick-commerce store${activeStores.length === 1 ? '' : 's'}</span>
+          </div>
+          ${noticeHtml}
+          ${data.refreshing ? '<p role="status">Checking for more prices…</p>' : ''}
+          <div class="groc-items-list">
+            ${items.map((it, idx) => renderGroceryRow(it, activeStores, listIds, idx)).join('')}
+          </div>
         </div>
       </div>
     `;
 
-  bodyEl.innerHTML = `
-    <div class="groc-results-layout">
-      <aside class="groc-sidebar" aria-label="Grocery categories">
-        <a href="#/grocery" class="groc-side-link groc-side-all">← All Categories</a>
-        ${categories.map(cat => `
-          <a href="${buildHash({ q: '', cat: cat.slug })}" class="groc-side-link ${category === cat.slug && !query ? 'is-active' : ''}">
-            ${escapeHtml(cat.name)}
-          </a>
-        `).join('')}
-      </aside>
-      <div class="groc-results-main">
-        <div class="groc-results-head">
-          <h2>${escapeHtml(heading)}</h2>
-          <span class="groc-results-meta">${items.length} item${items.length === 1 ? '' : 's'} · Comparing ${activeStores.length} quick-commerce store${activeStores.length === 1 ? '' : 's'}</span>
-        </div>
-        ${noticeHtml}
-        <div class="groc-items-list">
-          ${items.map((it, idx) => renderGroceryRow(it, activeStores, listIds, idx)).join('')}
-        </div>
-      </div>
-    </div>
-  `;
-
-  // Wire "+ Add to List" buttons
-  bodyEl.querySelectorAll('[data-toggle-list]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-toggle-list');
-      const name = btn.getAttribute('data-item-name') || 'Item';
-      const unit = btn.getAttribute('data-item-unit') || '';
-      const qVal = btn.getAttribute('data-item-query') || name;
-      const list = readGroceryList();
-      const idx = list.findIndex(x => x.id === id);
-      if (idx >= 0) {
-        list.splice(idx, 1);
-        btn.classList.remove('is-added');
-        btn.textContent = '+ Add to List';
-      } else {
-        list.push({ id, name, unit, query: qVal });
-        btn.classList.add('is-added');
-        btn.textContent = 'In Basket ✓';
-      }
-      writeGroceryList(list);
-      syncBasketCount();
+    // Wire "+ Add to List" buttons
+    bodyEl.querySelectorAll('[data-toggle-list]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-toggle-list');
+        const name = btn.getAttribute('data-item-name') || 'Item';
+        const unit = btn.getAttribute('data-item-unit') || '';
+        const qVal = btn.getAttribute('data-item-query') || name;
+        const list = readGroceryList();
+        const idx = list.findIndex(x => x.id === id);
+        if (idx >= 0) {
+          list.splice(idx, 1);
+          btn.classList.remove('is-added');
+          btn.textContent = '+ Add to List';
+        } else {
+          list.push({ id, name, unit, query: qVal });
+          btn.classList.add('is-added');
+          btn.textContent = 'In Basket ✓';
+        }
+        writeGroceryList(list);
+        syncBasketCount();
+      });
     });
-  });
+  }
 }

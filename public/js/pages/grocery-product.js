@@ -11,7 +11,7 @@
  *   6. More in this category clickable grocery cards.
  */
 
-import { fetchGroceryItemDetail } from '../api.js';
+import { refreshGroceryResults, fetchGroceryItemDetail } from '../api.js?v=grocery2';
 import { escapeHtml } from '../product-card.js?v=2';
 import { formatPrice } from '../config.js';
 import { proxyImg, isValidProductImageUrl, IMG_FALLBACK } from '../img.js';
@@ -115,15 +115,18 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
     </div>
   `;
 
-  let data;
-  try {
-    data = await fetchGroceryItemDetail(itemId, {
+  const route = location.href;
+  const load = poll => fetchGroceryItemDetail(itemId, {
+      poll,
       name: queryParams.name || '',
       unit: queryParams.unit || '',
       category: queryParams.category || '',
       query: queryParams.query || '',
       pincode
     });
+  let data;
+  try {
+    data = await load(false);
   } catch (err) {
     if (seq !== latestDetailSeq) return;
     container.innerHTML = `
@@ -139,242 +142,247 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
   }
   if (seq !== latestDetailSeq) return;
 
-  document.title = `${data.name} — Grocery Price Comparison | Haggle`;
+  void refreshGroceryResults(data, load, draw, () => location.href !== route || seq !== latestDetailSeq || !container.isConnected);
 
-  const stores = Array.isArray(data.stores) ? data.stores : [];
-  const safeImg = (typeof data.image === 'string' && isValidProductImageUrl(data.image)) ? proxyImg(data.image) : '';
-  const bestStore = stores.find(s => s.isBestPrice) || stores[0] || null;
-  const list = readGroceryList();
-  const isInList = list.some(x => x.id === data.id);
-  const backCatHref = data.category ? `#/grocery?category=${encodeURIComponent(data.category.slug)}` : '#/grocery';
+  function draw(data) {
+    document.title = `${data.name} — Grocery Price Comparison | Haggle`;
 
-  const specs = [
-    { label: 'Product', value: data.name },
-    { label: 'Pack Size', value: data.unit || 'Standard pack' },
-    data.brand ? { label: 'Brand', value: data.brand } : null,
-    data.category?.name ? { label: 'Category', value: data.category.name } : null,
-    data.nutriscore ? { label: 'Nutri-Score', value: data.nutriscore } : null,
-    { label: 'Delivery Pincode', value: pincode },
-    { label: 'Compared Stores', value: 'Zepto, Blinkit, Swiggy Instamart' }
-  ].filter(Boolean);
+    const stores = Array.isArray(data.stores) ? data.stores : [];
+    const safeImg = (typeof data.image === 'string' && isValidProductImageUrl(data.image)) ? proxyImg(data.image) : '';
+    const bestStore = stores.find(s => s.isBestPrice) || stores[0] || null;
+    const list = readGroceryList();
+    const isInList = list.some(x => x.id === data.id);
+    const backCatHref = data.category ? `#/grocery?category=${encodeURIComponent(data.category.slug)}` : '#/grocery';
 
-  const highlights = Array.isArray(data.highlights) && data.highlights.length > 0
-    ? data.highlights
-    : ['Side-by-side comparison strictly across Zepto, Blinkit & Swiggy Instamart', 'Direct one-tap links to check live stock & delivery ETA for your pincode'];
+    const specs = [
+      { label: 'Product', value: data.name },
+      { label: 'Pack Size', value: data.unit || 'Standard pack' },
+      data.brand ? { label: 'Brand', value: data.brand } : null,
+      data.category?.name ? { label: 'Category', value: data.category.name } : null,
+      data.nutriscore ? { label: 'Nutri-Score', value: data.nutriscore } : null,
+      { label: 'Delivery Pincode', value: pincode },
+      { label: 'Compared Stores', value: 'Zepto, Blinkit, Swiggy Instamart' }
+    ].filter(Boolean);
 
-  const related = Array.isArray(data.related) ? data.related : [];
+    const highlights = Array.isArray(data.highlights) && data.highlights.length > 0
+      ? data.highlights
+      : ['Side-by-side comparison strictly across Zepto, Blinkit & Swiggy Instamart', 'Direct one-tap links to check live stock & delivery ETA for your pincode'];
 
-  container.innerHTML = `
-    <div class="gpdp-page">
-      <nav class="gpdp-crumbs" aria-label="Breadcrumb">
-        <a href="#/">Home</a>
-        <span aria-hidden="true">/</span>
-        <a href="#/grocery">Grocery Compare</a>
-        ${data.category ? `<span aria-hidden="true">/</span><a href="${escapeHtml(backCatHref)}">${escapeHtml(data.category.name)}</a>` : ''}
-        <span aria-hidden="true">/</span>
-        <span>${escapeHtml(data.name)}</span>
-      </nav>
+    const related = Array.isArray(data.related) ? data.related : [];
 
-      <div class="gpdp-top-grid">
-        <div class="gpdp-gallery-card">
-          <div class="gpdp-image-stage">
-            ${safeImg
-              ? `<img src="${escapeHtml(safeImg)}" alt="${escapeHtml(data.name)}" class="gpdp-main-img" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
-              : `<img src="${IMG_FALLBACK}" alt="${escapeHtml(data.name)}" class="gpdp-main-img">`
-            }
-          </div>
-          ${data.nutriscore ? `<span class="gpdp-nutri-badge is-score-${escapeHtml(data.nutriscore.toLowerCase())}">Nutri-Score ${escapeHtml(data.nutriscore)}</span>` : ''}
-        </div>
+    container.innerHTML = `
+      <div class="gpdp-page">
+        <nav class="gpdp-crumbs" aria-label="Breadcrumb">
+          <a href="#/">Home</a>
+          <span aria-hidden="true">/</span>
+          <a href="#/grocery">Grocery Compare</a>
+          ${data.category ? `<span aria-hidden="true">/</span><a href="${escapeHtml(backCatHref)}">${escapeHtml(data.category.name)}</a>` : ''}
+          <span aria-hidden="true">/</span>
+          <span>${escapeHtml(data.name)}</span>
+        </nav>
 
-        <div class="gpdp-summary-card">
-          ${data.brand ? `<div class="gpdp-brand">${escapeHtml(data.brand)}</div>` : ''}
-          <h1 class="gpdp-title">${escapeHtml(data.name)}</h1>
-          <div class="gpdp-unit">${escapeHtml(data.unit || 'Standard pack')} · Quick-Commerce Compare</div>
-
-          <div class="gpdp-price-box">
-            ${data.liveAvailable && data.lowestPrice != null ? `
-              <div class="gpdp-price-label">Best Live Price</div>
-              <div class="gpdp-price-row">
-                <strong class="gpdp-best-price">${formatPrice(data.lowestPrice)}</strong>
-                ${data.savings > 0 ? `<span class="groc-savings-tag">Save ${formatPrice(data.savings)}</span>` : ''}
-              </div>
-              <div class="gpdp-price-sub">Lowest observed on <strong>${escapeHtml(bestStore?.store || 'Quick Commerce')}</strong> · ${escapeHtml(bestStore?.delivery || '10–20 min delivery')}</div>
-            ` : `
-              <div class="gpdp-price-label">Direct Quick-Commerce Compare</div>
-              <div class="gpdp-price-row">
-                <strong class="gpdp-best-price is-direct">Check live prices</strong>
-              </div>
-              <div class="gpdp-price-sub">Zepto &amp; Swiggy Instamart block datacenter requests with AWS WAF, and Blinkit blocks them with Cloudflare 403${data.serpQuotaPaused ? ' (no active search API quota available right now)' : ''}. Tap any store below for exact live pricing in pincode <strong>${escapeHtml(pincode)}</strong>, or sync real prices via <a href="#/extension">Haggle Companion →</a></div>
-            `}
+        <div class="gpdp-top-grid">
+          <div class="gpdp-gallery-card">
+            <div class="gpdp-image-stage">
+              ${safeImg
+                ? `<img src="${escapeHtml(safeImg)}" alt="${escapeHtml(data.name)}" class="gpdp-main-img" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
+                : `<img src="${IMG_FALLBACK}" alt="${escapeHtml(data.name)}" class="gpdp-main-img">`
+              }
+            </div>
+            ${data.nutriscore ? `<span class="gpdp-nutri-badge is-score-${escapeHtml(data.nutriscore.toLowerCase())}">Nutri-Score ${escapeHtml(data.nutriscore)}</span>` : ''}
           </div>
 
-          <div class="gpdp-cta-row">
-            ${bestStore ? `
-              <a href="${escapeHtml(safeExternalUrl(bestStore.buyUrl))}" target="_blank" rel="noopener noreferrer" class="gpdp-primary-btn">
-                ${bestStore.price != null ? `Buy at ${escapeHtml(bestStore.store)} ↗` : `Check on ${escapeHtml(bestStore.store)} ↗`}
-              </a>
-            ` : ''}
-            <button type="button" id="gpdpListBtn" class="gpdp-secondary-btn ${isInList ? 'is-added' : ''}">
-              ${isInList ? 'In Grocery List ✓' : '+ Add to Grocery List'}
-            </button>
-            <button type="button" id="gpdpShareBtn" class="gpdp-icon-btn" aria-label="Share product link" title="Copy link">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
-            </button>
-          </div>
-          <span id="gpdpShareToast" class="gpdp-share-toast" hidden>Link copied</span>
+          <div class="gpdp-summary-card">
+            ${data.brand ? `<div class="gpdp-brand">${escapeHtml(data.brand)}</div>` : ''}
+            <h1 class="gpdp-title">${escapeHtml(data.name)}</h1>
+            <div class="gpdp-unit">${escapeHtml(data.unit || 'Standard pack')} · Quick-Commerce Compare</div>
 
-          ${data.description ? `<p class="gpdp-desc">${escapeHtml(data.description)}</p>` : ''}
-        </div>
-      </div>
+            <div class="gpdp-price-box">
+              ${data.refreshing ? '<p role="status">Checking for more prices…</p>' : ''}
+              ${data.liveAvailable && data.lowestPrice != null ? `
+                <div class="gpdp-price-label">Lowest observed price</div>
+                <div class="gpdp-price-row">
+                  <strong class="gpdp-best-price">${formatPrice(data.lowestPrice)}</strong>
+                  ${data.savings > 0 ? `<span class="groc-savings-tag">Save ${formatPrice(data.savings)}</span>` : ''}
+                </div>
+                <div class="gpdp-price-sub">Lowest observed on <strong>${escapeHtml(bestStore?.store || 'Quick Commerce')}</strong> · ${escapeHtml(bestStore?.delivery || '10–20 min delivery')}</div>
+              ` : `
+                <div class="gpdp-price-label">Direct Quick-Commerce Compare</div>
+                <div class="gpdp-price-row">
+                  <strong class="gpdp-best-price is-direct">Check live prices</strong>
+                </div>
+                <div class="gpdp-price-sub">No matching prices yet. Check the stores below for availability in <strong>${escapeHtml(pincode)}</strong>.</div>
+              `}
+            </div>
 
-      <section class="pdp-section-card gpdp-compare-card" aria-label="Compare prices across Zepto, Blinkit, and Swiggy Instamart">
-        <div class="pdp-section-head">
-          <div>
-            <h2 class="pdp-section-title">Compare Prices</h2>
-            <p class="pdp-section-sub">Strictly across Zepto, Blinkit &amp; Swiggy Instamart for pincode ${escapeHtml(pincode)}</p>
-          </div>
-        </div>
-        <div class="price-table-wrapper">
-          <table class="price-table" aria-label="Quick-commerce store comparison">
-            <thead>
-              <tr>
-                <th scope="col">Platform</th>
-                <th scope="col">Price</th>
-                <th scope="col">Delivery</th>
-                <th scope="col">Status</th>
-                <th scope="col">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${stores.map(st => {
-                const hasPrice = st.price != null && Number.isFinite(Number(st.price)) && Number(st.price) > 0;
-                const actionLabel = hasPrice ? `Buy at ${st.store}` : `Check ${st.store}`;
-                return `
-                  <tr class="store-price-row ${st.isBestPrice ? 'highlight-row' : ''}">
-                    <td class="store-col">
-                      <div class="store-identity">
-                        <span class="groc-store-dot is-logo" aria-hidden="true">
-                          <img src="${escapeHtml(st.logo || `/images/stores/${st.storeId || 'zepto'}.png`)}" alt="${escapeHtml(st.store)}" class="groc-store-logo" decoding="async" />
-                        </span>
-                        <span class="store-name">${escapeHtml(st.store)}</span>
-                        ${st.isBestPrice ? '<span class="pdp-row-tag best">Best price</span>' : ''}
-                      </div>
-                    </td>
-                    <td class="price-col">
-                      <div class="pdp-price-cell">
-                        <span class="store-price-val ${st.isBestPrice ? 'is-best' : ''}">${hasPrice ? formatPrice(st.price) : 'Check price'}</span>
-                        ${st.pctCheaperVsHighest > 0 ? `<span class="pdp-cheaper-note">${st.pctCheaperVsHighest}% cheaper</span>` : ''}
-                      </div>
-                    </td>
-                    <td class="delivery-col"><span class="v4-delivery">${escapeHtml(st.delivery || '10–20 min')}</span></td>
-                    <td class="stock-col"><span class="v4-stock in">${hasPrice ? 'Observed live' : 'Direct link'}</span></td>
-                    <td class="action-col">
-                      <a href="${escapeHtml(safeExternalUrl(st.buyUrl))}" target="_blank" rel="noopener noreferrer" class="buy-btn">
-                        <span>${escapeHtml(actionLabel)}</span>
-                        <span aria-hidden="true">↗</span>
-                      </a>
-                    </td>
-                  </tr>
-                `;
-              }).join('')}
-            </tbody>
-          </table>
-        </div>
-      </section>
+            <div class="gpdp-cta-row">
+              ${bestStore ? `
+                <a href="${escapeHtml(safeExternalUrl(bestStore.buyUrl))}" target="_blank" rel="noopener noreferrer" class="gpdp-primary-btn">
+                  ${bestStore.price != null ? `Buy at ${escapeHtml(bestStore.store)} ↗` : `Check on ${escapeHtml(bestStore.store)} ↗`}
+                </a>
+              ` : ''}
+              <button type="button" id="gpdpListBtn" class="gpdp-secondary-btn ${isInList ? 'is-added' : ''}">
+                ${isInList ? 'In Grocery List ✓' : '+ Add to Grocery List'}
+              </button>
+              <button type="button" id="gpdpShareBtn" class="gpdp-icon-btn" aria-label="Share product link" title="Copy link">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+              </button>
+            </div>
+            <span id="gpdpShareToast" class="gpdp-share-toast" hidden>Link copied</span>
 
-      <section class="pdp-section-card" aria-label="Observed price history">
-        <div class="pdp-section-head">
-          <div>
-            <h2 class="pdp-section-title">Price History</h2>
-            <p class="pdp-section-sub">Real observed snapshots from Zepto, Blinkit &amp; Swiggy Instamart</p>
+            ${data.description ? `<p class="gpdp-desc">${escapeHtml(data.description)}</p>` : ''}
           </div>
         </div>
-        ${renderPriceHistoryBlock(data.priceHistory)}
-      </section>
 
-      <section class="pdp-section-card" aria-label="Product details and specifications">
-        <div class="pdp-section-head">
-          <div>
-            <h2 class="pdp-section-title">Product Details &amp; Specifications</h2>
-            <p class="pdp-section-sub">Pack information and key details</p>
+        <section class="pdp-section-card gpdp-compare-card" aria-label="Compare prices across Zepto, Blinkit, and Swiggy Instamart">
+          <div class="pdp-section-head">
+            <div>
+              <h2 class="pdp-section-title">Compare Prices</h2>
+              <p class="pdp-section-sub">Prices and stock may vary. Confirm delivery to ${escapeHtml(pincode)}</p>
+            </div>
           </div>
-        </div>
-        <div class="gpdp-details-grid">
-          <div class="gpdp-specs-box">
-            <table class="gpdp-specs-table">
+          <div class="price-table-wrapper">
+            <table class="price-table" aria-label="Quick-commerce store comparison">
+              <thead>
+                <tr>
+                  <th scope="col">Platform</th>
+                  <th scope="col">Price</th>
+                  <th scope="col">Delivery</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Action</th>
+                </tr>
+              </thead>
               <tbody>
-                ${specs.map(s => `<tr><th>${escapeHtml(s.label)}</th><td>${escapeHtml(s.value)}</td></tr>`).join('')}
+                ${stores.map(st => {
+                  const hasPrice = st.price != null && Number.isFinite(Number(st.price)) && Number(st.price) > 0;
+                  const actionLabel = hasPrice ? `Buy at ${st.store}` : `Check ${st.store}`;
+                  return `
+                    <tr class="store-price-row ${st.isBestPrice ? 'highlight-row' : ''}">
+                      <td class="store-col">
+                        <div class="store-identity">
+                          <span class="groc-store-dot is-logo" aria-hidden="true">
+                            <img src="${escapeHtml(st.logo || `/images/stores/${st.storeId || 'zepto'}.png`)}" alt="${escapeHtml(st.store)}" class="groc-store-logo" decoding="async" />
+                          </span>
+                          <span class="store-name">${escapeHtml(st.store)}</span>
+                          ${st.isBestPrice ? '<span class="pdp-row-tag best">Best price</span>' : ''}
+                        </div>
+                      </td>
+                      <td class="price-col">
+                        <div class="pdp-price-cell">
+                          <span class="store-price-val ${st.isBestPrice ? 'is-best' : ''}">${hasPrice ? formatPrice(st.price) : 'Check price'}</span>
+                          ${st.pctCheaperVsHighest > 0 ? `<span class="pdp-cheaper-note">${st.pctCheaperVsHighest}% cheaper</span>` : ''}
+                        </div>
+                      </td>
+                      <td class="delivery-col"><span class="v4-delivery">${escapeHtml(st.delivery || '10–20 min')}</span></td>
+                      <td class="stock-col"><span class="v4-stock in">${hasPrice && st.updatedAt ? escapeHtml(new Date(st.updatedAt).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Kolkata' })) + ' IST' : 'Direct link'}</span></td>
+                      <td class="action-col">
+                        <a href="${escapeHtml(safeExternalUrl(st.buyUrl))}" target="_blank" rel="noopener noreferrer" class="buy-btn">
+                          <span>${escapeHtml(actionLabel)}</span>
+                          <span aria-hidden="true">↗</span>
+                        </a>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
               </tbody>
             </table>
           </div>
-          <div class="gpdp-highlights-box">
-            <h3>Key Highlights</h3>
-            <ul>
-              ${highlights.map(h => `<li>${escapeHtml(h)}</li>`).join('')}
-            </ul>
-            ${data.ingredients ? `<div class="gpdp-ingredients"><h4>Ingredients</h4><p>${escapeHtml(data.ingredients)}</p></div>` : ''}
-          </div>
-        </div>
-      </section>
+        </section>
 
-      ${related.length > 0 ? `
-        <section class="gpdp-related" aria-label="More in this category">
+        <section class="pdp-section-card" aria-label="Observed price history">
           <div class="pdp-section-head">
             <div>
-              <h2 class="pdp-section-title">More in ${escapeHtml(data.category?.name || 'Grocery')}</h2>
-              <p class="pdp-section-sub">Compare similar essentials across Zepto, Blinkit &amp; Swiggy Instamart</p>
+              <h2 class="pdp-section-title">Price History</h2>
+              <p class="pdp-section-sub">Real observed snapshots from Zepto, Blinkit &amp; Swiggy Instamart</p>
             </div>
-            <a href="${escapeHtml(backCatHref)}" class="gpdp-view-all">View all →</a>
           </div>
-          <div class="gpdp-related-grid">
-            ${related.map(r => {
-              const rImg = (typeof r.image === 'string' && isValidProductImageUrl(r.image)) ? proxyImg(r.image) : IMG_FALLBACK;
-              return `
-                <a href="${escapeHtml(buildItemHref(r))}" class="gpdp-rel-card">
-                  <div class="gpdp-rel-media">
-                    <img src="${escapeHtml(rImg)}" alt="${escapeHtml(r.name)}" loading="lazy" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">
-                  </div>
-                  <div class="gpdp-rel-copy">
-                    <strong>${escapeHtml(r.name)}</strong>
-                    <span>${escapeHtml(r.unit || 'Standard pack')}</span>
-                    <small>Compare 3 stores →</small>
-                  </div>
-                </a>
-              `;
-            }).join('')}
+          ${renderPriceHistoryBlock(data.priceHistory)}
+        </section>
+
+        <section class="pdp-section-card" aria-label="Product details and specifications">
+          <div class="pdp-section-head">
+            <div>
+              <h2 class="pdp-section-title">Product Details &amp; Specifications</h2>
+              <p class="pdp-section-sub">Pack information and key details</p>
+            </div>
+          </div>
+          <div class="gpdp-details-grid">
+            <div class="gpdp-specs-box">
+              <table class="gpdp-specs-table">
+                <tbody>
+                  ${specs.map(s => `<tr><th>${escapeHtml(s.label)}</th><td>${escapeHtml(s.value)}</td></tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+            <div class="gpdp-highlights-box">
+              <h3>Key Highlights</h3>
+              <ul>
+                ${highlights.map(h => `<li>${escapeHtml(h)}</li>`).join('')}
+              </ul>
+              ${data.ingredients ? `<div class="gpdp-ingredients"><h4>Ingredients</h4><p>${escapeHtml(data.ingredients)}</p></div>` : ''}
+            </div>
           </div>
         </section>
-      ` : ''}
-    </div>
-  `;
 
-  // Toggle Grocery List
-  const listBtn = container.querySelector('#gpdpListBtn');
-  listBtn?.addEventListener('click', () => {
-    const cur = readGroceryList();
-    const idx = cur.findIndex(x => x.id === data.id);
-    if (idx >= 0) {
-      cur.splice(idx, 1);
-      listBtn.classList.remove('is-added');
-      listBtn.textContent = '+ Add to Grocery List';
-    } else {
-      cur.push({ id: data.id, name: data.name, unit: data.unit || '', query: data.query || data.name });
-      listBtn.classList.add('is-added');
-      listBtn.textContent = 'In Grocery List ✓';
-    }
-    writeGroceryList(cur);
-  });
+        ${related.length > 0 ? `
+          <section class="gpdp-related" aria-label="More in this category">
+            <div class="pdp-section-head">
+              <div>
+                <h2 class="pdp-section-title">More in ${escapeHtml(data.category?.name || 'Grocery')}</h2>
+                <p class="pdp-section-sub">Compare similar essentials across Zepto, Blinkit &amp; Swiggy Instamart</p>
+              </div>
+              <a href="${escapeHtml(backCatHref)}" class="gpdp-view-all">View all →</a>
+            </div>
+            <div class="gpdp-related-grid">
+              ${related.map(r => {
+                const rImg = (typeof r.image === 'string' && isValidProductImageUrl(r.image)) ? proxyImg(r.image) : IMG_FALLBACK;
+                return `
+                  <a href="${escapeHtml(buildItemHref(r))}" class="gpdp-rel-card">
+                    <div class="gpdp-rel-media">
+                      <img src="${escapeHtml(rImg)}" alt="${escapeHtml(r.name)}" loading="lazy" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">
+                    </div>
+                    <div class="gpdp-rel-copy">
+                      <strong>${escapeHtml(r.name)}</strong>
+                      <span>${escapeHtml(r.unit || 'Standard pack')}</span>
+                      <small>Compare 3 stores →</small>
+                    </div>
+                  </a>
+                `;
+              }).join('')}
+            </div>
+          </section>
+        ` : ''}
+      </div>
+    `;
 
-  // Share button
-  const shareBtn = container.querySelector('#gpdpShareBtn');
-  const toast = container.querySelector('#gpdpShareToast');
-  shareBtn?.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(window.location.href);
-      if (toast) {
-        toast.hidden = false;
-        setTimeout(() => { toast.hidden = true; }, 2200);
+    // Toggle Grocery List
+    const listBtn = container.querySelector('#gpdpListBtn');
+    listBtn?.addEventListener('click', () => {
+      const cur = readGroceryList();
+      const idx = cur.findIndex(x => x.id === data.id);
+      if (idx >= 0) {
+        cur.splice(idx, 1);
+        listBtn.classList.remove('is-added');
+        listBtn.textContent = '+ Add to Grocery List';
+      } else {
+        cur.push({ id: data.id, name: data.name, unit: data.unit || '', query: data.query || data.name });
+        listBtn.classList.add('is-added');
+        listBtn.textContent = 'In Grocery List ✓';
       }
-    } catch {}
-  });
+      writeGroceryList(cur);
+    });
+
+    // Share button
+    const shareBtn = container.querySelector('#gpdpShareBtn');
+    const toast = container.querySelector('#gpdpShareToast');
+    shareBtn?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(window.location.href);
+        if (toast) {
+          toast.hidden = false;
+          setTimeout(() => { toast.hidden = true; }, 2200);
+        }
+      } catch {}
+    });
+  }
 }

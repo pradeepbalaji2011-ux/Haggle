@@ -717,7 +717,7 @@ export async function searchQuickCommerceOffers(query, matchGroceryStoreFn) {
       if (!store) continue;
       const price = parsePrice(s.price);
       if (!price || price >= 50000) continue;
-      const cleanName = String(s.title || cleanQ).trim();
+      const cleanName = String(s.title || '').trim();
       if (!cleanName) continue;
       items.push({
         storeId: store.id,
@@ -736,16 +736,18 @@ export async function searchQuickCommerceOffers(query, matchGroceryStoreFn) {
     for (const r of (Array.isArray(searchRes.value?.organic) ? searchRes.value.organic : [])) {
       const store = matchGroceryStoreFn(r.link || '', r.title || '');
       if (!store) continue;
-      const price = parseGroceryPrice(r.priceRange || r.snippet || r.title || '');
-      if (!price) continue;
-      const cleanName = cleanOrganicTitle(r.title, cleanQ);
+      const listed = String(r.price ?? r.priceRange ?? '').trim();
+      const price = /^\d+(?:\.\d+)?$/.test(listed) ? Number(listed)
+        : parseGroceryPrice(listed) || parseGroceryPrice(r.snippet) || parseGroceryPrice(r.title);
+      if (!price || price >= 50000) continue;
+      const cleanName = cleanOrganicTitle(r.title, '');
       if (!cleanName) continue;
       items.push({
         storeId: store.id,
         name: cleanName,
         price,
         mrp: null,
-        unit: '',
+        unit: String(r.snippet || '').match(/\b\d+(?:\.\d+)?\s*(?:kg|g|gm|ml|l|pcs?)\b/i)?.[0] || '',
         image: typeof r.imageUrl === 'string' && /^https:\/\//i.test(r.imageUrl) ? r.imageUrl : null,
         buyUrl: r.link,
         updatedAt: new Date().toISOString()

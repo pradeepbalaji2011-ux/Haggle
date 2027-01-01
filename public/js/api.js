@@ -366,23 +366,25 @@ export async function fetchGroceryMeta() {
   return cachedGet('/api/grocery/meta', 5 * 60 * 1000);
 }
 
-export async function searchGrocery({ q = '', category = '', store = 'all', pincode = '560102' } = {}) {
+export async function searchGrocery({ q = '', category = '', store = 'all', pincode = '560102', poll = false } = {}) {
   const qs = new URLSearchParams();
+  if (poll) qs.set('poll', '1');
   if (q) qs.set('q', q);
   if (category) qs.set('category', category);
   if (store && store !== 'all') qs.set('store', store);
   if (pincode) qs.set('pincode', pincode);
-  return request(`/api/grocery/search?${qs.toString()}`, { timeoutMs: 18000, retries: 1 });
+  return request(`/api/grocery/search?${qs.toString()}`, { timeoutMs: 12000, retries: 0 });
 }
 
-export async function fetchGroceryItemDetail(id, { name = '', unit = '', category = '', query = '', pincode = '560102' } = {}) {
+export async function fetchGroceryItemDetail(id, { name = '', unit = '', category = '', query = '', pincode = '560102', poll = false } = {}) {
   const qs = new URLSearchParams();
+  if (poll) qs.set('poll', '1');
   if (name) qs.set('name', name);
   if (unit) qs.set('unit', unit);
   if (category) qs.set('category', category);
   if (query) qs.set('query', query);
   if (pincode) qs.set('pincode', pincode);
-  return request(`/api/grocery/item/${encodeURIComponent(id)}?${qs.toString()}`, { timeoutMs: 18000, retries: 1 });
+  return request(`/api/grocery/item/${encodeURIComponent(id)}?${qs.toString()}`, { timeoutMs: 12000, retries: 0 });
 }
 
 const AFFILIATE_GO_HOSTS = [
@@ -416,3 +418,23 @@ export function buildAffiliateGoUrl(rawUrl, platformId = '') {
   }
 }
 
+
+
+// Keep usable results on screen even if a later refresh fails.
+export async function refreshGroceryResults(data, load, draw, obsolete) {
+  if (obsolete()) return;
+  draw(data);
+  for (let attempt = 1; data.refreshing && attempt <= 9; attempt++) {
+    const previous = data;
+    try {
+      data = await load(true);
+    } catch {
+      data = { ...previous, refreshing: false };
+    }
+    if (obsolete()) return;
+    if (attempt === 9) data.refreshing = false;
+    if (!data.refreshing || JSON.stringify(data.items || data.stores) !== JSON.stringify(previous.items || previous.stores)) {
+      draw(data);
+    }
+  }
+}
