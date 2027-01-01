@@ -6,6 +6,7 @@
  * Strictly uses real verified data — never fabricates prices, ratings, reviews, or specs.
  */
 
+import { productAttributes, attributeKeywords } from '../public/js/product-attributes.js';
 import { TOP_PLATFORMS } from './platforms.js';
 
 const DEFAULT_OG_IMAGE_PATH = '/images/haggle-logo.jpg?v=2';
@@ -111,12 +112,6 @@ function toIsoDateOnly(raw, fallback) {
   return fallback;
 }
 
-function priceValidUntilFromIso(raw) {
-  const baseMs = raw ? Date.parse(raw) : Date.now();
-  const safeBase = Number.isFinite(baseMs) ? baseMs : Date.now();
-  return new Date(safeBase + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-}
-
 function truncateClean(str = '', maxLen = 160) {
   const clean = String(str || '').replace(/\s+/g, ' ').trim();
   if (clean.length <= maxLen) return clean;
@@ -197,6 +192,9 @@ export function buildRobotsTxt(origin) {
     'Allow: /platform/',
     'Allow: /deals',
     'Allow: /grocery',
+    'Allow: /grocery/item/',
+    'Allow: /api/grocery/item/',
+    'Allow: /api/products/detail',
     'Allow: /extension',
     'Allow: /contact',
     'Allow: /privacy',
@@ -261,8 +259,8 @@ export function buildSitemapXml(
     for (const item of products) {
       if (!item || typeof item !== 'object') continue;
       const pid = String(item.id || item.productId || '').trim();
-      if (!pid || pid.length > 200 || /[<>'"\\\s]/.test(pid)) continue;
-      const loc = `/product/${encodeURIComponent(pid)}`;
+      if (!pid || pid.length > 200 || /[<>'"\\]/.test(pid)) continue;
+      const loc = item.grocery ? `/grocery/item/${encodeURIComponent(pid)}` : buildProductSeoPath(pid);
       if (seenProductLocs.has(loc)) continue;
       seenProductLocs.add(loc);
 
@@ -327,7 +325,8 @@ export function buildSitemapIndexXml(origin, nowIso = new Date().toISOString().s
   const children = [
     '/sitemap-pages.xml',
     '/sitemap-platforms.xml',
-    '/sitemap-products.xml'
+    '/sitemap-products.xml',
+    '/sitemap-grocery.xml'
   ];
   const entries = children.map(loc => [
     '  <sitemap>',
@@ -391,8 +390,8 @@ export function buildProductsSitemapXml(
     for (const item of products) {
       if (!item || typeof item !== 'object') continue;
       const pid = String(item.id || item.productId || '').trim();
-      if (!pid || pid.length > 200 || /[<>'"\\\s]/.test(pid)) continue;
-      const loc = `/product/${encodeURIComponent(pid)}`;
+      if (!pid || pid.length > 200 || /[<>'"\\]/.test(pid)) continue;
+      const loc = item.grocery ? `/grocery/item/${encodeURIComponent(pid)}` : buildProductSeoPath(pid);
       if (seen.has(loc)) continue;
       seen.add(loc);
 
@@ -462,6 +461,7 @@ export function buildProductKeywords(product = {}, stores = []) {
     if (category) push(`${brand} ${category}`);
   }
   if (category) push(category);
+  for (const term of attributeKeywords(product)) push(term);
   for (const s of storeNames.slice(0, 6)) {
     push(`${s} price`);
     if (brand) push(`${brand} on ${s}`);
@@ -528,7 +528,7 @@ export function buildProductSeoBundle(product, origin = 'http://localhost:3000',
   const title = String(product.name || product.title || '').replace(/\s+/g, ' ').trim();
   if (!pid || !title) return null;
 
-  const path = `/product/${encodeURIComponent(pid)}`;
+  const path = product.grocery ? `/grocery/item/${encodeURIComponent(pid)}` : buildProductSeoPath(pid);
   const canonicalUrl = `${safeOrigin}${path}`;
   const brand = product.brand && product.brand !== 'Other / Unknown' ? String(product.brand).trim() : '';
   const platformId = String(product.platformId || '').toLowerCase().trim();
@@ -577,7 +577,9 @@ export function buildProductSeoBundle(product, origin = 'http://localhost:3000',
     ? `${shortTitle} — ${formatInrSimple(lowestPrice)} | Haggle`
     : `${shortTitle} — Compare Prices | Haggle`;
 
-  const description = lowestPrice
+  const description = product.grocery
+    ? `Compare ${title} prices on Zepto, Blinkit and Swiggy Instamart. Check offers and delivery for your pincode on Haggle.`
+    : lowestPrice
     ? truncateClean(
         `Compare ${title}${brand ? ` by ${brand}` : ''} live prices starting at ${formatInrSimple(lowestPrice)} on ${lowestStoreName}. Check price history, specs, and set drop alerts on Haggle.`,
         160
@@ -589,7 +591,7 @@ export function buildProductSeoBundle(product, origin = 'http://localhost:3000',
 
   const keywords = buildProductKeywords({ ...product, store: lowestStoreName, brand, categoryLabel: category }, rawStores);
   const inStock = rawStores.some(s => s?.inStock !== false);
-  const priceValidUntil = priceValidUntilFromIso(product.lastUpdatedAt || product.firstSeenAt);
+  const priceValidUntil = product.priceValidUntil;
 
   const offersList = pricedStores.map(s => ({
     '@type': 'Offer',
@@ -597,7 +599,7 @@ export function buildProductSeoBundle(product, origin = 'http://localhost:3000',
     price: Number(s.price),
     availability: s.inStock === false ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock',
     itemCondition: 'https://schema.org/NewCondition',
-    priceValidUntil,
+    ...(priceValidUntil ? { priceValidUntil } : {}),
     seller: {
       '@type': 'Organization',
       name: String(s.store || storeName)
@@ -628,7 +630,9 @@ export function buildProductSeoBundle(product, origin = 'http://localhost:3000',
     name: title,
     url: canonicalUrl,
     sku: pid,
-    ...(images.length > 0 ? { image: images.length === 1 ? images[0] : images } : { image: primaryImage }),
+    keywords,
+    ...productAttributes(product),
+    ...(images.length > 0 ? { image: images.length === 1 ? images[0] : images } : {}),
     description: product.description && !/with live multi-platform price comparison/i.test(String(product.description))
       ? truncateClean(product.description, 400)
       : description,
@@ -680,7 +684,7 @@ export function buildProductSeoBundle(product, origin = 'http://localhost:3000',
     item: canonicalUrl
   });
 
-  const faqs = buildServerProductFaqs(product, rawStores, lowestPrice, highestPrice, lowestStoreName);
+  const faqs = product.grocery ? [] : buildServerProductFaqs(product, rawStores, lowestPrice, highestPrice, lowestStoreName);
   const graph = [
     productNode,
     {
@@ -762,7 +766,7 @@ export function buildRouteJsonLd({
     const itemList = deals.map((item, idx) => {
       const pid = String(item?.id || item?.productId || '').trim();
       const itemUrl = pid ? `${safeOrigin}/product/${encodeURIComponent(pid)}` : `${safeOrigin}/deals`;
-      const price = Number(item?.lowestPrice ?? item?.price);
+      const price = Number(item?.price ?? item?.lowestPrice);
       return {
         '@type': 'ListItem',
         position: idx + 1,
@@ -772,6 +776,10 @@ export function buildRouteJsonLd({
           ? {
               item: {
                 '@type': 'Product',
+                ...productAttributes(item),
+                ...(pid ? { sku: pid } : {}),
+                keywords: item.seo?.keywords || buildProductKeywords(item),
+                ...(item.seo?.category ? { category: item.seo.category } : {}),
                 name: String(item?.name || item?.title || 'Product').slice(0, 140),
                 url: itemUrl,
                 ...(safeHttpsOrHttpUrl(item?.image) ? { image: safeHttpsOrHttpUrl(item.image) } : {}),
@@ -820,7 +828,7 @@ export function buildRouteJsonLd({
     const itemList = items.map((item, idx) => {
       const pid = String(item?.id || item?.productId || '').trim();
       const itemUrl = pid ? `${safeOrigin}/product/${encodeURIComponent(pid)}` : canonicalUrl;
-      const price = Number(item?.lowestPrice ?? item?.price);
+      const price = Number(item?.price ?? item?.lowestPrice);
       return {
         '@type': 'ListItem',
         position: idx + 1,
@@ -830,6 +838,10 @@ export function buildRouteJsonLd({
           ? {
               item: {
                 '@type': 'Product',
+                ...productAttributes(item),
+                ...(pid ? { sku: pid } : {}),
+                keywords: item.seo?.keywords || buildProductKeywords(item),
+                ...(item.seo?.category ? { category: item.seo.category } : {}),
                 name: String(item?.name || item?.title || 'Product').slice(0, 140),
                 url: itemUrl,
                 ...(safeHttpsOrHttpUrl(item?.image) ? { image: safeHttpsOrHttpUrl(item.image) } : {}),
@@ -1040,6 +1052,10 @@ export function buildInitialRouteHtml({
     .map(p => `<a href="/platform/${escapeHtmlAttr(p.id)}">${escapeHtmlText(p.name || p.id)}</a>`)
     .join(' · ');
 
+  if (product?.grocery) {
+    const info = buildProductSeoBundle(product, origin, storeList);
+    return `<article><a href="/grocery">Grocery</a><h1>${escapeHtmlText(product.name)}</h1><p>${escapeHtmlText(info.description)}</p></article>`;
+  }
   if (product && seoPath.startsWith('/product/')) {
     const bundle = buildProductSeoBundle(product, origin, storeList);
     if (bundle) {
@@ -1083,7 +1099,7 @@ export function buildInitialRouteHtml({
       ? `<ul>${allDeals.map(item => {
           const name = escapeHtmlText(String(item?.name || item?.title || 'Product').slice(0, 160));
           const store = escapeHtmlText(String(item?.store || item?.platform || 'Retailer').slice(0, 60));
-          const price = formatInrSimple(item?.lowestPrice ?? item?.price);
+          const price = formatInrSimple(item?.price ?? item?.lowestPrice);
           const pid = String(item?.id || item?.productId || '').trim();
           const platformId = String(item?.platformId || '').toLowerCase();
           const link = pid
@@ -1144,7 +1160,7 @@ export function buildInitialRouteHtml({
     const listHtml = items.length > 0
       ? `<ul>${items.map(item => {
           const itemName = escapeHtmlText(String(item?.name || item?.title || 'Product').slice(0, 160));
-          const price = formatInrSimple(item?.lowestPrice ?? item?.price);
+          const price = formatInrSimple(item?.price ?? item?.lowestPrice);
           const pid = String(item?.id || item?.productId || '').trim();
           const href = pid ? `/product/${escapeHtmlAttr(encodeURIComponent(pid))}` : `/platform/${escapeHtmlAttr(id)}`;
           return `<li><a href="${href}">${itemName}</a>${price ? ` — ${escapeHtmlText(price)}` : ''}</li>`;
@@ -1287,21 +1303,24 @@ export function injectSeoHead(html, {
       extraHeadTags.push(`<meta property="og:image:secure_url" content="${escapeHtmlAttr(ogImageUrl)}" data-haggle-product-meta="1">`);
     }
     const pm = productBundle.productMeta;
+    for (const [key, value] of Object.entries(productAttributes(product))) {
+      extraHeadTags.push(`<meta property="product:${key}" content="${escapeHtmlAttr(value)}" data-haggle-product-meta="1">`);
+    }
     if (pm.priceAmount) {
       extraHeadTags.push(`<meta property="product:price:amount" content="${escapeHtmlAttr(pm.priceAmount)}" data-haggle-product-meta="1">`);
       extraHeadTags.push(`<meta property="product:price:currency" content="INR" data-haggle-product-meta="1">`);
       extraHeadTags.push(`<meta name="twitter:label1" content="Price" data-haggle-product-meta="1">`);
       extraHeadTags.push(`<meta name="twitter:data1" content="${escapeHtmlAttr(formatInrSimple(pm.priceAmount))}" data-haggle-product-meta="1">`);
     }
-    if (pm.store) {
+    if (pm.store && !product.grocery) {
       extraHeadTags.push(`<meta name="twitter:label2" content="Store" data-haggle-product-meta="1">`);
       extraHeadTags.push(`<meta name="twitter:data2" content="${escapeHtmlAttr(pm.store)}" data-haggle-product-meta="1">`);
     }
     if (pm.brand) {
       extraHeadTags.push(`<meta property="product:brand" content="${escapeHtmlAttr(pm.brand)}" data-haggle-product-meta="1">`);
     }
-    extraHeadTags.push(`<meta property="product:availability" content="${escapeHtmlAttr(pm.availability)}" data-haggle-product-meta="1">`);
-    extraHeadTags.push(`<meta property="product:condition" content="new" data-haggle-product-meta="1">`);
+    if (!product.grocery) extraHeadTags.push(`<meta property="product:availability" content="${escapeHtmlAttr(pm.availability)}" data-haggle-product-meta="1">`);
+    if (!product.grocery) extraHeadTags.push(`<meta property="product:condition" content="new" data-haggle-product-meta="1">`);
     extraHeadTags.push(`<meta property="product:retailer_item_id" content="${escapeHtmlAttr(pm.retailerItemId)}" data-haggle-product-meta="1">`);
     if (pm.category) {
       extraHeadTags.push(`<meta property="product:category" content="${escapeHtmlAttr(pm.category)}" data-haggle-product-meta="1">`);

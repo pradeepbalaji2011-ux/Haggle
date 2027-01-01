@@ -7,6 +7,7 @@
  * 3. Full product detail with Top 12 platform comparison and price history.
  */
 
+import { fashionResults } from '../../public/js/fashion.js';
 import crypto from 'node:crypto';
 import express, { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
@@ -231,6 +232,13 @@ router.get('/search', searchRateLimiter, async (req, res) => {
   if (!q) return res.status(400).json({ error: 'Enter a product name to search.' });
 
   const key = q.toLowerCase();
+  if (key === 'fashion') {
+    const products = fashionResults(exportCatalogEntries());
+    if (products.length) return res.json({
+      query: q, products, count: products.length, currency: 'INR',
+      category: 'fashion', categoryLabel: 'Fashion', provider: 'Haggle catalogue'
+    });
+  }
   const cached = searchCache.get(key);
   const now = Date.now();
   const isFresh = cached && (now - cached.time < ttlSeconds() * 1000);

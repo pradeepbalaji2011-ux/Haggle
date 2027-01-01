@@ -12,9 +12,9 @@
  */
 
 import { AuthState } from './auth.js';
-import { renderHomePage } from './pages/home.js?v=7';
+import { renderHomePage } from './pages/home.js?v=8';
 import { renderSearchPage } from './pages/search.js?v=5';
-import { renderProductPage } from './pages/product.js?v=7';
+import { renderProductPage } from './pages/product.js?v=8';
 import { renderProfilePage } from './pages/profile.js?v=3';
 import { attachPredictiveSearch } from './predictive-search.js?v=2';
 import { prefetchProductDetail } from './api.js';
@@ -85,6 +85,7 @@ export async function router() {
     if (
       p === '/deals' ||
       p === '/grocery' ||
+      p.startsWith('/grocery/item/') ||
       p === '/extension' ||
       p === '/contact' ||
       p === '/wishlist' ||
@@ -97,7 +98,7 @@ export async function router() {
   }
 
   // Remove stale Product / ItemList structured data unless the new route re-injects it
-  if (!cleanHash.startsWith('product')) {
+  if (!cleanHash.startsWith('product') && !(cleanHash.startsWith('grocery/item/') && !rawHash)) {
     clearProductJsonLd();
   }
   clearListJsonLd();
@@ -288,14 +289,14 @@ export async function router() {
       category: params ? String(params.get('category') || '').trim() : '',
       query: params ? String(params.get('query') || '').trim() : ''
     };
-    updateSeoMeta({
+    if (rawHash) updateSeoMeta({
       title: itemParams.name
         ? `${itemParams.name} — Compare Grocery Prices | Haggle`
         : 'Grocery Product Comparison | Haggle',
       description: `Compare ${itemParams.name || 'grocery essentials'} across Zepto, Blinkit, and Swiggy Instamart on Haggle.`,
       path: `/grocery/item/${encodeURIComponent(itemId)}`
     });
-    const { renderGroceryProductPage } = await import('./pages/grocery-product.js?v=3');
+    const { renderGroceryProductPage } = await import('./pages/grocery-product.js?v=4');
     await renderGroceryProductPage(appRoot, itemId, itemParams);
     return;
   }
@@ -317,7 +318,7 @@ export async function router() {
       description: 'Compare everyday grocery essentials across Zepto, Blinkit, and Swiggy Instamart side by side on Haggle.',
       path: '/grocery'
     });
-    const { renderGroceryPage } = await import('./pages/grocery.js?v=5');
+    const { renderGroceryPage } = await import('./pages/grocery.js?v=6');
     await renderGroceryPage(appRoot, groceryParams);
     return;
   }

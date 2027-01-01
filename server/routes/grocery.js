@@ -180,6 +180,20 @@ export const GROCERY_CATEGORIES = [
   ]}
 ];
 
+function groceryId(item) {
+  return 'dir-' + item.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48);
+}
+
+// Index stable catalogue items only. A crawler has no shopper pincode,
+// so keep local availability and prices out of the public snapshot.
+export function groceryDirectory() {
+  return GROCERY_CATEGORIES.flatMap(category => category.items.map(item => ({
+    id: groceryId(item), grocery: true, name: item.name + ' ' + item.unit,
+    categoryLabel: category.name, unit: item.unit, image: getCachedGroceryMeta(item.name)?.image,
+    store: 'Zepto, Blinkit and Swiggy Instamart', specs: { 'Pack size': item.unit }
+  })));
+}
+
 const groceryLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 60,
@@ -358,7 +372,8 @@ function buildDirectCompareItem(item, categorySlug = null, matchingOffers = [], 
     : null;
 
   return {
-    id: `dir-${encodeURIComponent(item.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')).slice(0, 48)}`,
+    id: groceryId(item),
+    directory: GROCERY_CATEGORIES.some(c => c.items.includes(item)),
     name: item.name,
     unit: item.unit || 'Standard pack',
     image: matchedImage,
@@ -796,7 +811,7 @@ router.get('/item/:id', groceryLimiter, async (req, res) => {
   let matchedEntry = null;
   for (const cat of GROCERY_CATEGORIES) {
     for (const it of cat.items) {
-      const slugId = `dir-${encodeURIComponent(it.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')).slice(0, 48)}`;
+      const slugId = groceryId(it);
       if (slugId === itemId || (nameParam && it.name.toLowerCase() === nameParam.toLowerCase())) {
         matchedCat = cat;
         matchedEntry = it;

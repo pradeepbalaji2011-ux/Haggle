@@ -13137,9 +13137,11 @@ body {
   color: var(--text-muted, #61706B);
 }
 
+.hg-ed-store-logo { object-fit: contain; flex: none; border-radius: 9px; }
+
 .hg-ed-retailer-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
 }
 
@@ -17457,3 +17459,11 @@ body {
   }
 }
 
+
+@media (max-width: 760px) {
+  .hg-ed-retailers-sec .hg-ed-retailer-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .hg-ed-retailers-sec .hg-ed-retailer-card { flex-direction: column; gap: 8px; padding: 12px 3px; text-align: center; }
+  .hg-ed-retailers-sec .hg-ed-store-info { align-items: center; }
+  .hg-ed-retailers-sec .hg-ed-store-name { font-size: clamp(11px, 3vw, 14px); }
+  .hg-ed-retailers-sec :is(.hg-ed-store-count, .hg-ed-store-arrow) { display: none; }
+}

@@ -9,6 +9,7 @@
  * items display honest direct one-tap compare links for all 3 stores.
  */
 
+import { buildCardSeoMicrodata } from '../seo-client.js';
 import { refreshGroceryResults, fetchGroceryMeta, searchGrocery } from '../api.js?v=grocery2';
 import { escapeHtml } from '../product-card.js?v=2';
 import { formatPrice } from '../config.js';
@@ -122,6 +123,7 @@ function renderStorePill(store, priceObj, isCheapest) {
 }
 
 function buildGroceryItemHref(item) {
+  if (item.directory) return '/grocery/item/' + encodeURIComponent(item.id);
   const params = new URLSearchParams();
   if (item.name) params.set('name', item.name);
   if (item.unit) params.set('unit', item.unit);
@@ -133,6 +135,12 @@ function buildGroceryItemHref(item) {
 function renderGroceryRow(item, activeStores, listIds, idx = 0) {
   const safeImg = (typeof item.image === 'string' && isValidProductImageUrl(item.image)) ? proxyImg(item.image) : '';
   const detailHref = buildGroceryItemHref(item);
+  const seller = activeStores.find(st => st.id === item.cheapestStoreId);
+  const seo = buildCardSeoMicrodata({
+    product: { ...item, groceryPath: detailHref }, prodId: item.id,
+    name: [item.name, item.unit].filter(Boolean).join(' '), brand: item.brand,
+    category: 'Grocery', image: item.image, price: item.lowestPrice, store: seller?.name
+  });
   const loadAttr = idx < 6 ? 'loading="eager"' : 'loading="lazy"';
   const imgHtml = safeImg
     ? `<img src="${escapeHtml(safeImg)}" alt="${escapeHtml(item.name)}" class="groc-item-img" ${loadAttr} decoding="async" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
@@ -151,7 +159,8 @@ function renderGroceryRow(item, activeStores, listIds, idx = 0) {
   const metaParts = [item.brand, item.unit || 'Standard pack'].filter(Boolean).join(' · ');
 
   return `
-    <article class="groc-item-row" data-groc-id="${escapeHtml(item.id)}">
+    <article class="groc-item-row" itemscope itemtype="https://schema.org/Product" ${seo.dataAttrs} data-groc-id="${escapeHtml(item.id)}">
+      ${seo.microdataHtml}
       <a href="${escapeHtml(detailHref)}" class="groc-item-media groc-item-link" aria-label="View details and price comparison for ${escapeHtml(item.name)}">${imgHtml}</a>
       <div class="groc-item-main">
         <div class="groc-item-head">

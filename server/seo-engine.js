@@ -9,6 +9,9 @@
  * Never invents prices, ratings, reviews, discounts, or specifications.
  */
 
+import { productAttributes } from '../public/js/product-attributes.js';
+import { fashionSection } from '../public/js/fashion.js';
+export const SEO_VERSION = 2;
 import { TOP_PLATFORMS } from './platforms.js';
 import { slugifySeoText, buildProductKeywords, buildProductSeoBundle } from './seo.js';
 
@@ -68,7 +71,7 @@ export function inferProductCategory(product = {}) {
   for (const rule of CATEGORY_RULES) {
     if (rule.re.test(text)) return rule.label;
   }
-  return 'Online Shopping India';
+  return fashionSection(text) || 'Online Shopping India';
 }
 
 /**
@@ -89,13 +92,13 @@ export function buildProductSeoTags(product = {}, { platforms = TOP_PLATFORMS, n
   const storeName = cleanStr(product.store || platformObj?.name || 'Indian Store', 80);
   const category = inferProductCategory({ ...product, name: title, brand });
 
-  const rawPrice = Number(product.lowestPrice ?? product.price);
-  const lowestPrice = Number.isFinite(rawPrice) && rawPrice > 0 ? Math.round(rawPrice) : null;
+  const rawPrice = Number(product.price ?? product.lowestPrice);
+  const lowestPrice = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : null;
   const priceText = formatInrSimple(lowestPrice);
   const inStock = product.inStock !== false && product.outOfStock !== true;
 
   const slug = slugifySeoText(title, 72) || slugifySeoText(pid, 48) || 'product';
-  const canonicalPath = `/product/${encodeURIComponent(pid)}`;
+  const canonicalPath = product.grocery ? `/grocery/item/${encodeURIComponent(pid)}` : `/product/${encodeURIComponent(pid)}`;
 
   const shortTitle = truncateClean(title, priceText ? 48 : 54);
   const metaTitle = priceText
@@ -129,12 +132,9 @@ export function buildProductSeoTags(product = {}, { platforms = TOP_PLATFORMS, n
     125
   );
 
-  const baseDateMs = Date.parse(product.lastUpdatedAt || product.firstSeenAt || nowIso);
-  const safeBaseMs = Number.isFinite(baseDateMs) ? baseDateMs : Date.now();
-  const priceValidUntil = new Date(safeBaseMs + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-
   return {
-    v: 1,
+    v: SEO_VERSION,
+    attributes: productAttributes(product),
     slug,
     canonicalPath,
     category,
@@ -149,7 +149,7 @@ export function buildProductSeoTags(product = {}, { platforms = TOP_PLATFORMS, n
     twitterCard: 'summary_large_image',
     priceCurrency: 'INR',
     priceAmount: lowestPrice,
-    priceValidUntil,
+    ...(product.priceValidUntil ? { priceValidUntil: product.priceValidUntil } : {}),
     availability: inStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
     availabilityLabel: inStock ? 'in stock' : 'out of stock',
     condition: 'https://schema.org/NewCondition',
@@ -195,6 +195,7 @@ export function computeSeoCoverage(entries = [], origin = 'http://localhost:3000
 
   return {
     totalProducts,
+    schemaVersion: SEO_VERSION,
     enrichedCount,
     coveragePct,
     withPrice,
@@ -209,6 +210,7 @@ export function computeSeoCoverage(entries = [], origin = 'http://localhost:3000
       sitemapIndex: `${cleanOrigin}/sitemap_index.xml`,
       pages: `${cleanOrigin}/sitemap-pages.xml`,
       platforms: `${cleanOrigin}/sitemap-platforms.xml`,
+      grocery: `${cleanOrigin}/sitemap-grocery.xml`,
       products: `${cleanOrigin}/sitemap-products.xml`
     }
   };

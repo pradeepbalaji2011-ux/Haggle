@@ -1,3 +1,4 @@
+import { productAttributes, attributeKeywords } from '../product-attributes.js';
 /**
  * public/js/pages/product.js — Dedicated Product Comparison & Intelligence Page (#/product/<id>)
  *
@@ -205,6 +206,7 @@ function buildSeedProductData(productId, queryParams = {}) {
 export async function renderProductPage(container, productId, queryParams = {}) {
   if (!container) return;
   const seq = ++activeProductRenderSeq;
+  let initialProduct;
   let effectiveParams = { ...(queryParams || {}) };
   try {
     const ssrScript = document.getElementById('haggleInitialProduct');
@@ -212,10 +214,11 @@ export async function renderProductPage(container, productId, queryParams = {}) 
       const ssrProd = JSON.parse(ssrScript.textContent || 'null');
       const ssrId = String(ssrProd?.id || ssrProd?.productId || '').toLowerCase();
       if (ssrProd && ssrId && ssrId === String(productId || '').toLowerCase()) {
+        initialProduct = ssrProd;
         effectiveParams = {
           ...effectiveParams,
           title: effectiveParams.title || ssrProd.name || ssrProd.title || '',
-          price: effectiveParams.price || (ssrProd.lowestPrice ?? ssrProd.price ?? ''),
+          price: effectiveParams.price || (ssrProd.price ?? ssrProd.lowestPrice ?? ''),
           store: effectiveParams.store || ssrProd.store || '',
           brand: effectiveParams.brand || (ssrProd.brand && ssrProd.brand !== 'Other / Unknown' ? ssrProd.brand : ''),
           image: effectiveParams.image || ssrProd.image || '',
@@ -228,6 +231,12 @@ export async function renderProductPage(container, productId, queryParams = {}) 
   } catch {}
   queryParams = effectiveParams;
   const seedData = buildSeedProductData(productId, queryParams);
+
+  if (initialProduct && seedData) {
+    seedData.specs = initialProduct.specs || [];
+    seedData.categoryLabel = initialProduct.seo?.category;
+    seedData.description = initialProduct.description || '';
+  }
 
   // Instant paint (< 50ms) from real clicked-card metadata while live store offers hydrate
   const alreadyCached = hasCachedProductDetail(productId, queryParams);
@@ -424,6 +433,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
     const stopWords = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'your', 'pack', 'pcs', 'set', 'new', 'best', 'only', 'all']);
     const titleTokens = title.replace(/[^\w\s+-]/g, ' ').split(/\s+/).filter(t => t.length >= 3 && !stopWords.has(t.toLowerCase())).slice(0, 8);
     const seoKeywords = [...new Set([
+      ...attributeKeywords(data),
       title,
       `${title} price in India`,
       `${title} price history`,
@@ -497,7 +507,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
     const existingLd = document.getElementById('haggleProductJsonLd');
     if (existingLd) existingLd.remove();
     if (title && (lowestPrice != null || stores.length > 0)) {
-      const priceValidUntil = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const priceValidUntil = data.priceValidUntil;
       const pricedStores = stores.filter(s => Number.isFinite(Number(s.price)) && Number(s.price) > 0);
       const offersList = pricedStores.map(s => ({
         '@type': 'Offer',
@@ -505,7 +515,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
         price: Number(s.price),
         availability: s.inStock === false ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock',
         itemCondition: 'https://schema.org/NewCondition',
-        priceValidUntil,
+        ...(priceValidUntil ? { priceValidUntil } : {}),
         seller: { '@type': 'Organization', name: String(s.store || primaryStoreName) },
         ...(s.buyUrl && /^https?:\/\//i.test(s.buyUrl) ? { url: s.buyUrl } : { url: canonicalProductUrl })
       }));
@@ -525,6 +535,8 @@ async function renderProductContent(container, data, productId, opts = {}) {
         name: title,
         url: canonicalProductUrl,
         sku: String(productId),
+        keywords: seoKeywords,
+        ...productAttributes(data),
         ...(cleanBrand ? { brand: { '@type': 'Brand', name: cleanBrand } } : {}),
         ...(categoryLabel ? { category: categoryLabel } : {}),
         image: allProductImages.length > 1 ? allProductImages : productImageUrl,

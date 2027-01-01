@@ -53,6 +53,7 @@ function safeExternalUrl(raw) {
 }
 
 function buildItemHref(item) {
+  if (item.directory) return '/grocery/item/' + encodeURIComponent(item.id);
   const p = new URLSearchParams();
   if (item.name) p.set('name', item.name);
   if (item.unit) p.set('unit', item.unit);
@@ -145,7 +146,7 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
   void refreshGroceryResults(data, load, draw, () => location.href !== route || seq !== latestDetailSeq || !container.isConnected);
 
   function draw(data) {
-    document.title = `${data.name} — Grocery Price Comparison | Haggle`;
+    document.title = `${data.name} ${data.unit || ""} — Grocery Price Comparison | Haggle`;
 
     const stores = Array.isArray(data.stores) ? data.stores : [];
     const safeImg = (typeof data.image === 'string' && isValidProductImageUrl(data.image)) ? proxyImg(data.image) : '';

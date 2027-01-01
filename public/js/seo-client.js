@@ -53,6 +53,7 @@ export function inferClientCategory(product = {}) {
   return 'Online Shopping India';
 }
 
+import { productAttributes, attributeKeywords } from './product-attributes.js';
 export function buildCardKeywords(product = {}, cleanName = '', cleanBrand = '', primaryStore = '', category = '') {
   if (product?.seo?.keywords) return String(product.seo.keywords);
   const kw = [];
@@ -73,6 +74,7 @@ export function buildCardKeywords(product = {}, cleanName = '', cleanBrand = '',
     push(`${cleanBrand} India`);
   }
   if (category) push(category);
+  for (const term of attributeKeywords(product)) push(term);
   if (primaryStore) push(`${primaryStore} price`);
   const tokens = cleanName
     .replace(/[^\w\s+-]/g, ' ')
@@ -85,9 +87,7 @@ export function buildCardKeywords(product = {}, cleanName = '', cleanBrand = '',
   return kw.slice(0, 18).join(', ');
 }
 
-function getPriceValidUntil() {
-  return new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-}
+
 
 /**
  * Generates hidden Schema.org Product microdata tags to embed cleanly inside
@@ -107,14 +107,14 @@ export function buildCardSeoMicrodata({
   category = ''
 } = {}) {
   const safeName = cleanStr(name, 180);
-  const safeId = cleanStr(prodId, 160);
+  const safeId = cleanStr(product.seo?.canonicalPath ? product.id : (prodId || product.id), 200);
   const safeBrand = isValidSeoBrand(brand) ? cleanStr(brand, 60) : '';
-  const safeStore = cleanStr(store || 'Verified Indian Store', 80);
+  const safeStore = cleanStr(store, 80);
   const safeCat = cleanStr(category || inferClientCategory({ ...product, name: safeName, brand: safeBrand }), 80);
   const numPrice = Number(price);
   const hasPrice = Number.isFinite(numPrice) && numPrice > 0;
   const priceText = hasPrice ? `₹${Math.round(numPrice).toLocaleString('en-IN')}` : '';
-  const safeCanonicalPath = safeId ? `/product/${encodeURIComponent(safeId)}` : '/';
+  const safeCanonicalPath = product.groceryPath || (safeId ? `/product/${encodeURIComponent(safeId)}` : '/');
   const keywords = buildCardKeywords(product, safeName, safeBrand, safeStore, safeCat);
   const description = cleanStr(
     product?.seo?.metaDescription ||
@@ -127,13 +127,15 @@ export function buildCardSeoMicrodata({
     product?.seo?.imageAlt || `${safeName}${safeBrand ? ` by ${safeBrand}` : ''}${priceText ? ` — ${priceText} on ${safeStore}` : ` on ${safeStore}`}`,
     125
   );
-  const validUntil = cleanStr(product?.seo?.priceValidUntil || getPriceValidUntil(), 10);
+  const validUntil = cleanStr(product.priceValidUntil || '', 10);
   const numRating = Number(rating);
   const numReviews = Number(reviews);
-  const hasAggRating = Number.isFinite(numRating) && numRating > 0 && Number.isFinite(numReviews) && numReviews > 0;
+  const hasAggRating = Number.isFinite(numRating) && numRating >= 1 && numRating <= 5 && Number.isFinite(numReviews) && numReviews > 0;
   const availUrl = inStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock';
 
   const parts = [
+    ...Object.entries(productAttributes(product)).map(([key, value]) =>
+      `<meta itemprop="${key}" content="${escAttr(value)}">`),
     safeId ? `<meta itemprop="sku" content="${escAttr(safeId)}">` : '',
     safeName ? `<meta itemprop="name" content="${escAttr(safeName)}">` : '',
     description ? `<meta itemprop="description" content="${escAttr(description)}">` : '',
@@ -147,8 +149,8 @@ export function buildCardSeoMicrodata({
     hasPrice
       ? `<span itemprop="offers" itemscope itemtype="https://schema.org/Offer" hidden>` +
           `<meta itemprop="priceCurrency" content="INR">` +
-          `<meta itemprop="price" content="${Math.round(numPrice)}">` +
-          `<meta itemprop="priceValidUntil" content="${escAttr(validUntil)}">` +
+          `<meta itemprop="price" content="${numPrice}">` +
+          (validUntil ? `<meta itemprop="priceValidUntil" content="${escAttr(validUntil)}">` : '') +
           `<link itemprop="availability" href="${availUrl}">` +
           `<link itemprop="itemCondition" href="https://schema.org/NewCondition">` +
           `<meta itemprop="url" content="${escAttr(safeCanonicalPath)}">` +
@@ -173,7 +175,7 @@ export function buildCardSeoMicrodata({
     brand: safeBrand,
     canonicalPath: safeCanonicalPath,
     description,
-    dataAttrs: `data-seo-category="${escAttr(safeCat)}" data-seo-brand="${escAttr(safeBrand)}" data-seo-store="${escAttr(safeStore)}" data-seo-keywords="${escAttr(keywords)}"${hasPrice ? ` data-seo-price="${Math.round(numPrice)}"` : ''}`
+    dataAttrs: `data-seo-category="${escAttr(safeCat)}" data-seo-brand="${escAttr(safeBrand)}" data-seo-store="${escAttr(safeStore)}" data-seo-keywords="${escAttr(keywords)}"${hasPrice ? ` data-seo-price="${numPrice}"` : ''}`
   };
 }
 
@@ -185,14 +187,14 @@ export function updateListJsonLd(products = [], { listName = 'Featured Products'
   try {
     const existing = document.getElementById('haggleListJsonLd');
     if (existing) existing.remove();
-    const list = (Array.isArray(products) ? products : []).slice(0, 24);
+    const list = Array.isArray(products) ? products : [];
     if (list.length === 0) return;
 
     const origin = window.location.origin;
     const itemListElement = list.map((p, idx) => {
-      const pid = cleanStr(p?.productId || p?.id || '', 160);
+      const pid = cleanStr(p?.id || p?.productId || '', 160);
       const name = cleanStr(p?.name || p?.title || 'Product', 160);
-      const price = Number(p?.lowestPrice ?? p?.price);
+      const price = Number(p?.price ?? p?.lowestPrice);
       const brand = isValidSeoBrand(p?.brand) ? cleanStr(p.brand, 60) : '';
       const store = cleanStr(p?.store || 'Indian Store', 80);
       const url = pid ? `${origin}/product/${encodeURIComponent(pid)}` : `${origin}${pagePath}`;
@@ -203,13 +205,15 @@ export function updateListJsonLd(products = [], { listName = 'Featured Products'
         ...(pid ? { sku: pid } : {}),
         ...(typeof p?.image === 'string' && /^https?:\/\//i.test(p.image) ? { image: p.image } : {}),
         ...(brand ? { brand: { '@type': 'Brand', name: brand } } : {}),
+        ...productAttributes(p),
+        keywords: buildCardKeywords(p, name, brand, store, inferClientCategory(p)),
         category: inferClientCategory(p),
         ...(Number.isFinite(price) && price > 0
           ? {
               offers: {
                 '@type': 'Offer',
                 priceCurrency: 'INR',
-                price: Math.round(price),
+                price,
                 availability: p?.inStock === false ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock',
                 itemCondition: 'https://schema.org/NewCondition',
                 seller: { '@type': 'Organization', name: store },

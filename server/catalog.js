@@ -24,7 +24,8 @@ import { resolveDataDir } from './data-dir.js';
 import { TOP_PLATFORMS, matchPlatform } from './platforms.js';
 import { validateAndCleanBuyUrl } from './links.js';
 import { filterRelevantProducts } from './relevance.js';
-import { buildProductSeoTags } from './seo-engine.js';
+import { productAttributes } from '../public/js/product-attributes.js';
+import { buildProductSeoTags, SEO_VERSION } from './seo-engine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_SEED_FILE = path.join(__dirname, '../data/catalog.seed.json');
@@ -253,6 +254,26 @@ function buildCanonicalKey(platformId, buyUrl, name) {
   return `name:${platformId}:${slug}`;
 }
 
+// Retailer IDs can repeat across stores or be truncated to the same prefix.
+// Preserve the original URL for the first listing and give other listings
+// a stable URL derived from their full catalogue key.
+const catalogIds = new WeakMap();
+function reserveListingId(map, entry) {
+  let ids = catalogIds.get(map);
+  if (!ids) {
+    ids = new Set(Array.from(map.values(), row => row.id.toLowerCase()));
+    catalogIds.set(map, ids);
+  }
+  if (ids.has(entry.id.toLowerCase()) || /[<>'"\\]|^\.{1,2}$/.test(entry.id)) {
+    const digest = crypto.createHash('sha256').update(entry._key).digest('hex').slice(0, 24);
+    const base = entry.platformId + '-' + digest;
+    entry.id = base;
+    for (let i = 2; ids.has(entry.id); i++) entry.id = base + '-' + i;
+    entry.seo = buildProductSeoTags(entry);
+  }
+  ids.add(entry.id.toLowerCase());
+}
+
 function mergeEntryByFreshness(map, incoming, fallbackSource = 'restore') {
   const entry = normalizeCatalogEntry(incoming, incoming?.source || fallbackSource);
   if (!entry) return { status: 'invalid' };
@@ -266,6 +287,7 @@ function mergeEntryByFreshness(map, incoming, fallbackSource = 'restore') {
 
   const existing = map.get(entry._key);
   if (!existing) {
+    reserveListingId(map, entry);
     map.set(entry._key, {
       ...entry,
       lowestPrice: inLow != null && entry.price != null ? Math.min(entry.price, inLow) : (entry.price ?? inLow ?? null),
@@ -317,7 +339,10 @@ function mergeEntryByFreshness(map, incoming, fallbackSource = 'restore') {
       || (patched.images?.length || 0) !== (existing.images?.length || 0)
       || patched.lowestPrice !== existing.lowestPrice
       || patched.highestPrice !== existing.highestPrice;
-    if (changed) map.set(entry._key, patched);
+    if (changed) {
+      patched.seo = buildProductSeoTags(patched, { nowIso: patched.lastUpdatedAt });
+      map.set(entry._key, patched);
+    }
     return { status: changed ? 'updated' : 'skipped_older' };
   }
 
@@ -411,6 +436,7 @@ function pruneIfNeeded(map) {
     if (bQuality !== aQuality) return bQuality - aQuality;
     return String(b.lastUpdatedAt || '').localeCompare(String(a.lastUpdatedAt || ''));
   });
+  catalogIds.delete(map);
   map.clear();
   for (const [k, v] of entries.slice(0, MAX_CATALOG_ENTRIES)) {
     map.set(k, v);
@@ -1039,6 +1065,10 @@ export function normalizeCatalogEntry(raw, source = 'live') {
     : rawDesc;
   const features = sanitizeFeaturesList(raw.features);
   const specs = sanitizeSpecsList(raw.specs);
+  const attributes = productAttributes({ specs });
+  for (const [label, value] of Object.entries(productAttributes(raw))) {
+    if (!attributes[label]) specs.push({ label, value });
+  }
 
   const rawRating = raw.rating != null ? Number(raw.rating) : NaN;
   const rating = Number.isFinite(rawRating) && rawRating > 0 && rawRating <= 5
@@ -1105,6 +1135,7 @@ export function upsertCatalogProductsDetailed(items, source = 'live') {
 
     const existing = map.get(entry._key);
     if (!existing) {
+      reserveListingId(map, entry);
       map.set(entry._key, entry);
       added++;
       continue;
@@ -1233,6 +1264,7 @@ export function findCatalogEntry({ productId = '', buyUrl = '' } = {}) {
   }
 
   const map = loadCatalog();
+  let retailerMatch = null;
   for (const entry of map.values()) {
     if (targetPath && entry.buyUrl) {
       try {
@@ -1244,10 +1276,11 @@ export function findCatalogEntry({ productId = '', buyUrl = '' } = {}) {
     if (pid) {
       const entryId = String(entry.id || '').toLowerCase();
       const entryPid = String(entry.productId || '').toLowerCase();
-      if (entryId === pid || entryPid === pid) return stripInternalKey(entry);
+      if (entryId === pid) return stripInternalKey(entry);
+      if (entryPid === pid && !retailerMatch) retailerMatch = entry;
     }
   }
-  return null;
+  return retailerMatch ? stripInternalKey(retailerMatch) : null;
 }
 
 /**
@@ -1346,7 +1379,7 @@ export function backfillCatalogSeo({ force = false } = {}) {
   let skipped = 0;
 
   for (const [key, entry] of map.entries()) {
-    const hasCurrentSeo = !force && entry.seo && entry.seo.v === 1 && entry.seo.metaTitle && entry.seo.keywords && entry.seo.canonicalPath;
+    const hasCurrentSeo = !force && entry.seo && entry.seo.v === SEO_VERSION && entry.seo.metaTitle && entry.seo.keywords && entry.seo.canonicalPath;
     if (hasCurrentSeo) {
       skipped++;
       continue;

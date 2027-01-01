@@ -61,6 +61,7 @@ export function decodeEntities(str = '') {
 }
 
 export function buildDetailUrl(product, prodId = product?.id || product?.productId || product?.name || '') {
+  if (product.id && product.seo?.canonicalPath === `/product/${encodeURIComponent(product.id)}`) return product.seo.canonicalPath;
   const cleanName = decodeEntities(product.name || '');
   const cleanBrand = decodeEntities(product.brand || '');
   const cleanImg = isValidProductImageUrl(product.image) ? product.image : '';
@@ -85,7 +86,7 @@ export function renderProductCard(product) {
 
   const proxiedImg = safeImg ? proxyImg(safeImg) : '';
 
-  const lowestPrice = product.lowestPrice ?? product.price;
+  const lowestPrice = product.price ?? product.lowestPrice;
   const primaryStore = product.store || (product.stores && product.stores[0]?.store) || 'Verified Retailer';
   const offerCount = Array.isArray(product.stores)
     ? product.stores.filter(s => s && Number.isFinite(Number(s.price)) && Number(s.price) > 0).length

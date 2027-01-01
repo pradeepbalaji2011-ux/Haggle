@@ -50,7 +50,7 @@ test('buildProductSeoTags produces complete factual metadata and strips placehol
   });
 
   assert.ok(tags);
-  assert.equal(tags.v, 1);
+  assert.equal(tags.v, 2);
   assert.equal(tags.brand, null);
   assert.equal(tags.category, 'Smartphones & Mobiles');
   assert.equal(tags.canonicalPath, '/product/az-iphone-16');
@@ -100,7 +100,7 @@ test('normalizeCatalogEntry auto-attaches seo tags for incoming products', () =>
   });
   assert.ok(entry);
   assert.ok(entry.seo);
-  assert.equal(entry.seo.v, 1);
+  assert.equal(entry.seo.v, 2);
   assert.equal(entry.seo.category, 'Smartphones & Mobiles');
   assert.equal(entry.seo.priceAmount, 24999);
 });
@@ -229,4 +229,73 @@ test('green Buy buttons and dark emerald pills enforce white text instead of dar
   assert.match(css, /\.alert-buy-btn\s*\{[^}]*color:\s*#FFFFFF\s*!important/i);
   assert.match(css, /\.search-page-submit\s*\{[^}]*color:\s*#FFFFFF/i);
   assert.match(css, /\.store-badge-pill\.toprated\s*\{[^}]*color:\s*#FFFFFF/i);
+});
+
+test('Fashion includes wearables and interleaves sections even when footwear dominates', async () => {
+  const { fashionResults } = await import('../public/js/fashion.js');
+  const names = ['Running shoes', 'Black sandals', 'Sneakers', 'Summer dresses', 'Silver earrings',
+    'Jeans', 'Shirt', 'Phone case', 'Shoe rack', 'Camera ring light', 'Handbag'];
+  const rows = fashionResults(names.map(name => ({ name, price: 500, lowestPrice: 200 })));
+  assert.deepEqual(rows.slice(0, 4).map(p => p.name), ['Summer dresses', 'Running shoes', 'Silver earrings', 'Jeans']);
+  assert.equal(rows.length, 8);
+  assert.ok(rows.every(p => p.lowestPrice === 500));
+});
+
+test('Verified attributes survive ingestion and agree across cards, metadata and structured data', () => {
+  const item = normalizeCatalogEntry({
+    id: 'test-blue-shirt', productId: 'other-id', name: 'Blue cotton shirt', price: 799.5,
+    platformId: 'amazon', buyUrl: 'https://www.amazon.in/dp/B0TEST1234',
+    gtin: '4006381333931', size: 'XL', specs: { Colour: 'Navy', Fabric: 'Cotton', Pattern: 'A & B' }
+  });
+  const { tags, bundle } = buildFullProductSeo({ ...item, lowestPrice: 499 }, 'https://haggledeals.in');
+  assert.equal(tags.priceAmount, 799.5);
+  assert.equal(bundle.jsonLd['@graph'][0].gtin, '4006381333931');
+  assert.equal(tags.attributes.color, 'Navy');
+  assert.equal(tags.attributes.size, 'XL');
+  assert.ok(tags.keywords.includes('Navy'));
+  const html = renderProductCard(item);
+  assert.match(html, /itemprop="material" content="Cotton"/);
+  assert.match(html, /itemprop="pattern" content="A &amp; B"/);
+  assert.match(html, /href="\/product\/test-blue-shirt"/);
+  assert.doesNotMatch(html, /priceValidUntil/);
+  assert.ok(!buildProductSeoTags({ name: 'Shirt', id: 'foo', gtin: '12345678' }).attributes.gtin);
+});
+
+test('All curated groceries have unique sitemap URLs and location-neutral product data', async () => {
+  const { groceryDirectory, GROCERY_CATEGORIES } = await import('../server/routes/grocery.js');
+  const items = groceryDirectory();
+  const xml = buildProductsSitemapXml('https://www.haggledeals.in', items);
+  assert.equal(new Set(items.map(p => p.id)).size, GROCERY_CATEGORIES.flatMap(c => c.items).length);
+  assert.match(buildSitemapIndexXml('https://www.haggledeals.in'), /sitemap-grocery.xml/);
+  for (const item of items) {
+    const { bundle } = buildFullProductSeo(item, 'https://www.haggledeals.in');
+    assert.ok(xml.includes('<loc>' + bundle.canonicalUrl + '</loc>'));
+    assert.ok(bundle.canonicalUrl.includes('/grocery/item/'));
+    assert.ok(!bundle.jsonLd['@graph'][0].offers);
+  }
+});
+
+test('Distinct listings sharing a retailer ID get separate, resolvable sitemap URLs', async () => {
+  const { findCatalogEntry, upsertCatalogProducts } = await import('../server/catalog.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haggle-listings-'));
+  try {
+    setCatalogFileForTests(path.join(dir, 'catalog.json'), null);
+    const listings = ['Black', 'Red'].map((color, i) => ({
+      name: color + ' Running Shoes', id: 'Shared ID', platformId: 'amazon',
+      buyUrl: 'https://www.amazon.in/dp/B0TEST123' + i, price: 800 + i
+    }));
+    upsertCatalogProducts(listings);
+    upsertCatalogProducts(listings);
+    const entries = exportCatalogEntries();
+    assert.equal(entries.length, 2);
+    assert.equal(new Set(entries.map(p => p.id)).size, 2);
+    const xml = buildProductsSitemapXml('https://example.com', entries);
+    for (const p of entries) {
+      assert.ok(xml.includes(p.seo.canonicalPath));
+      assert.equal(findCatalogEntry({productId: p.id}).name, p.name);
+    }
+  } finally {
+    setCatalogFileForTests(null);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

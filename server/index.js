@@ -12,7 +12,7 @@ import chatRouter from './routes/chat.js';
 import ttsRouter from './routes/tts.js';
 import imagesRouter, { getImageProxyMode } from './routes/images.js';
 import contactRouter from './routes/contact.js';
-import groceryRouter from './routes/grocery.js';
+import groceryRouter, { groceryDirectory } from './routes/grocery.js';
 import { getFeaturedProducts, getCrossStoreDealsPayload } from './featured.js';
 import { getScrapersHealth } from './providers/html-scraper.js';
 import { getHybridProviderStatus, searchPlatformProducts, hasSerpApiKey, hasSerperApiKey, SERP_FIRST_PLATFORMS } from './providers/hybrid.js';
@@ -342,6 +342,12 @@ app.all(/^\/(data|server|node_modules|\.env|\.git)(\/|$)/i, (_req, res) => {
 });
 
 // SEO: dynamic robots.txt & sitemap.xml (uses SITE_URL / APP_URL or request origin)
+app.get('/robot.txt', (_req, res) => res.redirect(301, '/robots.txt'));
+app.get('/sitemap-index.xml', (_req, res) => res.redirect(301, '/sitemap_index.xml'));
+app.get('/sitemap-grocery.xml', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=3600').type('application/xml')
+    .send(buildProductsSitemapXml(resolveSiteOrigin(req), groceryDirectory()));
+});
 app.get('/robots.txt', (req, res) => {
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600');
@@ -357,7 +363,7 @@ app.get('/sitemap.xml', (req, res) => {
   } catch {
     catalogProducts = [];
   }
-  res.send(buildSitemapXml(resolveSiteOrigin(req), TOP_PLATFORMS, new Date().toISOString().slice(0, 10), catalogProducts));
+  res.send(buildSitemapXml(resolveSiteOrigin(req), TOP_PLATFORMS, new Date().toISOString().slice(0, 10), [...catalogProducts, ...groceryDirectory()]));
 });
 
 app.get('/sitemap_index.xml', (req, res) => {
@@ -448,7 +454,10 @@ app.get('*', (req, res) => {
     let noindex = false;
 
     const productIdFromPath = parseProductPath(cleanPath);
-    if (productIdFromPath) {
+    if (cleanPath.startsWith('/grocery/item/')) {
+      product = groceryDirectory().find(item => '/grocery/item/' + item.id === cleanPath);
+      if (!product) { noindex = true; res.status(404); }
+    } else if (productIdFromPath) {
       try {
         product = findCatalogEntry({ productId: productIdFromPath });
         if (!product) noindex = true;

@@ -48,6 +48,7 @@ function sanitizeImageUrl(url) {
 }
 
 function buildProductDetailUrl(p) {
+  if (p.id && p.seo?.canonicalPath === `/product/${encodeURIComponent(p.id)}`) return p.seo.canonicalPath;
   const prodId = p.productId || p.id || encodeURIComponent(p.name || 'product');
   const cleanName = decodeEntities(p.name || '');
   const cleanBrand = decodeEntities(p.brand || '');
@@ -100,7 +101,7 @@ const CATEGORY_ITEMS = [
   },
   {
     label: 'Fashion',
-    href: '#/search/fashion%20shoes',
+    href: '#/search/fashion',
     tint: 'tint-peach',
     icon: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M20.38 3.46L16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/></svg>'
   },
@@ -149,25 +150,15 @@ const CATEGORY_ITEMS = [
 ];
 
 const RETAILER_ITEMS = [
-  { id: 'amazon', name: 'Amazon India', short: 'AZ', color: '#FF9900' },
-  { id: 'flipkart', name: 'Flipkart', short: 'FK', color: '#2874F0' },
-  { id: 'myntra', name: 'Myntra', short: 'MY', color: '#E11D48' },
-  { id: 'ajio', name: 'AJIO', short: 'AJ', color: '#2C4152' },
-  { id: 'tatacliq', name: 'Tata CLiQ', short: 'TC', color: '#0F172A' },
-  { id: 'jiomart', name: 'JioMart', short: 'JM', color: '#0078AD' },
-  { id: 'nykaa', name: 'Nykaa', short: 'NY', color: '#DB2777' },
-  { id: 'meesho', name: 'Meesho', short: 'ME', color: '#9F2089' },
-  { id: 'shopsy', name: 'Shopsy', short: 'SH', color: '#6D28D9' },
-  { id: 'snapdeal', name: 'Snapdeal', short: 'SD', color: '#DC2626' },
-  { id: 'firstcry', name: 'FirstCry', short: 'FC', color: '#EA580C' },
-  { id: 'indiamart', name: 'IndiaMART', short: 'IM', color: '#0D9488' },
-  { id: 'vijaysales', name: 'Vijay Sales', short: 'VS', color: '#E11D48' },
-  { id: 'bigbasket', name: 'BigBasket', short: 'BB', color: '#689F38' },
-  { id: 'vivo', name: 'Vivo', short: 'VV', color: '#415FFF' },
-  { id: 'snapmint', name: 'Snapmint', short: 'SM', color: '#16A34A' },
-  { id: 'paiinternational', name: 'Pai International', short: 'PI', color: '#DC2626' },
-  { id: 'poorvika', name: 'Poorvika Mobiles', short: 'PM', color: '#EA580C' },
-  { id: 'sangeetha', name: 'Sangeetha Mobiles', short: 'SG', color: '#0F172A' }
+  { id: 'amazon', name: 'Amazon India' },
+  { id: 'flipkart', name: 'Flipkart' },
+  { id: 'shopsy', name: 'Shopsy' },
+  { id: 'myntra', name: 'Myntra' },
+  { id: 'meesho', name: 'Meesho' },
+  { id: 'nykaa', name: 'Nykaa' },
+  { id: 'ajio', name: 'AJIO' },
+  { id: 'firstcry', name: 'FirstCry' },
+  { id: 'bigbasket', name: 'BigBasket' }
 ];
 
 const POPULAR_QUERIES = [
@@ -362,7 +353,7 @@ export async function renderHomePage(container) {
           <div class="hg-ed-retailer-grid">
             ${RETAILER_ITEMS.map(store => `
               <a href="#/platform/${encodeURIComponent(store.id)}" class="hg-ed-retailer-card" data-platform-id="${escapeHtml(store.id)}">
-                <span class="hg-ed-store-mono" style="--store-tint:${store.color}" aria-hidden="true">${escapeHtml(store.short)}</span>
+                <img class="hg-ed-store-logo" src="/images/stores/${store.id}.${store.id === 'myntra' ? 'jpg' : 'png'}" width="36" height="36" alt="" loading="lazy">
                 <span class="hg-ed-store-info">
                   <span class="hg-ed-store-name">${escapeHtml(store.name)}</span>
                   <span class="hg-ed-store-count" data-count-for="${escapeHtml(store.id)}">Verified store</span>
@@ -668,7 +659,7 @@ function renderDealsGrid(viewport) {
     const safeImg = sanitizeImageUrl(p.image);
     const title = escapeHtml(decodeEntities(p.name || 'Product'));
     const store = escapeHtml(decodeEntities(p.store || 'Verified Store'));
-    const currentPriceNum = Number(p.lowestPrice ?? p.price);
+    const currentPriceNum = Number(p.price ?? p.lowestPrice);
     const price = formatPrice(currentPriceNum);
     const rawMrp = Number(p.mrp ?? p.originalPrice);
     const hasRealMrp = Number.isFinite(rawMrp) && Number.isFinite(currentPriceNum) && currentPriceNum > 0 && rawMrp > currentPriceNum;
