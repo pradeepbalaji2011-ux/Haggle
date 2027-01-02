@@ -1,15 +1,15 @@
 /* Haggle Progressive Web App Service Worker */
-const CACHE_VERSION = 'haggle-shell-v8';
+const CACHE_VERSION = 'haggle-shell-v9';
 const APP_SHELL = [
   '/',
   '/index.html',
   '/manifest.webmanifest',
   '/css/styles.css?v=27',
-  '/css/travel.css?v=3',
+  '/css/travel.css?v=4',
   '/js/invite.js',
   '/js/photo-url.js',
   '/css/mobile.css?v=1',
-  '/js/app.js?v=29',
+  '/js/app.js?v=30',
   '/js/pwa.js',
   '/images/haggle-icon.png',
   '/images/pwa-192x192.png',

@@ -1,9 +1,31 @@
 import { escapeHtml as esc } from '../product-card.js?v=2';
-import { cityKey, cityName, groupDepartures, travelDay } from '../bus.js';
+import { cityKey, cityName, groupDepartures, travelDay, validPlace, validTravelDate } from '../bus.js?v=2';
 
-const sites = ['Paytm', 'MakeMyTrip', 'AbhiBus', 'Cleartrip'];
+const sites = ['Paytm', 'MakeMyTrip', 'AbhiBus', 'Cleartrip', 'redBus'];
 const cities = 'Bengaluru Chennai Mumbai Pune Delhi Hyderabad Jaipur Mysuru Kochi Coimbatore Madurai Tirupati Goa Mangalore Vijayawada Ahmedabad Kolkata Lucknow Nagpur Hubli Chandigarh Manali Varanasi Indore Bhopal Ooty Pondicherry Visakhapatnam Surat Agra'.split(' ');
-const popular = [['Bengaluru','Chennai'],['Mumbai','Pune'],['Delhi','Jaipur'],['Hyderabad','Bengaluru']];
+let placeIndex;
+function suggestPlaces(form) {
+  const list=form.querySelector('datalist');
+  placeIndex ||= fetch('/bus-places.txt').then(r=>r.ok?r.text():'')
+    .then(text=>text.trim().split('\n').filter(Boolean)).catch(()=>[]);
+  for (const input of [form.elements.origin,form.elements.destination]) {
+    const update=async()=>{
+      const index=await placeIndex;
+      if (!form.isConnected || input!==document.activeElement) return;
+      const prefix=cityKey(input.value);
+      const suggestions=new Set(cities.filter(c=>cityKey(c).startsWith(prefix)));
+      if (prefix) for (const name of index) {
+        if (name.toLowerCase().startsWith(prefix)) suggestions.add(name);
+        if (suggestions.size>=40) break;
+      }
+      list.replaceChildren(...Array.from(suggestions,c=>new Option('',c)));
+    };
+    input.addEventListener('focus',update);
+    input.addEventListener('input',update);
+  }
+}
+
+const popular = [['Bengaluru','Chennai'],['Mumbai','Pune'],['Delhi','Jaipur Rajasthan'],['Hyderabad','Bengaluru']];
 const money = n => '₹' + Number(n).toLocaleString('en-IN',{maximumFractionDigits:2});
 const dayLabel = d => new Date(d+'T12:00:00+05:30').toLocaleDateString('en-IN',{day:'numeric',month:'short',weekday:'short',timeZone:'Asia/Kolkata'});
 const time = stamp => stamp.slice(11);
@@ -65,20 +87,21 @@ export function renderBuses(root, params) {
       ${search?'':'<p>Compare bus fares, stops and travel times across booking sites.</p>'}</div>
       <img src="/images/buses/coach.webp" alt=""></header>
     <form class="bt-route">
-      <label>From<input name="origin" list="bt-cities" required maxlength="42" value="${esc(from)}"></label>
+      <label>From<input name="origin" list="bt-cities" required maxlength="80" value="${esc(from)}"></label>
       <button type="button" aria-label="Swap cities" class="bt-swap">⇄</button>
-      <label>To<input name="destination" list="bt-cities" required maxlength="42" value="${esc(to)}"></label>
-      <label>Travel date<input name="date" type="date" required min="${travelDay()}" max="${travelDay(90)}" value="${esc(date)}"></label>
+      <label>To<input name="destination" list="bt-cities" required maxlength="80" value="${esc(to)}"></label>
+      <label>Travel date<input name="date" type="date" required min="${travelDay()}" value="${esc(date)}"></label>
       <button class="bt-go">Search buses</button>
       <datalist id="bt-cities">${[...new Set(cities)].map(c=>`<option value="${c}">`).join('')}</datalist>
     </form>
     <div class="bt-body"></div>
     <details><summary>About bus photos</summary><p>Booking sites may supply a photo for a departure. Operator fleet photos show another coach from the same company. Sample buses illustrate the type of vehicle. The bus assigned may vary. <a href="/images/buses/credits.txt" target="_blank" rel="noopener">Photo credits</a></p></details>
     ${calculator}
-    <details><summary>Which fares can I compare?</summary><p>We check route pages on ${sites.join(', ')} where available. A site may publish only some departures or just one day. We show only future departures for your chosen date in Indian time.</p></details>
-    <details><summary>How do I choose a seat or cancel a booking?</summary><p>Open the booking site, confirm the date, coach, boarding point and seat, then check the total and refund terms before paying. For changes, contact the site where you booked.</p></details>
+    <details><summary>Which fares can I compare?</summary><p>We check your travel date on Paytm and read published schedules on MakeMyTrip, AbhiBus and Cleartrip. redBus opens separately. Place suggestions do not guarantee service. A site may publish only some departures or just one day. We show only future departures for your chosen date in Indian time.</p></details>
+    <details><summary>How do I choose a seat or cancel a booking?</summary><p>Links open booking results or a route page. Choose the operator and departure time shown here, then confirm the date, coach, boarding point and seat, then check the total and refund terms before paying. For changes, contact the site where you booked.</p></details>
     </section>`;
   const form = root.querySelector('.bt-route');
+  suggestPlaces(form);
   const body = root.querySelector('.bt-body');
   bindCalculator(root.querySelector('.bt-calc'));
   const {origin, destination, date:day} = form.elements;
@@ -94,7 +117,7 @@ export function renderBuses(root, params) {
   form.oninput = () => destination.setCustomValidity('');
   form.onsubmit = e => {
     e.preventDefault();
-    if (![origin,destination].every(i=>/^[a-z]{2,25}( [a-z]{2,20})?$/.test(cityKey(i.value))) || cityKey(origin.value)===cityKey(destination.value)) {
+    if (![origin,destination].every(i=>validPlace(cityKey(i.value))) || cityKey(origin.value)===cityKey(destination.value)) {
       destination.setCustomValidity('Enter two different city names.'); form.reportValidity(); return;
     }
     go(origin.value,destination.value,day.value);
@@ -105,20 +128,23 @@ export function renderBuses(root, params) {
     body.querySelectorAll('button').forEach((btn,i)=>btn.onclick=()=>go(...popular[i],day.value || travelDay(1)));
     return;
   }
-  if (!form.checkValidity() || date<travelDay() || date>travelDay(90) || cityKey(from)===cityKey(to)) {
-    body.textContent='Choose two different cities and a date within the next 90 days.'; return;
+  if (!form.checkValidity() || !validTravelDate(date) || !validPlace(cityKey(from)) || !validPlace(cityKey(to)) || cityKey(from)===cityKey(to)) {
+    body.textContent='Choose two different cities and today or a later date.'; return;
   }
   body.innerHTML=`<div class="bt-dates">${[-1,0,1].map(offset=>{
     const d = new Date(Date.parse(date)+offset*86400000).toISOString().slice(0,10);
-    return `<button data-day="${d}" ${d<travelDay()||d>travelDay(90)?'disabled':''} aria-pressed="${!offset}">${dayLabel(d)}</button>`;
+    return `<button data-day="${d}" ${!validTravelDate(d)?'disabled':''} aria-pressed="${!offset}">${dayLabel(d)}</button>`;
   }).join('')}</div>
+  <div class="bt-choices"></div><div class="bt-available"></div>
   <div class="bt-tools"><select aria-label="Sort buses" name="sort"><option value="fare">Lowest fare</option><option value="start">Earliest departure</option><option value="minutes">Shortest trip</option><option value="end">Earliest arrival</option></select>
-    <select name="site" aria-label="Booking site"><option value="">All sites</option>${sites.map(site=>`<option>${site}</option>`).join('')}</select>
+    <select name="site" aria-label="Booking site"><option value="">All sites</option>${sites.filter(site=>site!=='redBus').map(site=>`<option>${site}</option>`).join('')}</select>
     <input name="stop" placeholder="Operator or stop" aria-label="Operator or stop">
     <select name="hour" aria-label="Departure time"><option value="">Any departure</option><option value="0">Before 6 am</option><option value="1">6 am – noon</option><option value="2">Noon – 6 pm</option><option value="3">After 6 pm</option></select></div>
   <div class="bt-chips">${['AC','Non-AC','Sleeper','Seater','Volvo','4★ & up','Live tracking','2+ sites'].map(label=>`<button aria-pressed="false">${label}</button>`).join('')}</div>
   <p role="status"></p><div class="bt-sites"></div><div class="bt-note"></div><div class="bt-list"></div><button class="bt-more" hidden>Show more buses</button>`;
   for (const btn of body.querySelectorAll('[data-day]')) btn.onclick=()=>go(from,to,btn.dataset.day);
+  const calendar=body.querySelector('.bt-available');
+  calendar.onclick=e=>{if(e.target.dataset.day) go(from,to,e.target.dataset.day);};
   const responses = new Map();
   const list=body.querySelector('.bt-list'), more=body.querySelector('.bt-more');
   list.addEventListener('error',recoverPhoto,true);
@@ -152,14 +178,39 @@ export function renderBuses(root, params) {
       calculator.scrollIntoView({block:'center'});
       calculator.querySelector('input').focus({preventScroll:true});
     };
-    const urlOf = site => responses.get(site).url;
+    const ambiguous=responses.get('Paytm');
+    if (ambiguous?.choices?.length) {
+      const choices=body.querySelector('.bt-choices');
+      choices.textContent='Choose a location for Paytm results ';
+      for (const place of ambiguous.choices.filter(validPlace)) {
+        const button=document.createElement('button');
+        button.textContent=cityName(place);
+        button.onclick=()=>ambiguous.place===cityKey(from)?go(place,to,date):go(from,place,date);
+        choices.append(button);
+      }
+    }
+    const days=new Map();
+    for (const item of responses.values()) {
+      for (const day of item.dates || []) {
+        if (!validTravelDate(day)) continue;
+        if (!days.has(day)) days.set(day,[]);
+        days.get(day).push(item.site);
+      }
+    }
+    calendar.innerHTML=days.size ? '<small>Dates with published fares · Select another date above to check it</small><div>'+
+      [...days.keys()].sort().map(d=>`<button data-day="${d}" aria-pressed="${d===date}">${dayLabel(d)} · ${days.get(d).join(', ')}</button>`).join('')+'</div>' : '';
+    const booking = offer => {
+      const data=responses.get(offer.site);
+      // Text fragments can highlight the operator in supporting browsers. The rider still chooses the departure.
+      const url=data.url+'#:~:text='+encodeURIComponent(offer.operator).replaceAll('-','%2D');
+      return link(url,(data.dated?'Find on ':'Open route on ')+offer.site+' · '+money(offer.fare)+' ↗');
+    };
     const links = sites.map(site=>{
       const data=responses.get(site);
       if (!data?.url) return data ? `<span>${site} unavailable</span>` : '';
-      return link(data.url,site+' · '+(data.rows.length || (data.unavailable?'Open site':'Check date')));
+      return link(data.url,site+' · '+(data.rows.length || (data.unavailable?'Open site':data.dated?'Search date':'Check date')));
     });
-    const route=[from,to].map(c=>encodeURIComponent(cityKey(c).replaceAll(' ','-'))).join('-to-');
-    body.querySelector('.bt-sites').innerHTML=links.join('')+link('https://www.redbus.in/bus-tickets/'+route,'redBus · Open route');
+    body.querySelector('.bt-sites').innerHTML=links.join('');
     more.hidden=rows.length<=limit;
     const open = new Set([...list.querySelectorAll('details[open]')].map(el=>el.dataset.key));
     list.innerHTML=rows.slice(0,limit).map((r,index)=>{
@@ -172,9 +223,10 @@ export function renderBuses(root, params) {
           <div class="bt-time"><strong>${time(r.start)}</strong><span>${Math.floor(r.minutes/60)}h ${r.minutes%60}m</span><strong>${time(r.end)}${r.start.slice(0,10)!==r.end.slice(0,10)?` <small>${dayLabel(r.end.slice(0,10))}</small>`:''}</strong></div>
           <div><strong>${money(r.fare)}</strong><p>${r.seats?r.seats+' seats left':esc(r.site)}</p></div>
         </div>
+        <div class="bt-book"><span>Match ${esc(r.operator)} · ${dayLabel(date)}, ${time(r.start)} IST</span>${booking(r.offers[0])}</div>
         <details data-key="${key}" ${open.has(key)?'open':''}><summary>${multiple?'Compare '+r.offers.length+' sites':'Stops & fare'} · ${r.offers.map(o=>o.site+' '+money(o.fare)).join(' · ')}</summary>
         <p>${multiple?'Operator, times and class match. Confirm the exact service and seat. ':''}Select ${dayLabel(date)} on the booking site.</p>
-        ${r.offers.map(o=>`<section><strong>${link(urlOf(o.site),o.site+' · '+money(o.fare))}</strong> · Checked ${new Date(responses.get(o.site).checked).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit'})} IST
+        ${r.offers.map(o=>`<section><strong>${booking(o)}</strong> · Checked ${new Date(responses.get(o.site).checked).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit'})} IST
           <p>${esc(o.coach)} · ${esc(o.amenities.join(' · ').replaceAll('_',' '))}</p>
           ${o.boarding.length?`<p><b>Boarding</b> ${esc(o.boarding.join(' · '))}</p>`:''}
           ${o.dropping.length?`<p><b>Drop-off</b> ${esc(o.dropping.join(' · '))}</p>`:''}</section>`).join('')}</details>
@@ -190,7 +242,7 @@ export function renderBuses(root, params) {
   draw();
   for (const site of sites) {
     const params=new URLSearchParams({from,to,date,site});
-    fetch('/api/buses?'+params,{signal:AbortSignal.timeout(15000)}).then(r=>r.ok?r.json():Promise.reject())
+    fetch('/api/buses?'+params,{signal:AbortSignal.timeout(18000)}).then(r=>r.ok?r.json():Promise.reject())
       .catch(()=>({site,rows:[]})).then(data=>{responses.set(site,data);draw();});
   }
 }

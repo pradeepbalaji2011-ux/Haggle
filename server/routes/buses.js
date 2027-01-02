@@ -1,15 +1,19 @@
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { readFileSync } from 'node:fs';
-import { cityKey, indiaTime, travelDay } from '../../public/js/bus.js';
+import { cityKey, cityName, indiaTime, validPlace, validTravelDate } from '../../public/js/bus.js';
 
+import { paytmSearch, abhiRoute } from '../bus-search.js';
 const routes = JSON.parse(readFileSync(new URL('../bus-routes.json', import.meta.url)));
 const router = express.Router();
 const sources = {
   Paytm: (a,b) => `https://tickets.paytm.com/bus/${a}-to-${b}-booking`,
   MakeMyTrip: (a,b) => `https://www.makemytrip.com/bus-tickets/${a}-${b}-bus-ticket-booking.html`,
   Cleartrip: (a,b) => `https://www.cleartrip.com/bus/${a}-to-${b}-bus-tickets`,
-  AbhiBus: (a,b) => {
+  redBus: (a,b) => `https://www.redbus.in/bus-tickets/${a}-to-${b}`,
+  AbhiBus: async (a,b) => {
+    const indexed=await abhiRoute(a,b);
+    if (indexed) return indexed;
     const id = routes[a+'-'+b];
     const cap = s => s[0].toUpperCase()+s.slice(1);
     return id ? `https://www.abhibus.com/buses/${id}/${cap(a)}-${cap(b)}` : null;
@@ -106,9 +110,13 @@ export function readBuses(site, html, from, to) {
     const heading = html.match(/<title[^>]*>([^<]+?) to (.+?) Bus\b/i);
     if (!heading || cityKey(heading[1]) !== from || cityKey(heading[2]) !== to) return [];
   }
+  return normalizeTrips(site,records(html,site),from,to,html);
+}
+
+function normalizeTrips(site,trips,from,to,html='') {
   const photos = site === 'AbhiBus' ? abhiPhotos(html) : null;
   const rows = new Map();
-  for (const x of records(html, site)) {
+  for (const x of trips) {
     if (!x) continue;
     const r = normalize(site,x,from,to);
     if (!r || !clean(r.operator) || !clean(r.coach) || !(Number(r.fare)>0 && Number(r.fare)<100000)
@@ -125,19 +133,29 @@ export function readBuses(site, html, from, to) {
       ac:r.ac ?? (!/non[ -]?a\/?c/i.test(coach) && /a\/?c\b/i.test(coach)),
       sleeper:r.sleeper ?? /sleeper/i.test(coach), seater:r.seater ?? /seater/i.test(coach),
       boarding:labels(r.boarding), dropping:labels(r.dropping), amenities:labels(r.amenities) });
-    if (rows.size>=800) break;
   }
   return [...rows.values()];
 }
 
 const cache = new Map(), pending = new Map();
-async function listings(site,url,from,to) {
+async function listings(site,url,from,to,date) {
+  const routeUrl=url;
+  if (site==='Paytm') url+='?date='+date;
   const hit = cache.get(url);
   if (hit && Date.now()-hit.checked < (hit.rows.length ? 180000 : 30000)) return hit;
   if (pending.has(url)) return pending.get(url);
   if (pending.size>=12) throw Error('Busy');
   const work = (async () => {
-    const res = await fetch(url,{ signal:AbortSignal.timeout(12500),
+    if (site==='Paytm') {
+      try {
+        const trips=await paytmSearch(from,to,date,AbortSignal.timeout(12000));
+        return {checked:Date.now(), rows:normalizeTrips(site,trips,from,to)};
+      } catch (err) {
+        if (err.choices) return {checked:Date.now(),rows:[],place:err.place,choices:err.choices};
+        // The route page may still have independently dated offers.
+      }
+    }
+    const res = await fetch(routeUrl,{ signal:AbortSignal.timeout(site==='Paytm'?4000:12500),
       headers:{ Accept:'text/html', 'Accept-Language':'en-IN,en;q=0.9' },redirect:'error' });
     if (!res.ok || !res.headers.get('content-type')?.includes('text/html')) {
       await res.body?.cancel();
@@ -150,12 +168,22 @@ async function listings(site,url,from,to) {
       if (size>9*1024*1024) throw Error('Page too large');
       chunks.push(chunk);
     }
-    const rows=readBuses(site,Buffer.concat(chunks).toString(),from,to);
-    const result={checked:Date.now(),rows};
+    const html=Buffer.concat(chunks).toString();
+    if (site==='redBus') {
+      const query=html.match(/let newUrl = "([^"]+)"/)?.[1];
+      const target=new URL(query || '/',routeUrl);
+      const q=target.searchParams;
+      if (target.origin!==new URL(routeUrl).origin || target.pathname!==new URL(routeUrl).pathname ||
+          cityKey(q.get('fromCityName'))!==from || cityKey(q.get('toCityName'))!==to ||
+          !/^\d+$/.test(q.get('fromCityId')) || !/^\d+$/.test(q.get('toCityId'))) throw Error('Route unavailable');
+      return {checked:Date.now(),rows:[],target:target.href};
+    }
+    return {checked:Date.now(),rows:readBuses(site,html,from,to)};
+  })().then(result=>{
     if (cache.size>=48) cache.delete(cache.keys().next().value);
     cache.set(url,result);
     return result;
-  })().finally(()=>pending.delete(url));
+  }).finally(()=>pending.delete(url));
   pending.set(url,work);
   return work;
 }
@@ -163,19 +191,24 @@ async function listings(site,url,from,to) {
 router.get('/',rateLimit({windowMs:60000,max:64}),async (req,res)=>{
   const from=cityKey(req.query.from), to=cityKey(req.query.to);
   const {date,site}=req.query;
-  const validCity=s=>/^[a-z]{2,25}( [a-z]{2,20})?$/.test(s);
-  if (!validCity(from) || !validCity(to) || from===to || typeof site!=='string' || !Object.hasOwn(sources,site)
-      || typeof date!=='string' || !/^\d{4}-\d\d-\d\d$/.test(date) || date<travelDay() || date>travelDay(90)
-      || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10)!==date)
+  if (!validPlace(from) || !validPlace(to) || from===to || typeof site!=='string' || !Object.hasOwn(sources,site)
+      || !validTravelDate(date))
     return res.status(400).json({error:'Check your route and travel date.'});
-  const url=sources[site](from.replaceAll(' ','-'),to.replaceAll(' ','-'));
+  const routeUrl=await sources[site](from.replaceAll(' ','-'),to.replaceAll(' ','-'));
   res.set('Cache-Control','no-store');
-  if (!url) return res.json({site,url:null,rows:[]});
+  if (!routeUrl) return res.json({site,url:'https://www.abhibus.com/',unavailable:true,rows:[]});
+  let url=site==='Paytm' ? 'https://tickets.paytm.com/bus/search/'+[cityName(from),cityName(to)].map(encodeURIComponent).join('/')+'/'+date+'/1' : routeUrl;
   try {
-    const {rows,checked}=await listings(site,url,from,to);
+    const {rows,checked,target,place,choices}=await listings(site,routeUrl,from,to,date);
+    if (target) {
+      const search=new URL(target);
+      const formatted=new Date(date).toUTCString().slice(5,16).replaceAll(' ','-');
+      for (const k of ['doj','onward']) search.searchParams.set(k,formatted);
+      url=search.href;
+    }
     const now=indiaTime(Date.now());
     const future=rows.filter(r=>r.start>now);
-    res.json({site,url,checked,dates:[...new Set(future.map(r=>r.start.slice(0,10)))],
+    res.json({site,url,checked,place,choices,dated:site==='Paytm'||!!target,dates:[...new Set(future.map(r=>r.start.slice(0,10)))],
       rows:future.filter(r=>r.start.startsWith(date))});
   } catch { res.json({site,url,unavailable:true,rows:[]}); }
 });

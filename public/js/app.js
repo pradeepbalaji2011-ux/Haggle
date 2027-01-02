@@ -314,7 +314,7 @@ export async function router() {
     updateSeoMeta({ title: 'Compare Bus Ticket Prices in India | Haggle', path: '/buses',
       description: 'Compare bus fares by date, operator, departure time, coach and booking website.' });
     const href = location.href;
-    const { renderBuses } = await import('./pages/buses.js?v=4');
+    const { renderBuses } = await import('./pages/buses.js?v=5');
     if (href === location.href) renderBuses(appRoot, new URLSearchParams(cleanHash.split('?')[1] || location.search));
     return;
   }

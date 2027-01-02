@@ -1,5 +1,5 @@
 export const cityName = s => s === 'bangalore' ? 'Bengaluru' : s.replace(/(^| )\w/g, c => c.toUpperCase());
-export const cityKey = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/^bengaluru$/, 'bangalore').replace(/^new delhi$/, 'delhi');
+export const cityKey = s => String(s || '').trim().toLowerCase().replace(/[.()'-]/g, ' ').trim().replace(/\s+/g, ' ').replace(/^bengaluru$/, 'bangalore').replace(/^new delhi$/, 'delhi');
 export const indiaTime = t => new Date(t + 19800000).toISOString().slice(0, 16);
 export const travelDay = (offset = 0) => indiaTime(Date.now() + offset * 86400000).slice(0, 10);
 
@@ -21,3 +21,7 @@ export function groupDepartures(rows) {
     return [{ ...offers[0], offers }];
   });
 }
+
+export const validPlace = s => s.length <= 80 && /[a-z]/.test(s) && /^[a-z0-9]+(?: [a-z0-9]+)*$/.test(s) && s.length >= 2;
+export const validTravelDate = d => typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d)
+  && d >= travelDay() && Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10) === d;

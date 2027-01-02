@@ -104,3 +104,9 @@
   .bt-trip div:last-child p{display:inline;margin-left:6px}
   .bt-trip .bt-photo{grid-row:1/3}
 }
+.bt-available>div{display:flex;gap:8px;overflow:auto;margin:6px 0 14px}
+.bt-available button{font-size:13px;flex-shrink:0;padding:8px 12px}
+.bt-book{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:12px 0;font-size:13px;color:var(--text-secondary)}
+.bt-book a{display:block;background:#096043;color:white;padding:13px 16px;text-align:center;border-radius:12px;text-decoration:none}
+.bt-book a:hover{background:#084b37}
+@media(max-width:600px){.bt-book a{width:100%;box-sizing:border-box}}
