@@ -13,7 +13,9 @@ permissions:
 concurrency: public-bus-schedules-${{ inputs.batch && github.run_id || github.event_name }}
 jobs:
   refresh:
-    runs-on: ubuntu-latest
+    # Enable scheduling only when a runner with provider access has been configured.
+    if: github.event_name == 'workflow_dispatch' || vars.BUS_SCHEDULE_RUNNER != ''
+    runs-on: ${{ inputs.batch && 'ubuntu-latest' || vars.BUS_SCHEDULE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
