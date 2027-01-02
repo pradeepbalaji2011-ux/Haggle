@@ -8,7 +8,11 @@
     "dev": "node server/index.js",
     "build": "node --check server/index.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
-    "test:db": "node server/test-db.js"
+    "test:db": "node server/test-db.js",
+    "grocery:login": "node tools/grocery-bot.mjs login",
+    "grocery:preview": "node tools/grocery-bot.mjs preview",
+    "grocery:once": "node tools/grocery-bot.mjs once",
+    "grocery:bot": "node tools/grocery-bot.mjs daily"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

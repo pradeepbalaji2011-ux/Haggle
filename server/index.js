@@ -1,3 +1,4 @@
+import { saveMonitor } from './grocery-monitor.js';
 import 'dotenv/config';
 import busRouter, { startBusMonitor } from './routes/buses.js';
 import { checkpoint } from './bus-monitor.js';
@@ -14,7 +15,7 @@ import chatRouter from './routes/chat.js';
 import ttsRouter from './routes/tts.js';
 import imagesRouter, { getImageProxyMode } from './routes/images.js';
 import contactRouter from './routes/contact.js';
-import groceryRouter, { groceryDirectory } from './routes/grocery.js';
+import groceryRouter, { groceryDirectory, startGroceryMonitor } from './routes/grocery.js';
 import { getFeaturedProducts, getCrossStoreDealsPayload } from './featured.js';
 import { getScrapersHealth } from './providers/html-scraper.js';
 import { getHybridProviderStatus, searchPlatformProducts, hasSerpApiKey, hasSerperApiKey, SERP_FIRST_PLATFORMS } from './providers/hybrid.js';
@@ -612,7 +613,7 @@ async function startServer() {
     startTrendingUpdater();
     startPriceScheduler();
     startAutoRefreshScheduler();
-    await startBusMonitor();
+    await Promise.all([startBusMonitor(),startGroceryMonitor()]);
 
     const server = app.listen(port, '0.0.0.0', () => {
       console.log(`Haggle running at http://localhost:${port}`);
@@ -622,6 +623,7 @@ async function startServer() {
     const shutdown = () => {
       Promise.allSettled([
         checkpoint(true),
+        saveMonitor(true),
         flushUsersRemotePush(),
         flushCatalogNow().then(() => pushCatalogToRemoteNow()),
         flushPriceHistoryRemotePush()

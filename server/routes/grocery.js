@@ -24,7 +24,13 @@ import { hasZenRowsApiKey, getZenRowsStatus, fetchQuickCommerceViaZenRows } from
 import { getCachedGroceryMeta, enrichGroceryItemMeta, enrichGroceryItemsBatch, fetchLiveQuickCommercePrices, getQuickCommerceStatus } from '../providers/grocery-scraper.js';
 
 import { cityPresets, coverageFor, neighbourhoods, parsePin } from '../grocery-location.js';
-import { cityRows, refreshCity } from '../providers/city-grocery.js';
+import { cityRows, refreshCity, installCityPage } from '../providers/city-grocery.js';
+
+import { startGroceryEngine, runGroceryCycle, groceryStatus, saveMonitor } from '../grocery-monitor.js';
+import { verifyIngestToken } from '../ingest-token.js';
+import { pinListing, publicListing } from '../grocery-validation.js';
+import { timingSafeEqual } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 
 const router = express.Router();
 const photos = JSON.parse(fs.readFileSync(new URL('../grocery-photos.json', import.meta.url)));
@@ -583,6 +589,67 @@ function getGroceryProviderFlags() {
 }
 
 // GET /api/grocery/meta
+export function startGroceryMonitor() {
+  ensureLoaded();
+  return startGroceryEngine({
+    snapshot:()=>_groceryItems.filter(r=>r.source==='grocery-bot' && Date.now()-Date.parse(r.updatedAt)<MAX_AGE),
+    restore:rows=>{if(Array.isArray(rows)) mergeBotPrices(rows.filter(r=>r.source==='grocery-bot' && isValidGroceryOffer(r)
+      && Date.now()-Date.parse(r.updatedAt)<MAX_AGE));}
+  });
+}
+function mergeBotPrices(rows) {
+  if(!rows.length)return;
+  ensureLoaded();
+  const unique=new Map();
+  for(const row of [..._groceryItems.filter(r=>r.source==='grocery-bot'),...rows]){
+    const key=JSON.stringify([row.pincode,row.storeId,row.buyUrl,row.unit]);
+    if(!unique.has(key)||Date.parse(row.updatedAt)>Date.parse(unique.get(key).updatedAt))unique.set(key,row);
+  }
+  _groceryItems=[..._groceryItems.filter(r=>r.source!=='grocery-bot'),...unique.values()]
+    .sort((a,b)=>Date.parse(a.updatedAt)-Date.parse(b.updatedAt)).slice(-20000);
+  saveGroceryCatalog();
+}
+const owner=(req,res,next)=>{
+  const auth=verifyIngestToken(req);
+  if(!auth.ok)return res.status(auth.status).json({error:auth.error});
+  next();
+};
+router.get('/monitor/catalog',(_req,res)=>res.json(groceryDirectory().map(item=>item.itemName)));
+router.get('/monitor',(_req,res)=>res.set('Cache-Control','no-store').json(groceryStatus()));
+router.post('/monitor/run',groceryLimiter,owner,async(_req,res)=>{
+  await runGroceryCycle();
+  res.json(groceryStatus());
+});
+router.post('/monitor/pages',groceryLimiter,owner,express.raw({type:'application/octet-stream',limit:'1mb'}),async(req,res)=>{
+  let accepted=0;
+  try{
+    const input=JSON.parse(gunzipSync(req.body,{maxOutputLength:8000000}));
+    for(const page of input){
+      const rows=page.rows.map(row=>{
+        const offer=publicListing(page.storeId,row);
+        if(!offer)return;
+        if(GROCERY_CATEGORIES.some(c=>c.slug===row.category))offer.category=row.category;
+        return offer;
+      }).filter(Boolean);
+      if(installCityPage({...page,rows}))accepted+=rows.length;
+    }
+  }catch{return res.status(400).json({error:'Invalid public page batch'});}
+  if(accepted)await saveMonitor(true);
+  res.json({accepted});
+});
+router.post('/monitor/prices',groceryLimiter,async(req,res)=>{
+  const expected=Buffer.from(process.env.GROCERY_BOT_TOKEN || '');
+  const supplied=Buffer.from(req.get('Authorization')?.match(/^Bearer (.+)$/i)?.[1]||'');
+  if(!(expected.length>=32 && supplied.length===expected.length && timingSafeEqual(expected,supplied))
+    && !verifyIngestToken(req).ok)return res.status(401).json({error:'Collector authorization required'});
+  const rows=(Array.isArray(req.body?.items)?req.body.items:[]).slice(0,200)
+    .map(r=>pinListing(r)).filter(Boolean);
+  if(!rows.length)return res.status(400).json({error:'No fresh, verified PIN prices'});
+  mergeBotPrices(rows);
+  await saveMonitor(true);
+  res.json({accepted:rows.length});
+});
+
 router.get('/meta', (_req, res) => {
   res.json({
     ok: true,
@@ -608,7 +675,10 @@ router.get('/status', (req, res) => {
     const area = coverage(pin);
     const offers = recentOffers(pin, true).filter(row => !blocked(area, row.storeId));
     const references = referencesFor(area);
+    const newest=(rows,id)=>rows.filter(r=>r.storeId===id).map(r=>r.updatedAt).sort().at(-1)||null;
     const stores = area.stores.map(store => ({
+      latestLocal:newest(offers.filter(o=>!o.approximate),store.id),
+      latestReference:newest(references,store.id),
       ...store,
       pinObservations: offers.filter(o => o.storeId === store.id && !o.approximate).length,
       nearbyObservations: offers.filter(o => o.storeId === store.id && o.approximate).length,

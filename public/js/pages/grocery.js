@@ -209,6 +209,10 @@ export async function renderGroceryPage(container, queryParams = {}) {
           </div>
         </div>
         ${locationControl()}
+        <details class="groc-refresh" style="font-size:13px;margin:8px 0 16px">
+          <summary style="cursor:pointer">Price checks for ${escapeHtml(pincode)}</summary>
+          <div aria-live="polite"></div>
+        </details>
 
         <p class="groc-eyebrow">Quick-Commerce Price Comparison</p>
         <h1 class="groc-title">Compare grocery prices</h1>
@@ -251,6 +255,28 @@ export async function renderGroceryPage(container, queryParams = {}) {
   `;
 
   const areaReady = bindLocation(container, () => renderGroceryPage(container, queryParams));
+
+  const refresh=container.querySelector('.groc-refresh');
+  refresh.ontoggle=async()=>{
+    if(!refresh.open)return;
+    const content=refresh.querySelector('div');
+    content.textContent='Checking the latest observations…';
+    try {
+      const response=await fetch('/api/grocery/status?pincode='+encodeURIComponent(pincode),{cache:'no-store',signal:AbortSignal.timeout(6000)});
+      if(!response.ok)throw Error();
+      const status=await response.json();
+      const stamp=iso=>new Date(iso).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'short',timeStyle:'short'})+' IST';
+      content.replaceChildren(...status.stores.map(s=>{
+        const line=document.createElement('p');
+        line.textContent=s.name+' · '+(s.latestLocal?'PIN price checked '+stamp(s.latestLocal):
+          s.latestReference?status.city+' reference checked '+stamp(s.latestReference):'No verified price in the last 24 hours');
+        return line;
+      }));
+      const note=document.createElement('small');
+      note.textContent='Latest check per store. Individual products may differ. City prices are excluded from local savings.';
+      content.append(note);
+    }catch{content.textContent='Price check history is temporarily unavailable.';}
+  };
 
   // Search submit
   container.querySelector('#grocSearchForm')?.addEventListener('submit', (e) => {

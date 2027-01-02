@@ -1,0 +1,48 @@
+name: Daily grocery prices
+on:
+  schedule:
+    - cron: '30 0 * * *'
+  workflow_dispatch:
+    inputs:
+      batch:
+        description: Optional compressed public pages only
+        type: string
+        required: false
+permissions:
+  contents: read
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Trigger authorized city and catalogue refresh
+        env:
+          BASE: ${{ secrets.HAGGLE_SERVER_URL }}
+          TOKEN: ${{ secrets.CATALOG_INGEST_TOKEN }}
+          PAGES: ${{ inputs.batch }}
+        run: |
+          set -eo pipefail
+          if [ -n "$PAGES" ]; then
+            printf '%s' "$PAGES" | base64 --decode | curl --fail --silent --show-error --max-time 90 --proto '=https' \
+              -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/octet-stream' --data-binary @- \
+              "${BASE%/}/api/grocery/monitor/pages"
+          else
+            curl --fail --silent --show-error --max-time 120 --proto '=https' \
+              -X POST -H "Authorization: Bearer $TOKEN" "${BASE%/}/api/grocery/monitor/run"
+          fi
+  city-pages:
+    if: github.event_name == 'schedule' || inputs.batch == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check public city listings for all three stores
+        run: node tools/refresh-groceries.mjs
+        env:
+          HAGGLE_SERVER_URL: ${{ secrets.HAGGLE_SERVER_URL }}
+          CATALOG_INGEST_TOKEN: ${{ secrets.CATALOG_INGEST_TOKEN }}

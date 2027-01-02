@@ -134,14 +134,26 @@ async function refresh(storeId, city, section) {
   pages.set(key, { ...page, source, storeId, city, section, checked: Date.now() });
   const work = (async () => {
     try {
-      const res = await fetch(source, { signal: AbortSignal.timeout(5000), redirect: 'error' });
+      const res = await fetch(source, { signal: AbortSignal.timeout(12000), redirect: 'error' });
       if ([202, 403, 429].includes(res.status)) pauseUntil.set(storeId, Date.now() + hour);
-      if (res.status !== 200 || !res.headers.get('content-type')?.includes('text/html')) {
+      const mime=res.headers.get('content-type');
+      if (res.status !== 200 || (mime && !mime.toLowerCase().includes('text/html'))) {
         await res.body?.cancel();
         return;
       }
       const updatedAt = new Date().toISOString();
-      const rows = readers[storeId](await res.text(), city, updatedAt);
+      // Some genuine public Blinkit responses omit Content-Type. Still require
+      // HTML and all product, inventory, city and currency checks in the reader.
+      let size=0;
+      const chunks=[];
+      for await (const chunk of res.body){
+        size+=chunk.length;
+        if(size>8*1024*1024)return;
+        chunks.push(chunk);
+      }
+      const html=Buffer.concat(chunks).toString();
+      if(!mime && !/<html[\s>]/i.test(html.slice(0,2048)))return;
+      const rows = readers[storeId](html, city, updatedAt);
       if (rows.length) pages.set(key, { storeId, city, section, rows, source, updatedAt, checked: Date.now() });
     } catch { /* Retain only unexpired references. */ }
   })().finally(() => pending.delete(key));
@@ -184,4 +196,43 @@ export async function refreshCity(city, category, query, stores) {
     for (const section of due.slice(0, 2)) jobs.push(refresh(id, city, section));
   }
   await Promise.all(jobs);
+}
+
+// Build only from verified page templates. A URL is never evidence of a PIN.
+export const cityTargets = Object.values(seed).filter(p=>p.storeId).map(({storeId,section,city})=>({storeId,section,city}));
+for(const city of new Set(cityTargets.filter(t=>t.storeId==='zepto').map(t=>t.city))) {
+  for(const section of Object.values(sections).flat()) {
+    if(!pages.has(['zepto',city,section].join('/')))cityTargets.push({storeId:'zepto',city,section});
+  }
+}
+
+export function citySource({storeId,city,section}) {
+  const key=[storeId,city,section].join('/');
+  return pages.get(key)?.source || (storeId==='zepto' && pages.get('zepto/Bengaluru/'+section)?.source
+    .replace('delivery-in-bengaluru/', 'delivery-in-'+city.toLowerCase()+'/'));
+}
+
+export function citySnapshot() {
+  return [...pages.values()].filter(p=>p.rows?.length && Date.now()-Date.parse(p.updatedAt)<24*hour);
+}
+
+export function installCityPage(page) {
+  const {storeId,city,section,updatedAt,rows}=page;
+  if(!cityTargets.some(t=>t.storeId===storeId && t.city===city && t.section===section))return false;
+  const key=[storeId,city,section].join('/');
+  const stamp=Date.parse(updatedAt);
+  if(!Number.isFinite(stamp)||stamp>Date.now()||Date.now()-stamp>=24*hour||
+    stamp<=Date.parse(pages.get(key)?.updatedAt)||!Array.isArray(rows)||!rows.length)return false;
+  const source=citySource(page);
+  pages.set(key,{storeId,city,section,rows,source,updatedAt,checked:stamp});
+  return true;
+}
+
+export async function checkCityTarget(target) {
+  const {storeId,city,section}=target;
+  const key=[storeId,city,section].join('/');
+  if(Date.now()<pauseUntil.get(storeId) || pending.size>=6)return {paused:true};
+  await refresh(storeId,city,section);
+  const page=pages.get(key);
+  return {page:page?.rows?.length && Date.now()-Date.parse(page.updatedAt)<hour?page:null};
 }

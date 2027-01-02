@@ -20,3 +20,4 @@ server/data/
 data/grocery-catalog.json*
 data/grocery-coverage.json*
 data/bus-monitor.json.gz*
+data/grocery-monitor.gz*

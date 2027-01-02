@@ -336,7 +336,7 @@ export async function router() {
       description: 'Compare everyday grocery essentials across Zepto, Blinkit, and Swiggy Instamart side by side on Haggle.',
       path: '/grocery'
     });
-    const { renderGroceryPage } = await import('./pages/grocery.js?v=9');
+    const { renderGroceryPage } = await import('./pages/grocery.js?v=10');
     await renderGroceryPage(appRoot, groceryParams);
     return;
   }
