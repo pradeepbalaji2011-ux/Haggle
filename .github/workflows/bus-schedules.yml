@@ -3,9 +3,14 @@ on:
   schedule:
     - cron: '17,47 * * * *'
   workflow_dispatch:
+    inputs:
+      batch:
+        description: Optional compressed public schedule batch from tools/refresh-buses.mjs
+        type: string
+        required: false
 permissions:
   contents: read
-concurrency: public-bus-schedules
+concurrency: public-bus-schedules-${{ inputs.batch && github.run_id || github.event_name }}
 jobs:
   refresh:
     runs-on: ubuntu-latest
@@ -20,5 +25,6 @@ jobs:
       - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
       - run: node tools/refresh-buses.mjs
         env:
+          SCHEDULE_BATCH: ${{ inputs.batch }}
           HAGGLE_SERVER_URL: ${{ secrets.HAGGLE_SERVER_URL }}
           CATALOG_INGEST_TOKEN: ${{ secrets.CATALOG_INGEST_TOKEN }}
