@@ -27,6 +27,11 @@ import { cityPresets, coverageFor, neighbourhoods, parsePin } from '../grocery-l
 import { cityRows, refreshCity } from '../providers/city-grocery.js';
 
 const router = express.Router();
+const photos = JSON.parse(fs.readFileSync(new URL('../grocery-photos.json', import.meta.url)));
+const photoMap = new Map(Object.entries(photos).map(([name, key]) => [name.toLowerCase(), '/images/grocery/' + key + '.webp']));
+function groceryPhoto(name) {
+  return photoMap.get(name?.trim().toLowerCase()) || getCachedGroceryMeta(name)?.image || null;
+}
 const DATA_DIR = resolveDataDir(process.env.DATA_DIR);
 const GROCERY_STORE_FILE = path.join(DATA_DIR, 'grocery-catalog.json');
 
@@ -159,7 +164,7 @@ function groceryId(item) {
 export function groceryDirectory() {
   return GROCERY_CATEGORIES.flatMap(category => category.items.map(item => ({
     id: groceryId(item), grocery: true, itemName: item.name, name: item.name + ' ' + item.unit,
-    categoryLabel: category.name, unit: item.unit, image: getCachedGroceryMeta(item.name)?.image,
+    categoryLabel: category.name, unit: item.unit, image: groceryPhoto(item.name),
     store: 'Zepto, Blinkit and Swiggy Instamart', specs: { 'Pack size': item.unit }
   })));
 }
@@ -588,7 +593,7 @@ router.get('/meta', (_req, res) => {
       tint,
       color,
       icon,
-      image: `/images/grocery-cats/${slug}.jpg`,
+      image: `/images/small/${slug}.webp`,
       itemCount: items.length
     }))
   });
@@ -712,7 +717,7 @@ async function refreshPrices(query, pincode, item, poll, category, localOnly, se
   if (!job) return false;
   let timer;
   try {
-    await Promise.race([job, new Promise(resolve => { timer = setTimeout(resolve, poll ? 5000 : 1500); })]);
+    await Promise.race([job, new Promise(resolve => { timer = setTimeout(resolve, poll ? 5000 : 65); })]);
   } finally {
     clearTimeout(timer);
   }
@@ -720,8 +725,10 @@ async function refreshPrices(query, pincode, item, poll, category, localOnly, se
 }
 
 function applyCachedImages(items) {
-  for (const item of items) item.image ||= getCachedGroceryMeta(item.name)?.image || null;
-  void enrichGroceryItemsBatch(items, { concurrency: 2, timeBudgetMs: 3000 }).catch(() => {});
+  for (const item of items) {
+    item.image = photoMap.get(item.name?.trim().toLowerCase()) || item.image || groceryPhoto(item.name);
+  }
+  void enrichGroceryItemsBatch(items.filter(item => !item.image), { concurrency: 2, timeBudgetMs: 3000 }).catch(() => {});
 }
 
 // GET /api/grocery/search
@@ -964,7 +971,7 @@ router.get('/item/:id', groceryLimiter, async (req, res) => {
     query: searchQuery,
     pincode,
     category: matchedCat ? { slug: matchedCat.slug, name: matchedCat.name } : null,
-    image: meta?.image || observedOffers.find(o => o.image)?.image || null,
+    image: photoMap.get(name.trim().toLowerCase()) || observedOffers.find(o => o.image)?.image || groceryPhoto(name),
     brand: meta?.brand || null,
     description: meta?.description || null,
     highlights: Array.isArray(meta?.highlights) ? meta.highlights : [],

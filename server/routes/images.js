@@ -26,6 +26,7 @@
  */
 
 import express from 'express';
+import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import net from 'node:net';
@@ -70,6 +71,9 @@ const DIRECT_REDIRECT_CDN_SUFFIXES = [
   'sdlcdn.com',
   'vijaysales.com',
   'bigbasket.com',
+  'cdn.grofers.com',
+  'cdn.zeptonow.com',
+  'media-assets.swiggy.com',
   'bbassets.com',
   'vivo.com',
   'vivoglobal.com',
@@ -512,7 +516,16 @@ const PLACEHOLDER_SVG = Buffer.from(
 
 // ─── Routes ────────────────────────────────────────────────────────────────────
 
-router.get('/', imgRateLimiter, async (req, res) => {
+const photoDir = new URL('../../public/images/catalog/', import.meta.url);
+const bundled = new Set(existsSync(photoDir) ? readdirSync(photoDir) : []);
+router.get('/', (req, res, next) => {
+  const url = req.query.u;
+  if (typeof url !== 'string' || url.length > 2048) return next();
+  const file = cacheKeyFor(url).slice(0, 24) + '.webp';
+  if (!bundled.has(file)) return next();
+  res.set('Cache-Control', SEND_MAX_AGE).set('X-Haggle-Img-Mode', 'bundled');
+  res.sendFile(file, { root: fileURLToPath(photoDir) });
+}, imgRateLimiter, async (req, res) => {
   const rawUrl = String(req.query.u || '').trim();
 
   if (!rawUrl || rawUrl.length > 2048) {
@@ -537,7 +550,7 @@ router.get('/', imgRateLimiter, async (req, res) => {
   try {
     const entry = await resolveImage(rawUrl);
     if (!entry || !ALLOWED_IMAGE_TYPES.has(entry.contentType)) {
-      return sendPlaceholder(res, 'fetch-failed', 200);
+      return res.status(502).set('Cache-Control', 'no-store').end();
     }
 
     res.setHeader('Content-Type', entry.contentType);
@@ -555,7 +568,7 @@ router.get('/', imgRateLimiter, async (req, res) => {
     return res.status(200).send(entry.buf);
   } catch (err) {
     console.error('[img-proxy] unexpected error:', err.message);
-    return sendPlaceholder(res, 'error', 200);
+    return res.status(502).set('Cache-Control', 'no-store').end();
   }
 });
 

@@ -1,0 +1,158 @@
+import express from 'express';
+import { rateLimit } from 'express-rate-limit';
+import { readFileSync } from 'node:fs';
+import { cityKey, indiaTime, travelDay } from '../../public/js/bus.js';
+
+const routes = JSON.parse(readFileSync(new URL('../bus-routes.json', import.meta.url)));
+const router = express.Router();
+const sources = {
+  Paytm: (a,b) => `https://tickets.paytm.com/bus/${a}-to-${b}-booking`,
+  MakeMyTrip: (a,b) => `https://www.makemytrip.com/bus-tickets/${a}-${b}-bus-ticket-booking.html`,
+  Cleartrip: (a,b) => `https://www.cleartrip.com/bus/${a}-to-${b}-bus-tickets`,
+  AbhiBus: (a,b) => {
+    const id = routes[a+'-'+b];
+    const cap = s => s[0].toUpperCase()+s.slice(1);
+    return id ? `https://www.abhibus.com/buses/${id}/${cap(a)}-${cap(b)}` : null;
+  }
+};
+const clean = s => typeof s === 'string' ? s.trim().slice(0,120) : '';
+const labels = list => Array.isArray(list) ? list.slice(0,16).map(v => clean(v?.name ?? v)).filter(Boolean) : [];
+const local = s => /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d/.test(s) ? Date.parse(s.slice(0,16).replace(' ','T') + ':00+05:30') : NaN;
+
+// Read only public data embedded in the booking page. Never execute its scripts.
+function* records(html, site) {
+  if (site === 'Paytm') {
+    const raw = html.split('window.App=')[1]?.split('</script>')[0];
+    if (!raw) return;
+    const seo = JSON.parse(raw.trim().replace(/;$/, '').replace(/:undefined(?=[,}])/g, ':null')).state?.BusHomeSEO;
+    yield* seo?.busesInformation?.body || [];
+    return;
+  }
+  for (const [, attr, script] of html.matchAll(/<script([^>]*)>(.*?)<\/script>/gis)) {
+    try {
+      let value;
+      if (site === 'AbhiBus') {
+        if (!attr.includes('application/ld+json') || !script.includes('BusTrip')) continue;
+        value = JSON.parse(script);
+      } else {
+        if (!script.startsWith('self.__next_f.push(') || !script.includes(site === 'Cleartrip' ? 'BUS_CARD' : 'departureTimeStamp')) continue;
+        const data = JSON.parse(script.slice(19,script.lastIndexOf(')')))[1];
+        value = JSON.parse(data.slice(data.indexOf(':')+1));
+      }
+      const stack = [value];
+      while (stack.length) {
+        const x = stack.pop();
+        if (!x || typeof x !== 'object') continue;
+        if (site === 'AbhiBus' && x['@type'] === 'BusTrip') yield x;
+        else if (site === 'Cleartrip' && x.type === 'BUS_CARD') yield x.data;
+        else if (site === 'MakeMyTrip' && x.type === 'BUS' && x.journeyInfo) yield x;
+        else for (const child of Object.values(x)) if (typeof child === 'object') stack.push(child);
+      }
+    } catch { /* Independent blocks may contain unrelated streaming markup. */ }
+  }
+}
+
+function normalize(site,x,from,to) {
+  if (site === 'Paytm') return {
+    id:x.uniqueTripId, operator:x.operatorName, coach:x.bus_type_name,
+    start:local(x.departure_datetime), end:local(x.arrival_datetime), fare:x.priceForAll,
+    ac:x.flags?.ac, sleeper:x.flags?.sl, seater:x.flags?.st, tracking:x.is_gps_available,
+    seats:x.available_seats, rating:x.display_rating?.avg, boarding:x.boarding_points, dropping:x.dropping_points,
+    amenities:x.bus_type_tags
+  };
+  if (site === 'AbhiBus') {
+    const a = x.departureBusStop, b = x.arrivalBusStop;
+    if (cityKey(a?.address?.addressLocality)!==from || cityKey(b?.address?.addressLocality)!==to || x.offers?.priceCurrency!=='INR') return;
+    return { id:x.name, operator:x.provider?.name, coach:x.busName, start:Date.parse(x.departureTime),
+      end:Date.parse(x.arrivalTime), fare:x.offers.price, boarding:[a], dropping:[b] };
+  }
+  if (site === 'Cleartrip') return {
+    id:x.solutionId, operator:x.operatorName, coach:x.displayBusType, start:local(x.deptTime), end:local(x.arrTime),
+    fare:x.fareTotal, ac:x.hasAc, sleeper:x.isSleeper, seater:x.isSeater, tracking:x.hasGps,
+    seats:x.availableSeats, rating:x.rating, boarding:x.pickups, dropping:x.dropOffs, amenities:x.amenities
+  };
+  const j = x.journeyInfo;
+  if (cityKey(j.sourceCityName)!==from || cityKey(j.destinationCityName)!==to) return;
+  return { id:x.tripKey, operator:x.operatorName, coach:x.attributes?.type,
+    start:j.departureTimeStamp*1000, end:j.arrivalTimeStamp*1000, fare:x.fareDetails?.minPrice,
+    seats:x.availability?.totalSeatsLeft, ac:x.attributes?.isAc, sleeper:x.attributes?.isSleeper,
+    seater:x.attributes?.isSeater, tracking:x.attributes?.hasLiveTracking, rating:x.extraInfo?.overallRating,
+    boarding:x.boardingPoints, dropping:x.dropPoints, amenities:x.extraInfo?.amenities };
+}
+
+export function readBuses(site, html, from, to) {
+  // Route pages sometimes return another route or a generic page with HTTP 200.
+  if (site === 'Paytm' || site === 'Cleartrip') {
+    const heading = html.match(/<title[^>]*>([^<]+?) to (.+?) Bus\b/i);
+    if (!heading || cityKey(heading[1]) !== from || cityKey(heading[2]) !== to) return [];
+  }
+  const rows = new Map();
+  for (const x of records(html, site)) {
+    if (!x) continue;
+    const r = normalize(site,x,from,to);
+    if (!r || !clean(r.operator) || !clean(r.coach) || !(Number(r.fare)>0 && Number(r.fare)<100000)
+        || !(r.start>0 && r.start<4e12 && r.end>r.start && r.end-r.start<=72*3600000)
+        || (r.seats != null && !(r.seats>0))) continue;
+    const coach = clean(r.coach);
+    const start = indiaTime(r.start), end = indiaTime(r.end);
+    const key = [r.id,r.operator,start,end,coach].join('|');
+    rows.set(key, { site, operator:clean(r.operator), coach, start, end, minutes:Math.round((r.end-r.start)/60000),
+      fare:Number(r.fare), rating:r.rating>0 && r.rating<=5 ? Number(r.rating) : null,
+      seats:r.seats>0 ? Number(r.seats) : null, tracking:r.tracking===true,
+      ac:r.ac ?? (!/non[ -]?a\/?c/i.test(coach) && /a\/?c\b/i.test(coach)),
+      sleeper:r.sleeper ?? /sleeper/i.test(coach), seater:r.seater ?? /seater/i.test(coach),
+      boarding:labels(r.boarding), dropping:labels(r.dropping), amenities:labels(r.amenities) });
+    if (rows.size>=800) break;
+  }
+  return [...rows.values()];
+}
+
+const cache = new Map(), pending = new Map();
+async function listings(site,url,from,to) {
+  const hit = cache.get(url);
+  if (hit && Date.now()-hit.checked < (hit.rows.length ? 180000 : 30000)) return hit;
+  if (pending.has(url)) return pending.get(url);
+  if (pending.size>=12) throw Error('Busy');
+  const work = (async () => {
+    const res = await fetch(url,{ signal:AbortSignal.timeout(7500),redirect:'error' });
+    if (!res.ok || !res.headers.get('content-type')?.includes('text/html')) {
+      await res.body?.cancel();
+      throw Error('Unavailable');
+    }
+    let size=0;
+    const chunks=[];
+    for await (const chunk of res.body) {
+      size+=chunk.length;
+      if (size>9*1024*1024) throw Error('Page too large');
+      chunks.push(chunk);
+    }
+    const rows=readBuses(site,Buffer.concat(chunks).toString(),from,to);
+    const result={checked:Date.now(),rows};
+    if (cache.size>=48) cache.delete(cache.keys().next().value);
+    cache.set(url,result);
+    return result;
+  })().finally(()=>pending.delete(url));
+  pending.set(url,work);
+  return work;
+}
+
+router.get('/',rateLimit({windowMs:60000,max:64}),async (req,res)=>{
+  const from=cityKey(req.query.from), to=cityKey(req.query.to);
+  const {date,site}=req.query;
+  const validCity=s=>/^[a-z]{2,25}( [a-z]{2,20})?$/.test(s);
+  if (!validCity(from) || !validCity(to) || from===to || typeof site!=='string' || !Object.hasOwn(sources,site)
+      || typeof date!=='string' || !/^\d{4}-\d\d-\d\d$/.test(date) || date<travelDay() || date>travelDay(90)
+      || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10)!==date)
+    return res.status(400).json({error:'Check your route and travel date.'});
+  const url=sources[site](from.replaceAll(' ','-'),to.replaceAll(' ','-'));
+  res.set('Cache-Control','no-store');
+  if (!url) return res.json({site,url:null,rows:[]});
+  try {
+    const {rows,checked}=await listings(site,url,from,to);
+    const now=indiaTime(Date.now());
+    const future=rows.filter(r=>r.start>now);
+    res.json({site,url,checked,dates:[...new Set(future.map(r=>r.start.slice(0,10)))],
+      rows:future.filter(r=>r.start.startsWith(date))});
+  } catch { res.json({site,url,unavailable:true,rows:[]}); }
+});
+export default router;

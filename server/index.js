@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import busRouter from './routes/buses.js';
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -137,6 +138,7 @@ app.use('/api/chat', chatRouter);
 app.use('/api/tts', ttsRouter);
 app.use('/api/contact', contactRouter);
 app.use('/api/grocery', groceryRouter);
+app.use('/api/buses', busRouter);
 
 // Fast image acceleration proxy (disk-cached, hotlink-protected sources bypassed)
 app.use('/api/img', imagesRouter);
@@ -250,7 +252,7 @@ app.get('/api/seo/product/:id', (req, res) => {
 
 // Safe public status endpoint for the Haggle Companion download & sync page (#/extension)
 app.get('/api/extension/status', (_req, res) => {
-  let version = '1.2.5';
+  let version = '1.2.6';
   let zipSizeBytes = 0;
   try {
     const manifestPath = path.join(__dirname, '../extension/manifest.json');

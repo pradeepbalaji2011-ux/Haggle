@@ -175,7 +175,8 @@ function scoreCandidate(title, brand, query) {
       matchedCount++;
     }
   }
-  if (matchedCount === 0) return 0;
+  // A lone flavour or product-type match can select an unrelated brand.
+  if (!hay.includes(qTokens[0]) || matchedCount < Math.ceil(qTokens.length * 0.6)) return 0;
   for (const bad of REJECT_WORDS) {
     if (hay.includes(bad) && !qLower.includes(bad)) score -= 5;
   }
@@ -400,6 +401,8 @@ export function getCachedGroceryMeta(name) {
   ensureLoaded();
   const key = normalizeCacheKey(name);
   const entry = _cache.get(key) || null;
+  if (entry?.image && ['flipkart_meta','openfoodfacts'].includes(entry.source)
+      && !scoreCandidate(entry.description, entry.brand, name)) return null;
   if (entry && entry.image) {
     entry.image = normalizeOffImageUrl(entry.image);
   }

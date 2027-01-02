@@ -17,6 +17,7 @@ const routes = [
   ['product', '/product/amz-B0H1BMBX9R', '.pdp-price-line'],
   ['store', '/platform/flipkart', '#platformSearchForm'],
   ['grocery', '/grocery', '.groc-cat-card'],
+  ['buses', '/buses', '.bt-route'],
   ['dairy', '/#/grocery?category=dairy-bread-eggs', '.groc-item-row'],
   ['milk', '/grocery/item/dir-amul-taaza-toned-milk', '.gpdp-price-box'],
   ['wishlist', '/wishlist', 'main h1'],

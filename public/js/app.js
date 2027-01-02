@@ -1,3 +1,5 @@
+import { scheduleCompanion } from './invite.js';
+scheduleCompanion();
 /**
  * public/js/app.js — Core Client Application & Hash Router
  *
@@ -14,7 +16,7 @@
 import { AuthState } from './auth.js';
 import { renderHomePage } from './pages/home.js?v=10';
 import { renderSearchPage } from './pages/search.js?v=7';
-import { renderProductPage, cancelProductRender } from './pages/product.js?v=10';
+import { renderProductPage, cancelProductRender } from './pages/product.js?v=11';
 import { renderProfilePage } from './pages/profile.js?v=3';
 import { attachPredictiveSearch } from './predictive-search.js?v=2';
 import { prefetchProductDetail } from './api.js';
@@ -89,6 +91,7 @@ export async function router() {
     const p = window.location.pathname.replace(/\/+$/, '');
     if (
       p === '/deals' ||
+      p === '/buses' ||
       p === '/grocery' ||
       p.startsWith('/grocery/item/') ||
       p === '/extension' ||
@@ -301,8 +304,18 @@ export async function router() {
       description: `Compare ${itemParams.name || 'grocery essentials'} across Zepto, Blinkit, and Swiggy Instamart on Haggle.`,
       path: `/grocery/item/${encodeURIComponent(itemId)}`
     });
-    const { renderGroceryProductPage } = await import('./pages/grocery-product.js?v=7');
+    const { renderGroceryProductPage } = await import('./pages/grocery-product.js?v=8');
     await renderGroceryProductPage(appRoot, itemId, itemParams);
+    return;
+  }
+
+  if (cleanHash === 'buses' || cleanHash.startsWith('buses?')) {
+    setHeaderSearch('');
+    updateSeoMeta({ title: 'Compare Bus Ticket Prices in India | Haggle', path: '/buses',
+      description: 'Compare bus fares by date, operator, departure time, coach and booking website.' });
+    const href = location.href;
+    const { renderBuses } = await import('./pages/buses.js');
+    if (href === location.href) renderBuses(appRoot, new URLSearchParams(cleanHash.split('?')[1] || location.search));
     return;
   }
 
@@ -323,7 +336,7 @@ export async function router() {
       description: 'Compare everyday grocery essentials across Zepto, Blinkit, and Swiggy Instamart side by side on Haggle.',
       path: '/grocery'
     });
-    const { renderGroceryPage } = await import('./pages/grocery.js?v=8');
+    const { renderGroceryPage } = await import('./pages/grocery.js?v=9');
     await renderGroceryPage(appRoot, groceryParams);
     return;
   }
@@ -373,7 +386,7 @@ function updateCategoryStrip() {
   }
   const compareBtn = document.getElementById('compareMenuBtn');
   if (compareBtn) {
-    compareBtn.classList.toggle('is-active', hash === 'deals' || hash === 'grocery' || hash.startsWith('grocery/'));
+    compareBtn.classList.toggle('is-active', hash === 'deals' || hash === 'buses' || hash === 'grocery' || hash.startsWith('grocery/'));
   }
 }
 

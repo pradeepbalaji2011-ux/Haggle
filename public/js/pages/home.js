@@ -11,7 +11,7 @@
 import { fetchFeaturedProducts, fetchCatalogStats } from '../api.js';
 import { escapeHtml } from '../product-card.js?v=2';
 import { formatPrice } from '../config.js';
-import { proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from '../img.js';
+import { photoCandidates, proxyImg, decodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from '../img.js';
 import { attachPredictiveSearch } from '../predictive-search.js?v=2';
 import { buildCardSeoMicrodata, updateListJsonLd } from '../seo-client.js';
 
@@ -65,7 +65,7 @@ const HERO_SLIDES = [
     badgeTop: 'TOP STORES',
     badgeBig: 'LIVE',
     badgeBot: 'REAL PRICES',
-    image: '/images/editorial/hero-lifestyle.jpg',
+    image: '/images/editorial/hero-lifestyle.webp',
     alt: 'Curated lifestyle essentials on warm linen background'
   },
   {
@@ -76,7 +76,7 @@ const HERO_SLIDES = [
     badgeTop: 'REAL',
     badgeBig: 'HISTORY',
     badgeBot: 'NO FAKE MRP',
-    image: '/images/editorial/promo-home.jpg',
+    image: '/images/editorial/promo-home.webp',
     alt: 'Minimalist cream armchair and olive vase on warm sand background'
   },
   {
@@ -85,9 +85,9 @@ const HERO_SLIDES = [
     ctaLabel: 'Get Extension',
     ctaHref: '#/extension',
     badgeTop: 'COMPANION',
-    badgeBig: 'v1.2.5',
+    badgeBig: 'v1.2.6',
     badgeBot: 'FREE TOOL',
-    image: '/images/editorial/promo-tech.jpg',
+    image: '/images/editorial/promo-tech.webp',
     alt: 'Modern matte smartwatch with forest green band'
   }
 ];
@@ -310,7 +310,7 @@ export async function renderHomePage(container) {
         <div class="hg-ed-container">
           <div class="hg-ed-promo-grid">
             <a href="#/deals" class="hg-ed-promo-card promo-sage">
-              <img src="/images/editorial/promo-fashion.jpg" alt="Forest green leather handbag on soft sage background" loading="lazy" class="hg-ed-promo-bg" />
+              <img src="/images/editorial/promo-fashion.webp" alt="Forest green leather handbag on soft sage background" loading="lazy" class="hg-ed-promo-bg" />
               <div class="hg-ed-promo-copy">
                 <span class="hg-ed-promo-kicker">Fresh Deals</span>
                 <h3 class="hg-ed-promo-title">Verified Savings<br>Right Now</h3>
@@ -319,7 +319,7 @@ export async function renderHomePage(container) {
             </a>
 
             <a href="#/alerts" class="hg-ed-promo-card promo-sand">
-              <img src="/images/editorial/promo-home.jpg" alt="Minimalist cream armchair on warm sand background" loading="lazy" class="hg-ed-promo-bg" />
+              <img src="/images/editorial/promo-home.webp" alt="Minimalist cream armchair on warm sand background" loading="lazy" class="hg-ed-promo-bg" />
               <div class="hg-ed-promo-copy">
                 <span class="hg-ed-promo-kicker">Price Tracking</span>
                 <h3 class="hg-ed-promo-title">Buy When the<br>Price Drops</h3>
@@ -328,7 +328,7 @@ export async function renderHomePage(container) {
             </a>
 
             <a href="#/extension" class="hg-ed-promo-card promo-mist">
-              <img src="/images/editorial/promo-tech.jpg" alt="Sleek modern smartwatch on sky mist background" loading="lazy" class="hg-ed-promo-bg" />
+              <img src="/images/editorial/promo-tech.webp" alt="Sleek modern smartwatch on sky mist background" loading="lazy" class="hg-ed-promo-bg" />
               <div class="hg-ed-promo-copy">
                 <span class="hg-ed-promo-kicker">Chrome Companion</span>
                 <h3 class="hg-ed-promo-title">Compare Right<br>on Store Pages</h3>
@@ -656,7 +656,7 @@ function renderDealsGrid(viewport) {
 
   const cardsHtml = slice.map(p => {
     const detailUrl = buildProductDetailUrl(p);
-    const safeImg = sanitizeImageUrl(p.image);
+    const [safeImg = '', ...alternates] = photoCandidates(p);
     const title = escapeHtml(decodeEntities(p.name || 'Product'));
     const store = escapeHtml(decodeEntities(p.store || 'Verified Store'));
     const currentPriceNum = Number(p.price ?? p.lowestPrice);
@@ -693,7 +693,7 @@ function renderDealsGrid(viewport) {
         <div class="hg-ed-prod-media">
           ${discountPct >= 2 ? `<span class="hg-ed-discount-pill">-${discountPct}%</span>` : ''}
           ${proxiedImg
-            ? `<img src="${escapeHtml(proxiedImg)}" alt="${escapeHtml(seo.altText)}" title="${escapeHtml(seo.altText)}" itemprop="image" loading="lazy" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
+            ? `<img src="${escapeHtml(proxiedImg)}" data-alternates="${escapeHtml(JSON.stringify(alternates))}" alt="${escapeHtml(seo.altText)}" title="${escapeHtml(seo.altText)}" itemprop="image" loading="lazy" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
             : PRODUCT_NO_IMG_HTML}
         </div>
         <div class="hg-ed-prod-body">

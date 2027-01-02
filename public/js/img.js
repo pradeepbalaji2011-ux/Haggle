@@ -137,3 +137,58 @@ export const PRODUCT_NO_IMG_HTML =
  * - referrerpolicy="no-referrer" as second layer of hotlink protection
  */
 export const IMG_PERF_ATTRS = 'decoding="async" referrerpolicy="no-referrer"';
+
+// Keep the full product gallery available on a card and during detail hydration.
+export function photoCandidates(product = {}) {
+  const sources = [product.image, product.thumbnail, product.thumbnails, product.images,
+    ...(Array.isArray(product.stores) ? product.stores.map(s => s?.image) : [])];
+  const valid = sources.flat().map(x => typeof x === 'string' ? decodeEntities(x.trim()) : '')
+    .map(x => x.replace(/^https:\/([\w.-]+\.sdlcdn\.com\/)/, 'https://$1'))
+    .filter(x => /^\/(?![/\\])/.test(x) || isValidProductImageUrl(x));
+  return [...new Set(valid)].slice(0, 8);
+}
+
+// Use another photograph before retrying a blocked CDN through our image cache.
+// Capture runs before inline placeholder handlers, including for cached errors.
+if (typeof document !== 'undefined') document.addEventListener('error', event => {
+  const img = event.target;
+  if (img.tagName !== 'IMG' || !img.src.startsWith(location.origin + PROXY_PATH)) return;
+  const url = new URL(img.src);
+  const gallery = img.closest('.pdp-left-col');
+  if (img.id === 'mainProductPhoto' && gallery) {
+    const buttons = [...gallery.querySelectorAll('.gallery-thumb-btn')];
+    const failed = buttons.find(b => b.dataset.src === url.searchParams.get('u'));
+    failed?.setAttribute('hidden', '');
+    const next = buttons.find(b => !b.hidden && b.dataset.src !== url.searchParams.get('u'));
+    if (next) {
+      event.stopImmediatePropagation();
+      buttons.forEach(b => b.classList.toggle('active', b === next));
+      img.src = proxyImg(next.dataset.src);
+      return;
+    }
+  }
+  if (img.classList.contains('thumb-img')) {
+    img.closest('button')?.setAttribute('hidden', '');
+    return;
+  }
+  if (img.dataset.alternates) {
+    const rest = JSON.parse(img.dataset.alternates);
+    if (rest.length) {
+      event.stopImmediatePropagation();
+      img.src = proxyImg(rest.shift());
+      img.dataset.alternates = JSON.stringify(rest);
+      return;
+    }
+  }
+  if (!url.searchParams.has('proxy')) {
+    event.stopImmediatePropagation();
+    url.searchParams.set('proxy', '1');
+    img.src = url.href;
+  }
+}, true);
+
+// Category illustrations are labelled and never emitted as product metadata.
+export function categoryIllustration(slug, className) {
+  if (!/^[a-z-]+$/.test(slug || '')) return '';
+  return `<span class="category-illustration"><img class="${className}" alt="" loading="lazy" src="/images/small/${slug}.webp"><small>Category</small></span>`;
+}

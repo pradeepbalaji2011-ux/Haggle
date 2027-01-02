@@ -13,7 +13,7 @@ import { buildCardSeoMicrodata } from '../seo-client.js';
 import { refreshGroceryResults, fetchGroceryMeta, searchGrocery } from '../api.js?v=grocery2';
 import { escapeHtml } from '../product-card.js?v=2';
 import { formatPrice } from '../config.js';
-import { proxyImg, isValidProductImageUrl, IMG_FALLBACK } from '../img.js';
+import { categoryIllustration, proxyImg, isValidProductImageUrl, IMG_FALLBACK } from '../img.js';
 
 import { bindLocation, locationControl, readPincode, showArea } from '../grocery-location.js';
 const LIST_STORAGE_KEY = 'haggle_grocery_list';
@@ -108,7 +108,7 @@ function buildGroceryItemHref(item) {
 }
 
 function renderGroceryRow(item, activeStores, listIds, idx = 0) {
-  const safeImg = (typeof item.image === 'string' && isValidProductImageUrl(item.image)) ? proxyImg(item.image) : '';
+  const safeImg = (typeof item.image === 'string' && (item.image.startsWith('/images/grocery/') || isValidProductImageUrl(item.image))) ? proxyImg(item.image) : '';
   const detailHref = buildGroceryItemHref(item);
   const seller = activeStores.find(st => st.id === item.cheapestStoreId);
   const seo = buildCardSeoMicrodata({
@@ -119,7 +119,7 @@ function renderGroceryRow(item, activeStores, listIds, idx = 0) {
   const loadAttr = idx < 6 ? 'loading="eager"' : 'loading="lazy"';
   const imgHtml = safeImg
     ? `<img src="${escapeHtml(safeImg)}" alt="${escapeHtml(item.name)}" class="groc-item-img" ${loadAttr} decoding="async" referrerpolicy="no-referrer" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
-    : `<span class="groc-item-fallback" aria-hidden="true">${GROCERY_ICONS.bowl}</span>`;
+    : categoryIllustration(item.category, 'groc-item-img') || `<span class="groc-item-fallback"  aria-hidden="true">${GROCERY_ICONS.bowl}</span>`;
 
   const pillsHtml = activeStores.map(st => {
     const pObj = item.prices?.[st.id];
@@ -173,6 +173,9 @@ export async function renderGroceryPage(container, queryParams = {}) {
     : 'all';
   const pincode = readPincode();
 
+  const load = poll => searchGrocery({ poll, q: query, category, store: storeFilter, pincode });
+  // Start results alongside navigation metadata on a deep link.
+  const results = query || category ? load(false).catch(error => ({ error })) : null;
   if (!cachedMeta) {
     try {
       cachedMeta = await fetchGroceryMeta();
@@ -372,10 +375,10 @@ export async function renderGroceryPage(container, queryParams = {}) {
   // Results View (category or search)
   bodyEl.innerHTML = `<div class="groc-loading">Checking Zepto, Blinkit &amp; Swiggy Instamart…</div>`;
 
-  const load = poll => searchGrocery({ poll, q: query, category, store: storeFilter, pincode });
   let data;
   try {
-    data = await load(false);
+    data = await results;
+    if (data.error) throw data.error;
   } catch (err) {
     if (reqId !== latestReqId || route !== location.href) return;
     bodyEl.innerHTML = `<div class="search-empty-box"><h3>Could not load grocery comparison</h3><p>${escapeHtml(err?.message || 'Please try again shortly.')}</p><a href="#/grocery" class="back-home-btn">← Browse Categories</a></div>`;

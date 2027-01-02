@@ -237,6 +237,7 @@ export function buildSitemapXml(
   const staticEntries = [
     { loc: '/', changefreq: 'daily', priority: '1.0', lastmod },
     { loc: '/deals', changefreq: 'hourly', priority: '0.9', lastmod },
+    { loc: '/buses', changefreq: 'daily', priority: '0.8', lastmod },
     { loc: '/grocery', changefreq: 'hourly', priority: '0.9', lastmod },
     { loc: '/extension', changefreq: 'weekly', priority: '0.7', lastmod },
     { loc: '/contact', changefreq: 'monthly', priority: '0.4', lastmod },
@@ -350,6 +351,7 @@ export function buildPagesSitemapXml(origin, nowIso = new Date().toISOString().s
   const entries = [
     { loc: '/', changefreq: 'daily', priority: '1.0', lastmod },
     { loc: '/deals', changefreq: 'hourly', priority: '0.9', lastmod },
+    { loc: '/buses', changefreq: 'daily', priority: '0.8', lastmod },
     { loc: '/grocery', changefreq: 'hourly', priority: '0.9', lastmod },
     { loc: '/extension', changefreq: 'weekly', priority: '0.7', lastmod },
     { loc: '/contact', changefreq: 'monthly', priority: '0.4', lastmod },
@@ -412,7 +414,7 @@ export function buildProductsSitemapXml(
 
 function normalizeSeoPath(rawPath = '/') {
   const clean = String(rawPath || '/').split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
-  if (clean === '/' || clean === '/deals' || clean === '/grocery' || clean === '/extension' || clean === '/contact') {
+  if (clean === '/' || clean === '/deals' || clean === '/buses' || clean === '/grocery' || clean === '/extension' || clean === '/contact') {
     return clean;
   }
   if (/^\/platform\/[a-z0-9-]+$/i.test(clean)) {
@@ -990,6 +992,9 @@ export function getSeoRouteMeta(reqPath = '/', platforms = TOP_PLATFORMS) {
       keywords: `deals India, price drops today, cross-store comparison, best online offers, ${SITE_KEYWORDS}`
     };
   }
+  if (seoPath === '/buses') return { path: seoPath, title: 'Compare Bus Ticket Prices in India | Haggle',
+    description: 'Compare published bus fares by route, date, operator and coach type across Indian booking websites.',
+    keywords: 'bus ticket comparison India, sleeper buses, bus fares, Bengaluru to Chennai' };
   if (seoPath === '/grocery') {
     return {
       path: seoPath,
@@ -1120,6 +1125,7 @@ export function buildInitialRouteHtml({
     ].join('\n');
   }
 
+  if (seoPath === '/buses') return '<article><h1>Compare bus tickets in India</h1><p>Choose your travel date and compare departure times, operators, stops and published fares.</p></article>';
   if (seoPath === '/grocery') {
     return [
       '<section style="padding:32px 20px;max-width:1120px;margin:0 auto;">',

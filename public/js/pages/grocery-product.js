@@ -15,7 +15,7 @@ import { refreshGroceryResults, fetchGroceryItemDetail } from '../api.js?v=groce
 import { escapeHtml } from '../product-card.js?v=2';
 import { GROCERY_STORES } from '../grocery-stores.js';
 import { formatPrice } from '../config.js';
-import { proxyImg, isValidProductImageUrl, IMG_FALLBACK } from '../img.js';
+import { categoryIllustration, proxyImg, isValidProductImageUrl, IMG_FALLBACK } from '../img.js';
 
 import { bindLocation, locationControl, readPincode, showArea, areaMessage } from '../grocery-location.js';
 const LIST_STORAGE_KEY = 'haggle_grocery_list';
@@ -158,7 +158,7 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
       return;
     }
     const stores = Array.isArray(data.stores) ? data.stores : [];
-    const safeImg = (typeof data.image === 'string' && isValidProductImageUrl(data.image)) ? proxyImg(data.image) : '';
+    const safeImg = (typeof data.image === 'string' && (data.image.startsWith('/images/grocery/') || isValidProductImageUrl(data.image))) ? proxyImg(data.image) : '';
     const bestStore = stores.find(s => s.isBestPrice) || stores.find(s => s.reference) || stores[0] || null;
     const list = readGroceryList();
     const isInList = list.some(x => x.id === data.id);
@@ -197,7 +197,7 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
             <div class="gpdp-image-stage">
               ${safeImg
                 ? `<img src="${escapeHtml(safeImg)}" alt="${escapeHtml(data.name)}" class="gpdp-main-img" onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
-                : `<img src="${IMG_FALLBACK}" alt="${escapeHtml(data.name)}" class="gpdp-main-img">`
+                : categoryIllustration(data.category?.slug, 'gpdp-main-img') || `<img src="${IMG_FALLBACK}" alt="${escapeHtml(data.name)}"  class="gpdp-main-img">`
               }
             </div>
             ${data.nutriscore ? `<span class="gpdp-nutri-badge is-score-${escapeHtml(data.nutriscore.toLowerCase())}">Nutri-Score ${escapeHtml(data.nutriscore)}</span>` : ''}
@@ -356,7 +356,7 @@ export async function renderGroceryProductPage(container, itemId, queryParams = 
             </div>
             <div class="gpdp-related-grid">
               ${related.map(r => {
-                const rImg = (typeof r.image === 'string' && isValidProductImageUrl(r.image)) ? proxyImg(r.image) : IMG_FALLBACK;
+                const rImg = (typeof r.image === 'string' && (r.image.startsWith('/images/grocery/') || isValidProductImageUrl(r.image))) ? proxyImg(r.image) : IMG_FALLBACK;
                 return `
                   <a href="${escapeHtml(buildItemHref(r))}" class="gpdp-rel-card">
                     <div class="gpdp-rel-media">

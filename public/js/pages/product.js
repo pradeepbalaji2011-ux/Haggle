@@ -18,7 +18,7 @@ import { fetchProductDetail, hasCachedProductDetail, searchProducts, buildAffili
 import { Wishlist } from '../wishlist.js';
 import { PriceAlerts } from '../alerts.js';
 import { escapeHtml, decodeEntities, renderProductCard, initGlassDashboardGrid } from '../product-card.js?v=2';
-import { proxyImg, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from '../img.js';
+import { photoCandidates, proxyImg, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from '../img.js';
 import { formatPrice } from '../config.js';
 import { recordRecentlyViewed, renderRecentlyViewedStrip } from '../recently-viewed.js';
 import { computePriceVerdict, computeDropTargetPrice, DROP_PRESETS } from '../price-verdict.js';
@@ -241,6 +241,7 @@ export async function renderProductPage(container, productId, queryParams = {}) 
     if (initialProduct.inStock === false) {
       for (const store of seedData.stores) store.inStock = false;
     }
+    seedData.thumbnails = photoCandidates(initialProduct);
     seedData.specs = initialProduct.specs || [];
     seedData.categoryLabel = initialProduct.seo?.category;
     seedData.description = initialProduct.description || '';
@@ -265,7 +266,11 @@ export async function renderProductPage(container, productId, queryParams = {}) 
     const data = await fetchProductDetail(productId, queryParams);
     if (seq !== activeProductRenderSeq) return;
     const prevScrollY = seedShown ? window.scrollY : 0;
-    await renderProductContent(container, data, productId, { hydrating: false, seq });
+    const current = container.querySelector('#mainProductPhoto');
+    const image = current?.naturalWidth && current.src.includes('/api/img?')
+      ? new URL(current.src).searchParams.get('u') : '';
+    const photos = photoCandidates({ image, thumbnails: [...photoCandidates(data), ...(seedData?.thumbnails || [])] });
+    await renderProductContent(container, { ...data, image: photos[0], thumbnails: photos }, productId, { hydrating: false, seq });
     if (prevScrollY > 0 && seq === activeProductRenderSeq) {
       window.scrollTo({ top: prevScrollY, behavior: 'instant' });
     }
@@ -309,9 +314,8 @@ async function renderProductContent(container, data, productId, opts = {}) {
   const brand = (!rawBrand || /^other\s*\/\s*unknown$/i.test(rawBrand))
     ? (title.trim().split(/\s+/)[0] || 'Product')
     : rawBrand;
-  const rawThumbs = Array.isArray(data.thumbnails) ? data.thumbnails : [];
-  const thumbnails = [...new Set(rawThumbs.filter(u => isValidProductImageUrl(u) || (typeof u === 'string' && u.startsWith('/'))))].slice(0, 8);
-  const activeImage = thumbnails[0] || '';
+  const thumbnails = photoCandidates(data);
+  let activeImage = thumbnails[0] || '';
 
   // Strictly deduplicate store offers and filter out specialty platforms that don't sell this product
   const rawDedupedStores = dedupeAndAnnotateStores(Array.isArray(data.stores) ? data.stores : []);
@@ -372,7 +376,9 @@ async function renderProductContent(container, data, productId, opts = {}) {
   const lowestStoreBuyUrl = lowestStoreObj ? resolveStoreBuyUrl(lowestStoreObj, title) : '';
 
   // Real verdict & transparent Deal Score breakup (strictly observed data)
-  const verdict = computePriceVerdict({
+  const verdict = lowestPrice == null
+    ? { tier: 'neutral', label: hydrating ? 'Checking prices…' : 'No verified price yet' }
+    : computePriceVerdict({
     lowestPrice,
     avgPrice,
     highestPrice,
@@ -887,7 +893,7 @@ async function renderProductContent(container, data, productId, opts = {}) {
         <div class="product-gallery-panel pdp-left-col">
           <div class="main-image-viewport pdp-image-frame">
             ${activeImage
-              ? `<img id="mainProductPhoto" src="${escapeHtml(proxyImg(activeImage))}" alt="${escapeHtml(title)}" class="main-product-photo" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />`
+              ? `<img id="mainProductPhoto" fetchpriority="high" src="${escapeHtml(proxyImg(activeImage))}" alt="${escapeHtml(title)}" class="main-product-photo" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';" />`
               : PRODUCT_NO_IMG_HTML}
             <button type="button" id="toggleWishlistBtn" class="product-wishlist-btn ${isSavedInWishlist ? 'saved' : ''}" aria-label="Save to Wishlist" title="Save to Wishlist">
               <span class="heart-icon">${ICONS.heart(isSavedInWishlist)}</span>
@@ -1299,6 +1305,9 @@ async function renderProductContent(container, data, productId, opts = {}) {
 
   // Gallery thumbnail switching
   const mainPhoto = container.querySelector('#mainProductPhoto');
+  mainPhoto?.addEventListener('load', () => {
+    if (mainPhoto.src.includes('/api/img?')) activeImage = new URL(mainPhoto.src).searchParams.get('u') || activeImage;
+  });
   container.querySelectorAll('.gallery-thumb-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       container.querySelectorAll('.gallery-thumb-btn').forEach(b => b.classList.remove('active'));

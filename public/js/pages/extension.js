@@ -62,7 +62,7 @@ export async function renderExtensionPage(container) {
     status = null;
   }
 
-  const version = status?.version || '1.2.5';
+  const version = status?.version || '1.2.6';
   const downloadUrl = status?.downloadUrl || '/downloads/haggle-companion-extension.zip';
   const zipSize = formatKb(status?.zipSizeBytes);
   const catalogTotal = Number(status?.catalogTotal || 0);

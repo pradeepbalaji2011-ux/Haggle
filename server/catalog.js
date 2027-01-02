@@ -1271,6 +1271,8 @@ export function findCatalogEntry({ productId = '', buyUrl = '' } = {}) {
   }
 
   const map = loadCatalog();
+  // Public links from older cards sometimes contain the internal URL key.
+  if (pid.startsWith('url:') && map.has(pid)) return stripInternalKey(map.get(pid));
   let retailerMatch = null;
   for (const entry of map.values()) {
     if (targetPath && entry.buyUrl) {

@@ -92,7 +92,7 @@ export function computePriceVerdict({ lowestPrice, avgPrice, highestPrice, price
   let tier = 'fair';
   let label = 'Price being tracked';
   let icon = '◔';
-  let sentence = effectiveAvg
+  let sentence = hasMultiHistory && effectiveAvg
     ? `Current price matches the average of recorded prices.`
     : '';
 

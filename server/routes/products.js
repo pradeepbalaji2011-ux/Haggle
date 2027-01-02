@@ -1,3 +1,4 @@
+import { loadSnapdealDetail, snapdealUrl } from '../providers/snapdeal-detail.js';
 import { conflictsWithListing, eligibleDetailOffer, knownOffer, summarizeOffers, supplementDetailOffers } from '../offer-quality.js';
 /**
  * server/routes/products.js — Shopping Search, Detail & Featured APIs
@@ -423,6 +424,8 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
     return res.status(400).json({ error: 'A valid product ID is required.' });
   }
 
+  const legacyUrl = snapdealUrl(productId);
+  const legacyName = legacyUrl.split('/')[4]?.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
   const cleanTitle = String(req.query.title || '').trim().slice(0, 240);
   const cleanBuyUrl = safeHttpUrl(req.query.buyUrl);
   const catalogHit = findCatalogEntry({ productId }) || (cleanBuyUrl && findCatalogEntry({ buyUrl: cleanBuyUrl }));
@@ -449,7 +452,7 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
       const rawPrice = req.query.price !== undefined ? String(req.query.price).trim().slice(0, 32) : '';
 
       const options = {
-        title: catalogHit?.name || cleanTitle,
+        title: catalogHit?.name || legacyName || cleanTitle,
         inStock: catalogHit?.inStock,
         image: catalogHit?.image || cleanImage,
         rating: cleanRating,
@@ -463,13 +466,14 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
       };
 
       work = (async () => {
-        const data = await getProductDetail(productId, options).catch(error => {
+        const direct = await loadSnapdealDetail(legacyUrl || catalogHit?.buyUrl).catch(() => null);
+        const data = direct || await getProductDetail(productId, options).catch(error => {
           if (!catalogHit) throw error;
           return { title: catalogHit.name, brand: catalogHit.brand, stores: [], activeProvider: 'catalogue' };
         });
 
         if (catalogHit) {
-          data.title = catalogHit.name;
+          if (!direct) data.title = catalogHit.name;
           data.stores = supplementDetailOffers(catalogHit, data.stores || [], exportCatalogEntries());
           if (catalogHit.mrp != null && (data.mrp == null || data.mrp <= 0)) {
             data.mrp = catalogHit.mrp;

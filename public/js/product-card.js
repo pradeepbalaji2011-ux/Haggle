@@ -7,7 +7,7 @@
  */
 
 import { formatPrice as formatInr } from './config.js';
-import { proxyImg, decodeEntities as sharedDecodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from './img.js';
+import { photoCandidates, proxyImg, decodeEntities as sharedDecodeEntities, isValidProductImageUrl, IMG_FALLBACK, IMG_PERF_ATTRS, PRODUCT_NO_IMG_HTML } from './img.js';
 import { buildCardSeoMicrodata } from './seo-client.js';
 
 export function escapeHtml(str = '') {
@@ -80,10 +80,7 @@ export function renderProductCard(product) {
 
   const cleanName = decodeEntities(product.name || 'Product');
   const cleanBrand = decodeEntities(product.brand || 'Retail');
-  const safeImg = (typeof product.image === 'string' && (product.image.startsWith('/') || isValidProductImageUrl(product.image)))
-    ? product.image
-    : '';
-
+  const [safeImg = '', ...alternates] = photoCandidates(product);
   const proxiedImg = safeImg ? proxyImg(safeImg) : '';
 
   const lowestPrice = product.price ?? product.lowestPrice;
@@ -117,7 +114,7 @@ export function renderProductCard(product) {
   });
 
   const imageSrc = proxiedImg
-    ? `<img src="${escapeHtml(proxiedImg)}" alt="${escapeHtml(seo.altText)}" title="${escapeHtml(seo.altText)}" itemprop="image" class="card-img" loading="lazy" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
+    ? `<img src="${escapeHtml(proxiedImg)}" data-alternates="${escapeHtml(JSON.stringify(alternates))}" alt="${escapeHtml(seo.altText)}" title="${escapeHtml(seo.altText)}" itemprop="image" class="card-img" loading="lazy" ${IMG_PERF_ATTRS} onerror="this.onerror=null; this.src='${IMG_FALLBACK}';">`
     : PRODUCT_NO_IMG_HTML;
 
   return `
