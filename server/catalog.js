@@ -1,3 +1,4 @@
+import { normalizePhotoUrl } from '../public/js/photo-url.js';
 import { conflictsWithListing } from './offer-quality.js';
 /**
  * server/catalog.js — Persistent Verified Product Catalog
@@ -953,7 +954,7 @@ function sanitizeImagesList(rawImages, primaryImage = null) {
   const seen = new Set();
   const add = (u) => {
     if (!isValidProductImageUrl(u)) return;
-    const safe = safeHttpUrl(u);
+    const safe = safeHttpUrl(normalizePhotoUrl(u));
     if (!safe || seen.has(safe)) return;
     seen.add(safe);
     out.push(safe);
@@ -1064,7 +1065,7 @@ export function normalizeCatalogEntry(raw, source = 'live') {
   const name = repaired.name || rawName;
   const brand = repaired.brand || cleanText(raw.brand, 60) || 'Other / Unknown';
 
-  const image = isValidProductImageUrl(raw.image) ? safeHttpUrl(raw.image) : null;
+  const image = isValidProductImageUrl(raw.image) ? safeHttpUrl(normalizePhotoUrl(raw.image)) : null;
   const images = sanitizeImagesList(raw.images, image);
   const rawDesc = cleanText(raw.description, 1000);
   const description = /with live multi-platform price comparison across verified Indian retailers/i.test(rawDesc)

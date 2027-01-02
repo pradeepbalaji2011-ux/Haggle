@@ -143,7 +143,7 @@ export function renderBuses(root, params) {
   draw();
   for (const site of sites) {
     const params=new URLSearchParams({from,to,date,site});
-    fetch('/api/buses?'+params,{signal:AbortSignal.timeout(11000)}).then(r=>r.ok?r.json():Promise.reject())
+    fetch('/api/buses?'+params,{signal:AbortSignal.timeout(15000)}).then(r=>r.ok?r.json():Promise.reject())
       .catch(()=>({site,rows:[]})).then(data=>{responses.set(site,data);draw();});
   }
 }

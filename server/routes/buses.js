@@ -114,7 +114,8 @@ async function listings(site,url,from,to) {
   if (pending.has(url)) return pending.get(url);
   if (pending.size>=12) throw Error('Busy');
   const work = (async () => {
-    const res = await fetch(url,{ signal:AbortSignal.timeout(7500),redirect:'error' });
+    const res = await fetch(url,{ signal:AbortSignal.timeout(12500),
+      headers:{ Accept:'text/html', 'Accept-Language':'en-IN,en;q=0.9' },redirect:'error' });
     if (!res.ok || !res.headers.get('content-type')?.includes('text/html')) {
       await res.body?.cancel();
       throw Error('Unavailable');

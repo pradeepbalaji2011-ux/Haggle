@@ -11,6 +11,8 @@ test('Gallery skips invalid assets, fixes malformed CDN paths and retains altern
   const a = 'https://g.sdlcdn.com/imgs/watch.jpg';
   const b = 'https://g.sdlcdn.com/imgs/watch-2.jpg';
   assert.deepEqual(photoCandidates({image:'https:/g.sdlcdn.com/imgs/watch.jpg', images:[null,a,'https://cdn.test/star.svg',b]}),[a,b]);
+  assert.deepEqual(photoCandidates({image:'https://www.snapdeal.com/product/watch/imgs/watch.jpg'}),[a]);
+  assert.deepEqual(photoCandidates({image:'https://not-snapdeal.com/product/watch/imgs/watch.jpg'}),['https://not-snapdeal.com/product/watch/imgs/watch.jpg']);
   assert.deepEqual(photoCandidates({thumbnail:'javascript:void(0)',stores:[{image:b}]}),[b]);
 });
 

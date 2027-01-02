@@ -1,3 +1,4 @@
+import { normalizePhotoUrl } from '../../public/js/photo-url.js';
 import { loadSnapdealDetail, snapdealUrl } from '../providers/snapdeal-detail.js';
 import { conflictsWithListing, eligibleDetailOffer, knownOffer, summarizeOffers, supplementDetailOffers } from '../offer-quality.js';
 /**
@@ -474,7 +475,12 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
 
         if (catalogHit) {
           if (!direct) data.title = catalogHit.name;
-          data.stores = supplementDetailOffers(catalogHit, data.stores || [], exportCatalogEntries());
+          // A shopping search hit without a purchase link must not displace
+          // a verified listing or write its unrelated price back to that URL.
+          const linked = (data.stores || []).filter(row => row.platformId !== catalogHit.platformId
+            || !catalogHit.buyUrl || row.buyUrl);
+          data.stores = supplementDetailOffers(direct && !direct.stores.length
+            ? { ...catalogHit, inStock: false } : catalogHit, linked, exportCatalogEntries());
           if (catalogHit.mrp != null && (data.mrp == null || data.mrp <= 0)) {
             data.mrp = catalogHit.mrp;
           }
@@ -500,6 +506,9 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
           if (catalogHit.category && !data.category) data.category = catalogHit.category;
         }
 
+        if (Array.isArray(data.thumbnails)) {
+          data.thumbnails = [...new Set(data.thumbnails.map(normalizePhotoUrl).filter(Boolean))];
+        }
         // Enforce platform-to-category eligibility & honest relevant-platform coverage on every detail response
         if (Array.isArray(data.stores)) {
           const detailContext = {

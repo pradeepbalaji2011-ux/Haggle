@@ -14,6 +14,8 @@
  * raw original URL is still what gets stored in wishlists / detail links.
  */
 
+import { normalizePhotoUrl } from './photo-url.js';
+
 const PROXY_PATH = '/api/img?u=';
 
 const HTML_ENTITIES = {
@@ -94,7 +96,7 @@ export function safeProductImg(url) {
  */
 export function proxyImg(url) {
   if (!url) return '';
-  const u = String(url).trim();
+  const u = normalizePhotoUrl(String(url));
 
   // Inline data, blob, or already-local → no proxying needed
   if (!u || u.startsWith('data:') || u.startsWith('blob:') || u.startsWith('#')) return u;
@@ -143,7 +145,7 @@ export function photoCandidates(product = {}) {
   const sources = [product.image, product.thumbnail, product.thumbnails, product.images,
     ...(Array.isArray(product.stores) ? product.stores.map(s => s?.image) : [])];
   const valid = sources.flat().map(x => typeof x === 'string' ? decodeEntities(x.trim()) : '')
-    .map(x => x.replace(/^https:\/([\w.-]+\.sdlcdn\.com\/)/, 'https://$1'))
+    .map(normalizePhotoUrl)
     .filter(x => /^\/(?![/\\])/.test(x) || isValidProductImageUrl(x));
   return [...new Set(valid)].slice(0, 8);
 }
