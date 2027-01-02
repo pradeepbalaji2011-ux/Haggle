@@ -1,9 +1,10 @@
+import { monitor, startMonitor, checkpoint } from '../bus-monitor.js';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { readFileSync } from 'node:fs';
 import { cityKey, cityName, indiaTime, validPlace, validTravelDate } from '../../public/js/bus.js';
 
-import { paytmSearch, abhiRoute } from '../bus-search.js';
+import { paytmSearch, abhiRoute, indexedRoute, discoverPlaces } from '../bus-search.js';
 import { verifyIngestToken } from '../ingest-token.js';
 import { gunzipSync } from 'node:zlib';
 const routes = JSON.parse(readFileSync(new URL('../bus-routes.json', import.meta.url)));
@@ -139,7 +140,6 @@ function normalizeTrips(site,trips,from,to,html='') {
   return [...rows.values()];
 }
 
-const observations = new Map();
 const maxAge=2*60*60*1000;
 const scheduleSites=['MakeMyTrip','AbhiBus','Cleartrip'];
 const routeKey=(site,from,to)=>JSON.stringify([site,from,to]);
@@ -157,11 +157,8 @@ router.post('/schedules',rateLimit({windowMs:60000,max:100}), (req,res,next)=>{
       || !Array.isArray(rows) || !rows.length || !rows.every(r=>r.site===site && typeof r.operator==='string'
       && typeof r.coach==='string' && r.fare>0 && r.fare<100000 && typeof r.start==='string' && r.start<r.end
       && Array.isArray(r.boarding) && Array.isArray(r.dropping) && Array.isArray(r.amenities))) throw Error();
-    const key=routeKey(site,from,to);
-    if ((observations.get(key)?.checked || 0)<checked) {
-      if(observations.size>=72) observations.delete(observations.keys().next().value);
-      observations.set(key,{checked,rows,snapshot:true});
-    }
+    monitor.saveSchedule({site,from,to,checked,rows});
+    checkpoint();
     res.json({count:rows.length});
   } catch {res.status(400).json({error:'Invalid schedule'});}
 });
@@ -184,8 +181,8 @@ async function listings(site,routeUrl,from,to,date) {
   const work = (async () => {
     if (site==='Paytm') {
       try {
-        const trips=await paytmSearch(from,to,date,AbortSignal.timeout(12000));
-        return {checked:Date.now(), rows:normalizeTrips(site,trips,from,to)};
+        const trips=await paytmSearch(from,to,date,AbortSignal.timeout(12000),names=>monitor.addPlaces(names));
+        return {checked:Date.now(), exact:true, rows:normalizeTrips(site,trips,from,to)};
       } catch (err) {
         if (err.choices) return {checked:Date.now(),rows:[],place:err.place,choices:err.choices};
         // The route page may still have independently dated offers.
@@ -227,6 +224,29 @@ async function listings(site,routeUrl,from,to,date) {
   return work;
 }
 
+const driver={
+    route:indexedRoute, places:discoverPlaces, schedule:publishedSchedule,
+    async search(from,to,date) {
+      const result=await listings('Paytm',sources.Paytm(from.replaceAll(' ','-'),to.replaceAll(' ','-')),from,to,date);
+      if (!result.exact) throw Error('Could not confirm dated inventory');
+      return result;
+    }
+};
+export function startBusMonitor() {
+  return startMonitor(driver);
+}
+router.post('/monitor/run',rateLimit({windowMs:60000,max:3}),async (req,res)=>{
+  const auth=verifyIngestToken(req);
+  if(!auth.ok)return res.status(auth.status).json({error:auth.error});
+  if(!monitor.running)return res.status(503).json({error:'Bus monitor disabled'});
+  if(monitor.busy)return res.status(202).json({running:true});
+  await monitor.tick(driver);
+  await checkpoint(true);
+  res.json(monitor.status());
+});
+router.get('/monitor',(_req,res)=>res.set('Cache-Control','no-store').json(monitor.status()));
+router.get('/places',(_req,res)=>res.set('Cache-Control','public, max-age=300').json([...monitor.extra].map(cityName)));
+
 router.get('/',rateLimit({windowMs:60000,max:64}),async (req,res)=>{
   const from=cityKey(req.query.from), to=cityKey(req.query.to);
   const {date,site}=req.query;
@@ -238,7 +258,7 @@ router.get('/',rateLimit({windowMs:60000,max:64}),async (req,res)=>{
   if (!routeUrl) return res.json({site,url:'https://www.abhibus.com/',unavailable:true,rows:[]});
   let url=site==='Paytm' ? 'https://tickets.paytm.com/bus/search/'+[cityName(from),cityName(to)].map(encodeURIComponent).join('/')+'/'+date+'/1' : routeUrl;
   try {
-    const saved=observations.get(routeKey(site,from,to));
+    const saved=monitor.observations.get(routeKey(site,from,to));
     const result=saved && saved.checked>Date.now()-maxAge && saved.rows.some(x=>x.start>indiaTime(Date.now()))
       ? saved : await listings(site,routeUrl,from,to,date);
     if (result.unavailable) return res.json({site,url,unavailable:true,rows:[]});
@@ -251,10 +271,16 @@ router.get('/',rateLimit({windowMs:60000,max:64}),async (req,res)=>{
     }
     const now=indiaTime(Date.now());
     const future=rows.filter(r=>r.start>now);
+    if(site==='Paytm' && result.exact) {
+      monitor.watch(from,to,date);
+      monitor.record(from,to,date,rows,checked);
+    }
+    const dates=new Set(future.map(r=>r.start.slice(0,10)));
+    if(site==='Paytm')for(const day of monitor.calendar(from,to))dates.add(day);
     const schedule=req.query.schedule==='1' && scheduleSites.includes(site);
     const selected=schedule ? future : future.filter(r=>r.start.startsWith(date));
     res.json({site,url,checked,place,choices,snapshot,schedule,dated:site==='Paytm'||!!target,
-      dates:[...new Set(future.map(r=>r.start.slice(0,10)))],
+      dates:[...dates].sort(),
       rows:snapshot ? selected.map(r=>({...r,seats:null})) : selected});
   } catch { res.json({site,url,unavailable:true,rows:[]}); }
 });

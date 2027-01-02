@@ -1,5 +1,6 @@
 import 'dotenv/config';
-import busRouter from './routes/buses.js';
+import busRouter, { startBusMonitor } from './routes/buses.js';
+import { checkpoint } from './bus-monitor.js';
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -611,6 +612,7 @@ async function startServer() {
     startTrendingUpdater();
     startPriceScheduler();
     startAutoRefreshScheduler();
+    await startBusMonitor();
 
     const server = app.listen(port, '0.0.0.0', () => {
       console.log(`Haggle running at http://localhost:${port}`);
@@ -619,6 +621,7 @@ async function startServer() {
 
     const shutdown = () => {
       Promise.allSettled([
+        checkpoint(true),
         flushUsersRemotePush(),
         flushCatalogNow().then(() => pushCatalogToRemoteNow()),
         flushPriceHistoryRemotePush()

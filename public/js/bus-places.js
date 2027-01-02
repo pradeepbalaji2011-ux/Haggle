@@ -1,6 +1,14 @@
 import { cityKey } from './bus.js?v=2';
 
-let catalogue;
+let catalogue, nextCheck=0, additions=Promise.resolve([]);
+function newPlaces() {
+  if (Date.now()>=nextCheck) {
+    nextCheck=Date.now()+300000;
+    additions=fetch('/api/buses/places',{signal:AbortSignal.timeout(5000)})
+      .then(r=>r.ok?r.json():[]).then(list=>Array.isArray(list)?list:[]).catch(()=>[]);
+  }
+  return additions;
+}
 const rowHeight = 44;
 export function bindPlaces(form, popular) {
   const dialog = form.querySelector('dialog');
@@ -69,6 +77,7 @@ export function bindPlaces(form, popular) {
   for(const trigger of form.querySelectorAll('[data-place]')) {
     const input=form.elements[trigger.dataset.place];
     trigger.onclick=()=>{
+      updatePlaces();
       field=input;
       dialog.querySelector('h2').textContent=trigger.getAttribute('aria-label');
       find.value='';
@@ -78,5 +87,16 @@ export function bindPlaces(form, popular) {
     };
     input.onkeydown=e=>{if(e.key==='ArrowDown'){e.preventDefault();trigger.click();}};
   }
-  catalogue.then(all=>{places=all;if(dialog.open)filter();});
+  function updatePlaces(){
+    const show=list=>{
+      if(!form.isConnected || list.length<=places.length)return;
+      places=list;
+      if(dialog.open)filter();
+    };
+    const base=catalogue;
+    if(!base)return;
+    base.then(show);
+    Promise.all([base,newPlaces()]).then(([all,extra])=>show([...new Set([...all,...extra])].sort((a,b)=>a.localeCompare(b))));
+  }
+  updatePlaces();
 }

@@ -1,4 +1,4 @@
-import { bindPlaces } from '../bus-places.js';
+import { bindPlaces } from '../bus-places.js?v=2';
 import { cachedResult, loadResult } from '../bus-results.js';
 import { escapeHtml as esc } from '../product-card.js?v=2';
 import { cityKey, cityName, groupDepartures, travelDay, indiaTime, validPlace, validTravelDate } from '../bus.js?v=2';
@@ -122,7 +122,7 @@ export function renderBuses(root, params) {
     const d = new Date(Date.parse(date)+offset*86400000).toISOString().slice(0,10);
     return `<button data-day="${d}" ${!validTravelDate(d)?'disabled':''} aria-pressed="${!offset}">${dayLabel(d)}</button>`;
   }).join('')}</div>
-  <div class="bt-choices"></div><div class="bt-available"></div>
+  <small class="bt-refresh" aria-live="polite"></small><div class="bt-choices"></div><div class="bt-available"></div>
   <div class="bt-tools"><select aria-label="Sort buses" name="sort"><option value="fare">Lowest fare</option><option value="start">Earliest departure</option><option value="minutes">Shortest trip</option><option value="end">Earliest arrival</option></select>
     <select name="site" aria-label="Booking site"><option value="">All sites</option>${sites.filter(site=>site!=='redBus').map(site=>`<option>${site}</option>`).join('')}</select>
     <input name="stop" placeholder="Operator or stop" aria-label="Operator or stop">
@@ -191,7 +191,7 @@ export function renderBuses(root, params) {
         days.get(day).push(item.site);
       }
     }
-    calendar.innerHTML=days.size ? '<small>Dates with published fares · Select another date above to check it</small><div>'+
+    calendar.innerHTML=days.size ? '<small>Recently observed dates · Select a date to check availability</small><div>'+
       [...days.keys()].sort().map(d=>`<button data-day="${d}" aria-pressed="${d===date}">${dayLabel(d)} · ${days.get(d).join(', ')}</button>`).join('')+'</div>' : '';
     const booking = offer => {
       const data=responses.get(offer.site);
@@ -237,14 +237,29 @@ export function renderBuses(root, params) {
   more.onclick=()=>{limit+=16;draw();};
   draw();
   let frame;
-  for (const site of sites) {
-    if (responses.has(site)) continue;
-    loadResult(from,to,date,site).then(data=>{
-      if (!body.isConnected) return;
-      responses.set(site,data);
-      if (!frame) frame=requestAnimationFrame(()=>{frame=null;draw();});
-    });
+  const refresh=body.querySelector('.bt-refresh');
+  const identities=()=>new Set([...responses.values()].flatMap(r=>r.rows)
+    .map(r=>JSON.stringify([r.site,r.operator,r.coach,r.start,r.end])));
+  async function poll(first) {
+    if(!body.isConnected)return;
+    if(first || !document.hidden) {
+      const before=identities();
+      await Promise.all(sites.map(async site=>{
+        if(first && responses.has(site))return;
+        const data=await loadResult(from,to,date,site);
+        if(!body.isConnected)return;
+        responses.set(site,data);
+        if(!frame) frame=requestAnimationFrame(()=>{frame=null;draw();});
+      }));
+      if(!body.isConnected)return;
+      const added=first?0:[...identities()].filter(k=>!before.has(k)).length;
+      const checked=Math.max(0,...[...responses.values()].filter(r=>r.rows.length).map(r=>r.checked || 0));
+      const stamp=checked?new Date(checked).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'}):'';
+      refresh.textContent=(added?added+(added===1?' new listing · ':' new listings · '):'')+(stamp?'Latest fare check '+stamp+' IST · ':'')+'Refreshes automatically while open';
+    }
+    setTimeout(()=>poll(false),120000);
   }
+  poll(true);
   // Start the most useful request on intent, without polling every route.
   for (const button of body.querySelectorAll('[data-day]')) {
     const warm=()=>{if(!button.disabled)loadResult(from,to,button.dataset.day,'Paytm');};

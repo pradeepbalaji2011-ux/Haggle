@@ -41,9 +41,11 @@ async function json(url,signal,body) {
 }
 
 const places=new Map();
-async function resolvePlace(name,signal) {
+async function resolvePlace(name,signal,onPlaces) {
   if (places.has(name)) return places.get(name);
   const matches=await json('v2/cities/'+encodeURIComponent(cityName(name))+'?isH5=true&is_phonetic=true',signal);
+  onPlaces?.(matches.filter(x=>x.alias_type==='CITY_ORIGINAL' && x.state && x.city_id>0)
+    .map(x=>x.display_name || x.name));
   const exact=matches.filter(x=>cityKey(x.display_name)===name ||
     (x.match_type==='EXACT_MATCH' && [x.name,x.city_name].some(v=>cityKey(v)===name)));
   const ids=new Set(exact.map(x=>x.city_id));
@@ -72,8 +74,8 @@ export function paytmTrips(body,a,b,date) {
   }
   return trips;
 }
-export async function paytmSearch(from,to,date,signal) {
-  const [a,b]=await Promise.all([resolvePlace(from,signal),resolvePlace(to,signal)]);
+export async function paytmSearch(from,to,date,signal,onPlaces) {
+  const [a,b]=await Promise.all([resolvePlace(from,signal,onPlaces),resolvePlace(to,signal,onPlaces)]);
   if (a===b) throw Error('Same city');
   const result=await json('v4/search?client=web&isH5=true&site_id=1&child_site_id=1&isV3=true',signal,{
     source_doc_id:a,destination_doc_id:b,date,sort_by:[{field:'popular',order:'desc'}],
@@ -82,4 +84,33 @@ export async function paytmSearch(from,to,date,signal) {
   });
   if (result.code!==200 || !Array.isArray(result.body?.t)) throw Error('No search data');
   return paytmTrips(result.body,a,b,date);
+}
+
+// Rotate through the packaged index. Only accept a slug if the city boundary is unambiguous.
+export async function indexedRoute(index,known) {
+  const letters='abcdefghijklmnopqrstuvwyz123568';
+  const letter=letters[index%letters.length];
+  const shard=await readFile(new URL('./bus-index/'+letter+'.gz',import.meta.url)).catch(()=>null);
+  if(!shard)return;
+  const paths=(await unzip(shard)).toString().trim().split('\n');
+  const i=Math.floor(index/letters.length);
+  for(let offset=0;offset<Math.min(20,paths.length);offset++) {
+    const slug=paths[(i*1000003+offset)%paths.length].split('/')[1];
+    const parts=slug.split('-');
+    const candidates=[];
+    for(let n=1;n<parts.length;n++){
+      const from=cityKey(parts.slice(0,n).join(' ')), to=cityKey(parts.slice(n).join(' '));
+      if(from!==to && known.has(from) && known.has(to))candidates.push([from,to]);
+    }
+    if(candidates.length===1)return candidates[0];
+  }
+}
+
+export async function discoverPlaces(index) {
+  const alphabet='abcdefghijklmnopqrstuvwxyz';
+  const i=index*37%676;
+  const prefix=alphabet[i%26]+alphabet[Math.floor(i/26)];
+  const results=await json('v2/cities/'+prefix+'?isH5=true&is_phonetic=true',AbortSignal.timeout(6000));
+  return results.filter(x=>x.alias_type==='CITY_ORIGINAL' && x.state && x.city_id>0 &&
+    cityKey(x.name).startsWith(prefix)).map(x=>x.display_name || x.name);
 }

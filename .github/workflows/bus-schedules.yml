@@ -12,9 +12,22 @@ permissions:
   contents: read
 concurrency: public-bus-schedules-${{ inputs.batch && github.run_id || github.event_name }}
 jobs:
+  monitor:
+    if: github.event_name == 'schedule' || inputs.batch == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Run a dated check on the Haggle server
+        env:
+          HAGGLE_SERVER_URL: ${{ secrets.HAGGLE_SERVER_URL }}
+          CATALOG_INGEST_TOKEN: ${{ secrets.CATALOG_INGEST_TOKEN }}
+        run: |
+          curl --fail --silent --show-error --max-time 100 --proto '=https' \
+            -X POST -H "Authorization: Bearer $CATALOG_INGEST_TOKEN" \
+            "${HAGGLE_SERVER_URL%/}/api/buses/monitor/run"
   refresh:
     # Enable scheduling only when a runner with provider access has been configured.
-    if: github.event_name == 'workflow_dispatch' || vars.BUS_SCHEDULE_RUNNER != ''
+    if: inputs.batch != '' || vars.BUS_SCHEDULE_RUNNER != ''
     runs-on: ${{ inputs.batch && 'ubuntu-latest' || vars.BUS_SCHEDULE_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 8
     steps:
