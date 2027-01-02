@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { cityKey, cityName, indiaTime, validPlace, validTravelDate } from '../../public/js/bus.js';
 
 import { paytmSearch, abhiRoute } from '../bus-search.js';
+import { verifyIngestToken } from '../ingest-token.js';
+import { gunzipSync } from 'node:zlib';
 const routes = JSON.parse(readFileSync(new URL('../bus-routes.json', import.meta.url)));
 const router = express.Router();
 const sources = {
@@ -137,13 +139,49 @@ function normalizeTrips(site,trips,from,to,html='') {
   return [...rows.values()];
 }
 
+const observations = new Map();
+const maxAge=2*60*60*1000;
+const scheduleSites=['MakeMyTrip','AbhiBus','Cleartrip'];
+const routeKey=(site,from,to)=>JSON.stringify([site,from,to]);
+
+// The refresh job supplies normalized public schedules, never arbitrary booking URLs.
+router.post('/schedules',rateLimit({windowMs:60000,max:100}), (req,res,next)=>{
+  const auth=verifyIngestToken(req);
+  if (!auth.ok) return res.status(auth.status).json({error:auth.error});
+  next();
+},express.raw({type:'application/octet-stream',limit:'2mb'}),(req,res)=>{
+  try {
+    const {site,from,to,checked,rows}=JSON.parse(gunzipSync(req.body,{maxOutputLength:8*1024*1024}));
+    if (!scheduleSites.includes(site) || typeof from!=='string' || typeof to!=='string' || !validPlace(from) || !validPlace(to)
+      || !Number.isFinite(checked) || checked>Date.now()+60000 || checked<Date.now()-maxAge
+      || !Array.isArray(rows) || !rows.length || !rows.every(r=>r.site===site && typeof r.operator==='string'
+      && typeof r.coach==='string' && r.fare>0 && r.fare<100000 && typeof r.start==='string' && r.start<r.end
+      && Array.isArray(r.boarding) && Array.isArray(r.dropping) && Array.isArray(r.amenities))) throw Error();
+    const key=routeKey(site,from,to);
+    if ((observations.get(key)?.checked || 0)<checked) {
+      if(observations.size>=72) observations.delete(observations.keys().next().value);
+      observations.set(key,{checked,rows,snapshot:true});
+    }
+    res.json({count:rows.length});
+  } catch {res.status(400).json({error:'Invalid schedule'});}
+});
+
+export async function publishedSchedule(site,from,to) {
+  const url=await sources[site](from.replaceAll(' ','-'),to.replaceAll(' ','-'));
+  if (!url) return;
+  const {checked,rows}=await listings(site,url,from,to);
+  const now=indiaTime(Date.now());
+  return {site,from,to,checked,rows:rows.filter(row=>row.start>now)};
+}
+
 const cache = new Map(), pending = new Map();
 async function listings(site,url,from,to,date) {
   const routeUrl=url;
-  if (site==='Paytm') url+='?date='+date;
-  const hit = cache.get(url);
+
+  const key=routeKey(site,from,to)+(site==='Paytm'?date:'');
+  const hit = cache.get(key);
   if (hit && Date.now()-hit.checked < (hit.rows.length ? 180000 : 30000)) return hit;
-  if (pending.has(url)) return pending.get(url);
+  if (pending.has(key)) return pending.get(key);
   if (pending.size>=12) throw Error('Busy');
   const work = (async () => {
     if (site==='Paytm') {
@@ -181,10 +219,10 @@ async function listings(site,url,from,to,date) {
     return {checked:Date.now(),rows:readBuses(site,html,from,to)};
   })().then(result=>{
     if (cache.size>=48) cache.delete(cache.keys().next().value);
-    cache.set(url,result);
+    cache.set(key,result);
     return result;
-  }).finally(()=>pending.delete(url));
-  pending.set(url,work);
+  }).finally(()=>pending.delete(key));
+  pending.set(key,work);
   return work;
 }
 
@@ -199,7 +237,10 @@ router.get('/',rateLimit({windowMs:60000,max:64}),async (req,res)=>{
   if (!routeUrl) return res.json({site,url:'https://www.abhibus.com/',unavailable:true,rows:[]});
   let url=site==='Paytm' ? 'https://tickets.paytm.com/bus/search/'+[cityName(from),cityName(to)].map(encodeURIComponent).join('/')+'/'+date+'/1' : routeUrl;
   try {
-    const {rows,checked,target,place,choices}=await listings(site,routeUrl,from,to,date);
+    const saved=observations.get(routeKey(site,from,to));
+    const result=saved && saved.checked>Date.now()-maxAge && saved.rows.some(x=>x.start>indiaTime(Date.now()))
+      ? saved : await listings(site,routeUrl,from,to,date);
+    const {rows,checked,target,place,choices,snapshot}=result;
     if (target) {
       const search=new URL(target);
       const formatted=new Date(date).toUTCString().slice(5,16).replaceAll(' ','-');
@@ -208,8 +249,8 @@ router.get('/',rateLimit({windowMs:60000,max:64}),async (req,res)=>{
     }
     const now=indiaTime(Date.now());
     const future=rows.filter(r=>r.start>now);
-    res.json({site,url,checked,place,choices,dated:site==='Paytm'||!!target,dates:[...new Set(future.map(r=>r.start.slice(0,10)))],
-      rows:future.filter(r=>r.start.startsWith(date))});
+    res.json({site,url,checked,place,choices,snapshot,dated:site==='Paytm'||!!target,dates:[...new Set(future.map(r=>r.start.slice(0,10)))],
+      rows:future.filter(r=>r.start.startsWith(date)).map(r=>snapshot?{...r,seats:null}:r)});
   } catch { res.json({site,url,unavailable:true,rows:[]}); }
 });
 export default router;
