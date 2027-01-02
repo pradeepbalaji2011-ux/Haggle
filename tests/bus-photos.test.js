@@ -81,3 +81,31 @@ test('Use one lowest quote per observation for the historical average', async ()
     { date:'2027-01-02T14:30Z', price:249 }
   ]),[249,249]);
 });
+
+test('Every mapped fleet and backup photo is packaged', () => {
+  const fleet = JSON.parse(readFileSync('server/bus-fleet.json'));
+  for (const slug of [...Object.values(fleet), 'coach', 'airavat', 'express', 'sleeper']) {
+    assert.ok(existsSync('public/images/buses/' + slug + '.webp'), slug);
+  }
+});
+
+test('Only unique matching AbhiBus departures receive a service photo', () => {
+  const trip = {
+    '@type':'BusTrip', provider:{name:'KBS Luxury Bus'}, busName:'AC Sleeper',
+    departureTime:'2027-05-01T23:00:00+05:30', arrivalTime:'2027-05-02T04:15:00+05:30',
+    offers:{priceCurrency:'INR',price:500}, departureBusStop:{address:{addressLocality:'Bangalore'}},
+    arrivalBusStop:{address:{addressLocality:'Chennai'}}
+  };
+  const row = {
+    busTypeName:trip.busName, travelerAgentName:trip.provider.name,
+    timings:{startTimeDateFormat:trip.departureTime,arriveTimeTwfFormat:'04:15'},
+    busInsights:{busThumbnailUrl:'https://busimages.abhibus.com/123/front.jpg'}
+  };
+  const render = rows => readBuses('AbhiBus',
+    '<script type="application/ld+json">'+JSON.stringify(trip)+'</script><script>self.__next_f.push('+
+    JSON.stringify([1,'21:'+JSON.stringify(rows)])+')</script>', 'bangalore','chennai')[0];
+  assert.equal(render([row]).fleetPhoto, 'kbs-travels');
+  assert.equal(render([row]).servicePhoto, row.busInsights.busThumbnailUrl);
+  assert.equal(render([{...row, busTypeName:'Seater'}]).servicePhoto, undefined);
+  assert.equal(render([row,row]).servicePhoto, undefined);
+});

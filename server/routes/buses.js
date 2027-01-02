@@ -19,6 +19,25 @@ const clean = s => typeof s === 'string' ? s.trim().slice(0,120) : '';
 const labels = list => Array.isArray(list) ? list.slice(0,16).map(v => clean(v?.name ?? v)).filter(Boolean) : [];
 const local = s => /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d/.test(s) ? Date.parse(s.slice(0,16).replace(' ','T') + ':00+05:30') : NaN;
 
+const operatorKey = name => clean(name).toLowerCase().replace(/[^a-z0-9]/g, '');
+const fleet = new Map(Object.entries(JSON.parse(readFileSync(new URL('../bus-fleet.json', import.meta.url))))
+  .map(([name, slug]) => [operatorKey(name), slug]));
+fleet.set('freshbuselectric','freshbus');
+fleet.set('antkingtravels','ant-king');
+fleet.set('cozybus','cozy-mobility-pvt-ltd');
+
+// Match the gallery to a dated service, never just its place in the results.
+function abhiPhotos(html) {
+  const matches = new Map();
+  for (const x of records(html,'gallery')) {
+    const url = x.busInsights.busThumbnailUrl;
+    if (!/^https:\/\/busimages\.abhibus\.com\/\d+\/[\w.-]+\.(?:jpg|jpeg|webp|png)(?:\?v=\d+)?$/i.test(url)) continue;
+    const key = JSON.stringify([x.busTypeName, operatorKey(x.travelerAgentName), Date.parse(x.timings?.startTimeDateFormat), x.timings?.arriveTimeTwfFormat]);
+    matches.set(key, matches.has(key) ? null : url);
+  }
+  return matches;
+}
+
 // Read only public data embedded in the booking page. Never execute its scripts.
 function* records(html, site) {
   if (site === 'Paytm') {
@@ -35,7 +54,7 @@ function* records(html, site) {
         if (!attr.includes('application/ld+json') || !script.includes('BusTrip')) continue;
         value = JSON.parse(script);
       } else {
-        if (!script.startsWith('self.__next_f.push(') || !script.includes(site === 'Cleartrip' ? 'BUS_CARD' : 'departureTimeStamp')) continue;
+        if (!script.startsWith('self.__next_f.push(') || !script.includes(site === 'gallery' ? 'busThumbnailUrl' : site === 'Cleartrip' ? 'BUS_CARD' : 'departureTimeStamp')) continue;
         const data = JSON.parse(script.slice(19,script.lastIndexOf(')')))[1];
         value = JSON.parse(data.slice(data.indexOf(':')+1));
       }
@@ -43,7 +62,8 @@ function* records(html, site) {
       while (stack.length) {
         const x = stack.pop();
         if (!x || typeof x !== 'object') continue;
-        if (site === 'AbhiBus' && x['@type'] === 'BusTrip') yield x;
+        if (site === 'gallery' && x.busTypeName && x.busInsights?.busThumbnailUrl) yield x;
+        else if (site === 'AbhiBus' && x['@type'] === 'BusTrip') yield x;
         else if (site === 'Cleartrip' && x.type === 'BUS_CARD') yield x.data;
         else if (site === 'MakeMyTrip' && x.type === 'BUS' && x.journeyInfo) yield x;
         else for (const child of Object.values(x)) if (typeof child === 'object') stack.push(child);
@@ -86,6 +106,7 @@ export function readBuses(site, html, from, to) {
     const heading = html.match(/<title[^>]*>([^<]+?) to (.+?) Bus\b/i);
     if (!heading || cityKey(heading[1]) !== from || cityKey(heading[2]) !== to) return [];
   }
+  const photos = site === 'AbhiBus' ? abhiPhotos(html) : null;
   const rows = new Map();
   for (const x of records(html, site)) {
     if (!x) continue;
@@ -96,7 +117,9 @@ export function readBuses(site, html, from, to) {
     const coach = clean(r.coach);
     const start = indiaTime(r.start), end = indiaTime(r.end);
     const key = [r.id,r.operator,start,end,coach].join('|');
-    rows.set(key, { site, operator:clean(r.operator), coach, start, end, minutes:Math.round((r.end-r.start)/60000),
+    rows.set(key, { site, fleetPhoto:fleet.get(operatorKey(r.operator)),
+      servicePhoto:photos?.get(JSON.stringify([coach,operatorKey(r.operator),r.start,end.slice(11)])) || undefined,
+      operator:clean(r.operator), coach, start, end, minutes:Math.round((r.end-r.start)/60000),
       fare:Number(r.fare), rating:r.rating>0 && r.rating<=5 ? Number(r.rating) : null,
       seats:r.seats>0 ? Number(r.seats) : null, tracking:r.tracking===true,
       ac:r.ac ?? (!/non[ -]?a\/?c/i.test(coach) && /a\/?c\b/i.test(coach)),

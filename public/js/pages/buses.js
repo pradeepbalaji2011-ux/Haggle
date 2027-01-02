@@ -25,6 +25,36 @@ function bindCalculator(el) {
   };
 }
 
+const photoPath = slug => '/images/buses/' + slug + '.webp';
+function busPhoto(row, index) {
+  const site = row.offers.find(o => o.servicePhoto);
+  const fleet = row.offers.find(o => o.fleetPhoto)?.fleetPhoto;
+  const sample = row.sleeper && !row.seater ? 'sleeper' : row.ac ? 'airavat' : 'express';
+  const options = [
+    site && [site.servicePhoto, site.site + ' photo'],
+    fleet && [photoPath(fleet), 'Operator fleet'],
+    [photoPath(sample), 'Sample bus'],
+    [photoPath('coach'), 'Sample bus']
+  ].filter(Boolean);
+  const [src, label] = options.shift();
+  return `<figure class="bt-photo">
+    <img src="${esc(src)}" alt="${esc(label)}" width="156" height="100"
+      data-backups="${esc(JSON.stringify(options))}" loading="${index<4?'eager':'lazy'}"
+      decoding="async" referrerpolicy="no-referrer">
+    <figcaption>${esc(label)}</figcaption></figure>`;
+}
+
+function recoverPhoto(event) {
+  const img = event.target;
+  if (!img.dataset.backups) return;
+  const options = JSON.parse(img.dataset.backups);
+  if (!options.length) return;
+  const [src,label] = options.shift();
+  img.dataset.backups = JSON.stringify(options);
+  img.nextElementSibling.textContent = img.alt = label;
+  img.src = src;
+}
+
 export function renderBuses(root, params) {
   const from = cityName(cityKey(params.get('from') || 'Bengaluru'));
   const to = cityName(cityKey(params.get('to') || 'Chennai'));
@@ -33,7 +63,7 @@ export function renderBuses(root, params) {
   root.innerHTML = `<section class="bt ${search?'bt-results':''}">
     <header><div><small>HAGGLE &nbsp; / &nbsp; BUS TICKETS</small><h1>${search?'Compare departures':'Where to next?'}</h1>
       ${search?'':'<p>Compare bus fares, stops and travel times across booking sites.</p>'}</div>
-      <img src="/images/bus.svg" alt=""></header>
+      <img src="/images/buses/coach.webp" alt=""></header>
     <form class="bt-route">
       <label>From<input name="origin" list="bt-cities" required maxlength="42" value="${esc(from)}"></label>
       <button type="button" aria-label="Swap cities" class="bt-swap">⇄</button>
@@ -43,6 +73,7 @@ export function renderBuses(root, params) {
       <datalist id="bt-cities">${[...new Set(cities)].map(c=>`<option value="${c}">`).join('')}</datalist>
     </form>
     <div class="bt-body"></div>
+    <details><summary>About bus photos</summary><p>Booking sites may supply a photo for a departure. Operator fleet photos show another coach from the same company. Sample buses illustrate the type of vehicle. The bus assigned may vary. <a href="/images/buses/credits.txt" target="_blank" rel="noopener">Photo credits</a></p></details>
     ${calculator}
     <details><summary>Which fares can I compare?</summary><p>We check route pages on ${sites.join(', ')} where available. A site may publish only some departures or just one day. We show only future departures for your chosen date in Indian time.</p></details>
     <details><summary>How do I choose a seat or cancel a booking?</summary><p>Open the booking site, confirm the date, coach, boarding point and seat, then check the total and refund terms before paying. For changes, contact the site where you booked.</p></details>
@@ -90,6 +121,7 @@ export function renderBuses(root, params) {
   for (const btn of body.querySelectorAll('[data-day]')) btn.onclick=()=>go(from,to,btn.dataset.day);
   const responses = new Map();
   const list=body.querySelector('.bt-list'), more=body.querySelector('.bt-more');
+  list.addEventListener('error',recoverPhoto,true);
   let limit=16;
   const value=name=>body.querySelector(`[name="${name}"]`).value;
   const draw=()=>{
@@ -130,11 +162,12 @@ export function renderBuses(root, params) {
     body.querySelector('.bt-sites').innerHTML=links.join('')+link('https://www.redbus.in/bus-tickets/'+route,'redBus · Open route');
     more.hidden=rows.length<=limit;
     const open = new Set([...list.querySelectorAll('details[open]')].map(el=>el.dataset.key));
-    list.innerHTML=rows.slice(0,limit).map(r=>{
+    list.innerHTML=rows.slice(0,limit).map((r,index)=>{
       const key=esc([r.operator,r.start,r.end,r.coach].join('|'));
       const multiple=r.offers.length>1;
       return `<article>
         <div class="bt-trip">
+          ${busPhoto(r,index)}
           <div><h3>${esc(r.operator)} ${r.rating?`<small>★ ${r.rating}</small>`:''}</h3><p>${esc(r.coach)}${r.tracking?' · Live tracking':''}</p></div>
           <div class="bt-time"><strong>${time(r.start)}</strong><span>${Math.floor(r.minutes/60)}h ${r.minutes%60}m</span><strong>${time(r.end)}${r.start.slice(0,10)!==r.end.slice(0,10)?` <small>${dayLabel(r.end.slice(0,10))}</small>`:''}</strong></div>
           <div><strong>${money(r.fare)}</strong><p>${r.seats?r.seats+' seats left':esc(r.site)}</p></div>
