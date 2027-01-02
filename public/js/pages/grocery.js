@@ -208,17 +208,17 @@ export async function renderGroceryPage(container, queryParams = {}) {
         ${locationControl()}
 
         <p class="groc-eyebrow">Quick-Commerce Price Comparison</p>
-        <h1 class="groc-title">Compare grocery prices<br>in your area</h1>
+        <h1 class="groc-title">Compare grocery prices</h1>
         <p class="groc-sub">Check listings from <strong>Zepto</strong>, <strong>Blinkit</strong>, and <strong>Swiggy Instamart</strong>.</p>
 
         <form id="grocSearchForm" class="groc-search-bar" role="search">
           <svg class="groc-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input type="search" id="grocSearchInput" value="${escapeHtml(query)}" placeholder="Search milk, onions, atta, chips across Zepto, Blinkit &amp; Instamart..." autocomplete="off" aria-label="Search groceries" />
+          <input type="search" id="grocSearchInput" value="${escapeHtml(query)}" placeholder="Milk, atta, fruits…" autocomplete="off" aria-label="Search groceries" />
           <button type="submit" class="groc-search-submit">Compare</button>
         </form>
 
         <div class="groc-store-chips" role="group" aria-label="Filter quick-commerce store">
-          <a href="${buildHash({ st: 'all' })}" class="groc-chip ${storeFilter === 'all' ? 'is-active' : ''}">All 3 Stores</a>
+          <a href="${buildHash({ st: 'all' })}" class="groc-chip ${storeFilter === 'all' ? 'is-active' : ''}">All stores</a>
           ${stores.map(s => `
             <a href="${buildHash({ st: s.id })}" class="groc-chip ${storeFilter === s.id ? 'is-active' : ''}">
               <span class="groc-chip-dot is-logo" aria-hidden="true">
@@ -434,11 +434,12 @@ export async function renderGroceryPage(container, queryParams = {}) {
           <div class="groc-items-list">
             ${items.map((it, idx) => renderGroceryRow(it, activeStores, listIds, idx)).join('')}
           </div>
-          ${refs.length ? `<section class="groc-refs"><h3>More listings for ${city}</h3>
+          ${refs.length ? `<details class="groc-refs"${window.matchMedia('(max-width: 768px)').matches ? '' : ' open'}>
+            <summary>More listings for ${city} (${refs.length})</summary>
             <p>City listings · Check the final price and availability at your address.</p>
             ${refs.map(row => `<a href="${escapeHtml(safeExternalUrl(row.buyUrl))}" target="_blank" rel="noopener noreferrer">
               <span>${escapeHtml(row.name)}<small>${escapeHtml(activeStores.find(s => s.id === row.storeId)?.name || row.storeId)} · ${escapeHtml(row.unit)} · ${escapeHtml(new Date(row.updatedAt).toLocaleString('en-IN', { dateStyle:'short',timeStyle:'short',timeZone:'Asia/Kolkata' }))} IST</small></span>
-              <strong>${formatPrice(row.price)} ↗</strong></a>`).join('')}</section>` : ''}
+              <strong>${formatPrice(row.price)} ↗</strong></a>`).join('')}</details>` : ''}
         </div>
       </div>
     `;

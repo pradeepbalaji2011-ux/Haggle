@@ -14348,7 +14348,10 @@ body {
   .hg-legal-wordmark {
     font-size: 1.18rem;
   }
+  .hg-legal-subbrand { display: none; }
+  .hg-legal-topbar-right { gap: 6px; }
   .hg-legal-cta {
+    min-height: 40px;
     padding: 5px 12px 5px 5px;
     font-size: 0.78rem;
   }

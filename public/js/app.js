@@ -13,8 +13,8 @@
 
 import { AuthState } from './auth.js';
 import { renderHomePage } from './pages/home.js?v=10';
-import { renderSearchPage } from './pages/search.js?v=6';
-import { renderProductPage, cancelProductRender } from './pages/product.js?v=9';
+import { renderSearchPage } from './pages/search.js?v=7';
+import { renderProductPage, cancelProductRender } from './pages/product.js?v=10';
 import { renderProfilePage } from './pages/profile.js?v=3';
 import { attachPredictiveSearch } from './predictive-search.js?v=2';
 import { prefetchProductDetail } from './api.js';
@@ -276,7 +276,7 @@ export async function router() {
       description: 'Discover verified cross-store savings and observed price drops across Amazon, Flipkart, Myntra, AJIO and more.',
       path: '/deals'
     });
-    const { renderDealsPage } = await import('./pages/deals.js?v=4');
+    const { renderDealsPage } = await import('./pages/deals.js?v=5');
     await renderDealsPage(appRoot);
     return;
   }
@@ -323,7 +323,7 @@ export async function router() {
       description: 'Compare everyday grocery essentials across Zepto, Blinkit, and Swiggy Instamart side by side on Haggle.',
       path: '/grocery'
     });
-    const { renderGroceryPage } = await import('./pages/grocery.js?v=7');
+    const { renderGroceryPage } = await import('./pages/grocery.js?v=8');
     await renderGroceryPage(appRoot, groceryParams);
     return;
   }
@@ -348,12 +348,17 @@ export async function router() {
 }
 
 /**
- * Highlights the active subnav link based on the current hash.
+ * Keep desktop and phone navigation in sync on both clean and hash URLs.
  */
 function updateCategoryStrip() {
   const strip = document.getElementById('categoryStrip');
   if (!strip) return;
-  const hash = (window.location.hash || '#/').replace(/^#\/?/, '').split('?')[0];
+  const hash = (location.hash || location.pathname).replace(/^#?\/?/, '').split('?')[0];
+  const section = hash.split('/')[0];
+  document.querySelectorAll('#mobileTabs a').forEach(link => {
+    if (link.dataset.tab === section) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
   const links = strip.querySelectorAll('.strip-link');
   let matched = false;
   links.forEach(link => {
@@ -454,7 +459,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   headerForm?.addEventListener('submit', (e) => {
     e.preventDefault();
     const q = headerInput?.value.trim();
-    if (q) window.location.hash = `#/search/${encodeURIComponent(q)}`;
+    if (q) {
+      headerInput.blur();
+      window.location.hash = `#/search/${encodeURIComponent(q)}`;
+    }
   });
   attachPredictiveSearch({
     input: headerInput,
@@ -466,20 +474,34 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Hamburger menu toggle
   const menuToggle = document.getElementById('menuToggle');
   const mobileNav = document.getElementById('mobileNav');
+  function setMenuOpen(open) {
+    mobileNav.classList.toggle('open', open);
+    menuToggle.setAttribute('aria-expanded', String(open));
+    menuToggle.setAttribute('aria-label', open ? 'Close navigation menu' : 'Open navigation menu');
+    menuToggle.innerHTML = open ? CLOSE_ICON_SVG : MENU_ICON_SVG;
+    if (!open) mobileNav.querySelector('details')?.removeAttribute('open');
+  }
   if (menuToggle && mobileNav) {
-    menuToggle.addEventListener('click', () => {
-      const isOpen = mobileNav.classList.toggle('open');
-      menuToggle.setAttribute('aria-expanded', String(isOpen));
-      menuToggle.innerHTML = isOpen ? CLOSE_ICON_SVG : MENU_ICON_SVG;
+    const stores = document.getElementById('mobileStoreLinks');
+    document.querySelectorAll('#allPlatformsMenu a').forEach(link => {
+      const copy = link.cloneNode(true);
+      copy.removeAttribute('role');
+      stores?.append(copy);
     });
-    // Close nav on link click
-    mobileNav.querySelectorAll('.nav-link').forEach(link => {
-      link.addEventListener('click', () => {
-        mobileNav.classList.remove('open');
-        menuToggle.setAttribute('aria-expanded', 'false');
-        menuToggle.innerHTML = MENU_ICON_SVG;
-      });
+    menuToggle.addEventListener('click', () => setMenuOpen(!mobileNav.classList.contains('open')));
+    document.addEventListener('click', event => {
+      if (!mobileNav.classList.contains('open') || event.composedPath().includes(menuToggle)) return;
+      if (!mobileNav.contains(event.target) || event.target.closest('a,button')) setMenuOpen(false);
     });
+    window.addEventListener('hashchange', () => setMenuOpen(false));
+    const phone = window.matchMedia('(max-width: 768px)');
+    const syncNavigation = () => {
+      const tabs = document.getElementById('mobileTabs');
+      if (tabs) tabs.hidden = !phone.matches;
+      setMenuOpen(false);
+    };
+    syncNavigation();
+    phone.addEventListener('change', syncNavigation);
   }
 
   const topbarEl = document.querySelector('.topbar');
@@ -613,9 +635,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       closePlatformsMenu();
       closeCompareMenu();
       if (mobileNav?.classList.contains('open')) {
-        mobileNav.classList.remove('open');
-        menuToggle?.setAttribute('aria-expanded', 'false');
-        if (menuToggle) menuToggle.innerHTML = MENU_ICON_SVG;
+        setMenuOpen(false);
+        menuToggle.focus();
       }
       return;
     }
@@ -624,7 +645,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || document.activeElement?.isContentEditable) {
         return;
       }
-      const target = document.getElementById('homeSearchInput') || document.getElementById('platformSearchInput') || document.getElementById('searchPageInput') || headerInput;
+      const target = ['grocSearchInput', 'platformSearchInput', 'headerSearchInput', 'searchPageInput', 'homeSearchInput']
+        .map(id => document.getElementById(id)).find(el => el?.getClientRects().length);
       if (target) {
         e.preventDefault();
         target.focus();

@@ -138,7 +138,16 @@ class HaggleAssistant {
     this.fab.setAttribute('aria-expanded', 'false');
     this.fab.innerHTML = `<span class="chat-fab-icon" aria-hidden="true">${CHAT_ICONS.chat}</span><span class="chat-fab-label">Ask Haggle</span>`;
     this.fab.addEventListener('click', () => this.togglePanel());
-    document.body.appendChild(this.fab);
+    // Use the same trigger (and focus target) in the phone navigation.
+    const tabs = document.getElementById('mobileTabs');
+    const phone = window.matchMedia('(max-width: 768px)');
+    const placeTrigger = () => {
+      const docked = tabs && phone.matches;
+      (docked ? tabs : document.body).appendChild(this.fab);
+      this.fab.querySelector('.chat-fab-label').textContent = this.isOpen ? 'Close' : docked ? 'Ask' : 'Ask Haggle';
+    };
+    placeTrigger();
+    phone.addEventListener('change', placeTrigger);
 
     // Chat dialog panel
     this.panel = document.createElement('div');
@@ -174,7 +183,7 @@ class HaggleAssistant {
       <div class="chat-chips" id="chatChips" aria-label="Suggested follow-ups"></div>
       <div class="chat-composer">
         <div class="chat-input-shell">
-          <textarea class="chat-input" id="chatInput" rows="1" placeholder="Ask about a product or Haggle…" maxlength="500" aria-label="Message Haggle Assistant"></textarea>
+          <textarea class="chat-input" id="chatInput" rows="1" placeholder="Ask Haggle…" maxlength="500" aria-label="Message Haggle Assistant"></textarea>
           <button type="button" class="chat-action-btn chat-mic-btn" id="chatMicBtn" title="Voice input" aria-label="Voice input">${CHAT_ICONS.mic}</button>
           <button type="button" class="chat-action-btn chat-send-btn" id="chatSendBtn" title="Send message" aria-label="Send message">${CHAT_ICONS.send}</button>
         </div>
@@ -207,7 +216,7 @@ class HaggleAssistant {
 
     this.panel.addEventListener('click', e => {
       const link = e.target.closest('a[href^="#/"]');
-      if (link && window.innerWidth <= 520) {
+      if (link && phone.matches) {
         this.closePanel();
       }
     });
@@ -335,7 +344,9 @@ class HaggleAssistant {
     this.fab.setAttribute('aria-expanded', 'true');
     this.fab.setAttribute('aria-label', 'Close Haggle Assistant');
     this.fab.innerHTML = `<span class="chat-fab-icon" aria-hidden="true">${CHAT_ICONS.close}</span><span class="chat-fab-label">Close</span>`;
-    setTimeout(() => this.panel.querySelector('#chatInput')?.focus({ preventScroll: true }), 180);
+    setTimeout(() => {
+      if (this.isOpen) this.panel.querySelector('#chatInput')?.focus({ preventScroll: true });
+    }, 180);
     this.scrollToBottom();
   }
 
@@ -345,7 +356,7 @@ class HaggleAssistant {
     this.fab.classList.remove('open');
     this.fab.setAttribute('aria-expanded', 'false');
     this.fab.setAttribute('aria-label', 'Ask Haggle assistant');
-    this.fab.innerHTML = `<span class="chat-fab-icon" aria-hidden="true">${CHAT_ICONS.chat}</span><span class="chat-fab-label">Ask Haggle</span>`;
+    this.fab.innerHTML = `<span class="chat-fab-icon" aria-hidden="true">${CHAT_ICONS.chat}</span><span class="chat-fab-label">${this.fab.closest('#mobileTabs') ? 'Ask' : 'Ask Haggle'}</span>`;
   }
 
   addMessage(role, content) {

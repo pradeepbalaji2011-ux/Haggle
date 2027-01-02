@@ -160,8 +160,8 @@ export async function renderDealsPage(container) {
         <div class="deals-toolbar" role="region" aria-label="Filter and sort deals">
           <div class="deals-tabs" role="tablist">
             <button type="button" class="deals-tab-btn active" role="tab" aria-selected="true" data-tab="all">All deals</button>
-            <button type="button" class="deals-tab-btn" role="tab" aria-selected="false" data-tab="multistore">Multi-store matches</button>
-            <button type="button" class="deals-tab-btn" role="tab" aria-selected="false" data-tab="drops">Observed price drops</button>
+            <button type="button" class="deals-tab-btn" role="tab" aria-selected="false" data-tab="multistore">Multi-store</button>
+            <button type="button" class="deals-tab-btn" role="tab" aria-selected="false" data-tab="drops">Price drops</button>
           </div>
           <div class="deals-filters">
             <span id="dealsResultCount" class="deals-result-count"></span>

@@ -1274,9 +1274,10 @@ async function renderProductContent(container, data, productId, opts = {}) {
 
   // Ask Assistant button
   container.querySelector('#v4AskAiBtn')?.addEventListener('click', () => {
-    const fab = document.querySelector('button[aria-label="Open Haggle Assistant"]');
+    const fab = document.querySelector('button.chat-fab');
     const panel = document.querySelector('.chat-panel');
-    if (fab && panel && !panel.classList.contains('open')) fab.click();
+    if (!fab || !panel) return;
+    if (!panel.classList.contains('open')) fab.click();
     setTimeout(() => {
       const input = document.querySelector('#chatInput');
       const sendBtn = document.querySelector('#chatSendBtn');

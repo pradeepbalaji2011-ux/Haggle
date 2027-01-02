@@ -336,7 +336,7 @@ export async function renderSearchPage(container, query) {
       compareBackdrop.innerHTML = `
         <div class="compare-modal">
           <div class="compare-modal-head">
-            <h3>Side-by-Side Comparison (${items.length} products)</h3>
+            <h3>Compare ${items.length} products</h3>
             <button type="button" class="compare-modal-close" id="closeCompareModalBtn" aria-label="Close comparison">✕</button>
           </div>
           <div class="compare-modal-grid">
@@ -368,12 +368,15 @@ export async function renderSearchPage(container, query) {
         </div>
       `;
       compareBackdrop.style.display = 'flex';
-      compareBackdrop.querySelector('#closeCompareModalBtn')?.addEventListener('click', () => {
+      const close = () => {
         compareBackdrop.style.display = 'none';
-      });
-      compareBackdrop.addEventListener('click', (e) => {
-        if (e.target === compareBackdrop) compareBackdrop.style.display = 'none';
-      }, { once: true });
+        compareTray.querySelector('#openCompareNowBtn')?.focus();
+      };
+      const closeButton = compareBackdrop.querySelector('#closeCompareModalBtn');
+      closeButton.addEventListener('click', close);
+      closeButton.focus();
+      compareBackdrop.onclick = e => { if (e.target === compareBackdrop) close(); };
+      compareBackdrop.onkeydown = e => { if (e.key === 'Escape') close(); };
     }
 
     function renderCompareTray() {
@@ -390,7 +393,7 @@ export async function renderSearchPage(container, query) {
           ${items.map(p => `
             <div class="compare-tray-chip">
               <span class="compare-tray-name">${escapeHtml(String(p.name || '').slice(0, 26))}</span>
-              <button type="button" class="compare-tray-remove" data-remove-compare="${escapeHtml(String(p.id || p.productId || p.name))}" aria-label="Remove">×</button>
+              <button type="button" class="compare-tray-remove" data-remove-compare="${escapeHtml(String(p.id || p.productId || p.name))}" aria-label="Remove ${escapeHtml(p.name || 'product')}">×</button>
             </div>
           `).join('')}
         </div>
