@@ -86,7 +86,7 @@ export function renderBuses(root, params) {
     <input name="stop" placeholder="Operator or stop" aria-label="Operator or stop">
     <select name="hour" aria-label="Departure time"><option value="">Any departure</option><option value="0">Before 6 am</option><option value="1">6 am – noon</option><option value="2">Noon – 6 pm</option><option value="3">After 6 pm</option></select></div>
   <div class="bt-chips">${['AC','Non-AC','Sleeper','Seater','Volvo','4★ & up','Live tracking','2+ sites'].map(label=>`<button aria-pressed="false">${label}</button>`).join('')}</div>
-  <p role="status"></p><div class="bt-sites"></div><div class="bt-list"></div><button class="bt-more" hidden>Show more buses</button>`;
+  <p role="status"></p><div class="bt-sites"></div><div class="bt-note"></div><div class="bt-list"></div><button class="bt-more" hidden>Show more buses</button>`;
   for (const btn of body.querySelectorAll('[data-day]')) btn.onclick=()=>go(from,to,btn.dataset.day);
   const responses = new Map();
   const list=body.querySelector('.bt-list'), more=body.querySelector('.bt-more');
@@ -105,7 +105,21 @@ export function renderBuses(root, params) {
       return filters.every(k=>({'AC':r.ac,'Non-AC':!r.ac,Sleeper:r.sleeper,Seater:r.seater,Volvo:/volvo/i.test(r.coach),'4★ & up':r.rating>=4,'Live tracking':r.tracking,'2+ sites':true})[k]);
     })).filter(r=>!filters.includes('2+ sites')||r.offers.length>1)
       .sort((a,b)=>a[sort]===b[sort]?a.fare-b.fare:a[sort]<b[sort]?-1:1);
-    body.querySelector('[role=status]').textContent=`${rows.length} departures · ${pending?'Checking '+pending+' sites…':'Checked '+[...responses.values()].filter(x=>x.checked).length+' sites'} · Starting fares per person, fees may vary`;
+    const responding = [...responses.values()].filter(x=>x.rows.length);
+    const status = pending ? `Checking ${pending} more…` : responding.length === 1
+      ? 'Fares from '+responding[0].site+' only'
+      : responding.length ? 'Fares from '+responding.length+' sites' : 'No confirmed fares';
+    body.querySelector('[role=status]').textContent=`${rows.length} ${rows.length===1?'departure':'departures'} · ${status} · Starting fares per person, fees may vary`;
+    const note = body.querySelector('.bt-note');
+    note.innerHTML = !pending && responding.length===1
+      ? '<p>No second site confirmed a fare for this date. Check the route links or <button type="button">compare your own quotes</button>.</p>' : '';
+    const manual = note.querySelector('button');
+    if (manual) manual.onclick = () => {
+      const calculator = root.querySelector('.bt-calc');
+      calculator.open = true;
+      calculator.scrollIntoView({block:'center'});
+      calculator.querySelector('input').focus({preventScroll:true});
+    };
     const urlOf = site => responses.get(site).url;
     const links = sites.map(site=>{
       const data=responses.get(site);

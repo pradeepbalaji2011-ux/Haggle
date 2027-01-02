@@ -79,3 +79,4 @@
 }
 .category-illustration{position:relative;display:grid;place-items:center;width:100%;height:100%;overflow:hidden;border-radius:inherit}
 .category-illustration small{position:absolute;bottom:2px;background:#11382fe6;color:#fff;border-radius:6px;padding:1px 4px;font-size:10px}
+.bt .bt-note button{color:var(--hg-accent-text);text-decoration:underline;background:transparent;border:none;padding:0 3px}

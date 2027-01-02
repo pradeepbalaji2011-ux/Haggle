@@ -640,7 +640,7 @@ export async function getProductDetail(productId, options = {}) {
   if (eligibleStores.length > 0) {
     recordPrices(
       eligibleStores
-        .filter(s => !s.fromCard && s.inStock !== false && s.price && Number.isFinite(s.price))
+        .filter(s => !s.fromCard && s.buyUrl && s.inStock !== false && s.price && Number.isFinite(s.price))
         .map(s => ({ productId: cleanId, name: s.title || searchTitle, store: s.store, price: s.price, currency: 'INR' }))
     ).catch(() => {});
   }

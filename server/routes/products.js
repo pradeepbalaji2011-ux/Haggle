@@ -565,7 +565,7 @@ router.get('/detail', detailRateLimiter, async (req, res) => {
           );
           recordPrices(
             data.stores
-              .filter(s => !s.fromCard && s.inStock !== false && s.price && Number.isFinite(s.price))
+              .filter(s => !s.fromCard && s.buyUrl && s.inStock !== false && s.price && Number.isFinite(s.price))
               .map(s => ({
                 productId,
                 name: s.title || s.name || data.title,

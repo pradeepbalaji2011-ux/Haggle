@@ -25,9 +25,16 @@ export function extractHistoryPrices(priceHistory) {
   } else if (priceHistory && typeof priceHistory === 'object' && Array.isArray(priceHistory.allPoints)) {
     pts = priceHistory.allPoints;
   }
-  return pts
-    .map(p => Number(p?.price))
-    .filter(n => Number.isFinite(n) && n > 0);
+  // Compare today's lowest quote with the lowest at each observation.
+  // Multiple sellers in a single check are not separate history samples.
+  const observations = new Map();
+  for (const [index, point] of pts.entries()) {
+    const price = Number(point?.price);
+    if (!Number.isFinite(price) || price <= 0) continue;
+    const key = point?.date || index;
+    observations.set(key, Math.min(price, observations.get(key) ?? Infinity));
+  }
+  return [...observations.values()];
 }
 
 /**

@@ -72,3 +72,12 @@ test('Read public streaming data as JSON and collapse duplicate listings',()=>{
   assert.equal(readBuses('MakeMyTrip',page,'bangalore','chennai').length,1);
   assert.equal(readBuses('MakeMyTrip',page,'bangalore','delhi').length,0);
 });
+
+test('Use one lowest quote per observation for the historical average', async () => {
+  const {extractHistoryPrices} = await import('../public/js/price-verdict.js');
+  assert.deepEqual(extractHistoryPrices([
+    { date:'2027-01-01T14:30Z', price:249 },
+    { date:'2027-01-02T14:30Z', price:319 },
+    { date:'2027-01-02T14:30Z', price:249 }
+  ]),[249,249]);
+});
