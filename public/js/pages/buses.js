@@ -1,30 +1,10 @@
+import { bindPlaces } from '../bus-places.js';
+import { cachedResult, loadResult } from '../bus-results.js';
 import { escapeHtml as esc } from '../product-card.js?v=2';
-import { cityKey, cityName, groupDepartures, travelDay, validPlace, validTravelDate } from '../bus.js?v=2';
+import { cityKey, cityName, groupDepartures, travelDay, indiaTime, validPlace, validTravelDate } from '../bus.js?v=2';
 
 const sites = ['Paytm', 'MakeMyTrip', 'AbhiBus', 'Cleartrip', 'redBus'];
 const cities = 'Bengaluru Chennai Mumbai Pune Delhi Hyderabad Jaipur Mysuru Kochi Coimbatore Madurai Tirupati Goa Mangalore Vijayawada Ahmedabad Kolkata Lucknow Nagpur Hubli Chandigarh Manali Varanasi Indore Bhopal Ooty Pondicherry Visakhapatnam Surat Agra'.split(' ');
-let placeIndex;
-function suggestPlaces(form) {
-  const list=form.querySelector('datalist');
-  placeIndex ||= fetch('/bus-places.txt').then(r=>r.ok?r.text():'')
-    .then(text=>text.trim().split('\n').filter(Boolean)).catch(()=>[]);
-  for (const input of [form.elements.origin,form.elements.destination]) {
-    const update=async()=>{
-      const index=await placeIndex;
-      if (!form.isConnected || input!==document.activeElement) return;
-      const prefix=cityKey(input.value);
-      const suggestions=new Set(cities.filter(c=>cityKey(c).startsWith(prefix)));
-      if (prefix) for (const name of index) {
-        if (name.toLowerCase().startsWith(prefix)) suggestions.add(name);
-        if (suggestions.size>=40) break;
-      }
-      list.replaceChildren(...Array.from(suggestions,c=>new Option('',c)));
-    };
-    input.addEventListener('focus',update);
-    input.addEventListener('input',update);
-  }
-}
-
 const popular = [['Bengaluru','Chennai'],['Mumbai','Pune'],['Delhi','Jaipur Rajasthan'],['Hyderabad','Bengaluru']];
 const money = n => '₹' + Number(n).toLocaleString('en-IN',{maximumFractionDigits:2});
 const dayLabel = d => new Date(d+'T12:00:00+05:30').toLocaleDateString('en-IN',{day:'numeric',month:'short',weekday:'short',timeZone:'Asia/Kolkata'});
@@ -87,12 +67,17 @@ export function renderBuses(root, params) {
       ${search?'':'<p>Compare bus fares, stops and travel times across booking sites.</p>'}</div>
       <img src="/images/buses/coach.webp" alt=""></header>
     <form class="bt-route">
-      <label>From<input name="origin" list="bt-cities" required maxlength="80" value="${esc(from)}"></label>
+      <div class="bt-place"><label>From<input autocomplete="off" name="origin" required maxlength="80" value="${esc(from)}"></label><button type="button" data-place="origin" aria-label="Choose departure city" aria-haspopup="dialog">⌄</button></div>
       <button type="button" aria-label="Swap cities" class="bt-swap">⇄</button>
-      <label>To<input name="destination" list="bt-cities" required maxlength="80" value="${esc(to)}"></label>
+      <div class="bt-place"><label>To<input autocomplete="off" name="destination" required maxlength="80" value="${esc(to)}"></label><button type="button" data-place="destination" aria-label="Choose arrival city" aria-haspopup="dialog">⌄</button></div>
       <label>Travel date<input name="date" type="date" required min="${travelDay()}" value="${esc(date)}"></label>
       <button class="bt-go">Search buses</button>
-      <datalist id="bt-cities">${[...new Set(cities)].map(c=>`<option value="${c}">`).join('')}</datalist>
+      <dialog class="bt-picker" aria-labelledby="bt-place-title"><div>
+        <button type="button" aria-label="Close places">×</button><h2 id="bt-place-title"></h2>
+        <input type="search" placeholder="Search all places" aria-label="Search all places" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="bt-options">
+        <small aria-live="polite"></small>
+        <div class="bt-viewport" id="bt-options" role="listbox" aria-label="Places"><div></div></div>
+      </div></dialog>
     </form>
     <div class="bt-body"></div>
     <details><summary>About bus photos</summary><p>Booking sites may supply a photo for a departure. Operator fleet photos show another coach from the same company. Sample buses illustrate the type of vehicle. The bus assigned may vary. <a href="/images/buses/credits.txt" target="_blank" rel="noopener">Photo credits</a></p></details>
@@ -101,7 +86,7 @@ export function renderBuses(root, params) {
     <details><summary>How do I choose a seat or cancel a booking?</summary><p>Links open booking results or a route page. Choose the operator and departure time shown here, then confirm the date, coach, boarding point and seat, then check the total and refund terms before paying. For changes, contact the site where you booked.</p></details>
     </section>`;
   const form = root.querySelector('.bt-route');
-  suggestPlaces(form);
+  bindPlaces(form,cities);
   const body = root.querySelector('.bt-body');
   bindCalculator(root.querySelector('.bt-calc'));
   const {origin, destination, date:day} = form.elements;
@@ -113,6 +98,7 @@ export function renderBuses(root, params) {
   form.querySelector('.bt-swap').onclick = () => {
     [origin.value,destination.value]=[destination.value,origin.value];
     destination.setCustomValidity('');
+    if (search && form.checkValidity()) form.requestSubmit();
   };
   form.oninput = () => destination.setCustomValidity('');
   form.onsubmit = e => {
@@ -122,6 +108,7 @@ export function renderBuses(root, params) {
     }
     go(origin.value,destination.value,day.value);
   };
+  if (search) day.onchange=()=>{if(day.value && form.checkValidity())form.requestSubmit();};
   if (!search) {
     body.innerHTML = `<h2>Popular routes</h2><div class="bt-pop">${popular.map(([a,b],i)=>`<button data-route="${i}">${a} <span>→</span> ${b}</button>`).join('')}</div>
       <h2>Before you book</h2><p>Check the exact pickup point and overnight arrival date. Compare the same seat type and include service fees.</p>`;
@@ -146,6 +133,10 @@ export function renderBuses(root, params) {
   const calendar=body.querySelector('.bt-available');
   calendar.onclick=e=>{if(e.target.dataset.day) go(from,to,e.target.dataset.day);};
   const responses = new Map();
+  for(const site of sites) {
+    const hit=cachedResult(from,to,date,site);
+    if(hit)responses.set(site,hit);
+  }
   const list=body.querySelector('.bt-list'), more=body.querySelector('.bt-more');
   list.addEventListener('error',recoverPhoto,true);
   let limit=16;
@@ -153,17 +144,19 @@ export function renderBuses(root, params) {
   const draw=()=>{
     if (!body.isConnected) return;
     const filters=[...body.querySelectorAll('.bt-chips [aria-pressed=true]')].map(el=>el.textContent);
-    const pending=sites.length-responses.size;
+    const pending=sites.filter(site=>site!=='redBus' && !responses.has(site)).length;
+    const siteFilter=value('site'), hour=value('hour');
     const sort=value('sort'), query=value('stop').trim().toLowerCase();
-    const all=[...responses.values()].flatMap(r=>r.rows);
+    const now=indiaTime(Date.now());
+    const all=[...responses.values()].flatMap(r=>r.rows).filter(r=>r.start>now && r.start.startsWith(date));
     const rows=groupDepartures(all.filter(r=>{
-      if (value('site') && r.site!==value('site')) return false;
-      if (value('hour') && Math.floor(Number(time(r.start).slice(0,2))/6)!==Number(value('hour'))) return false;
+      if (siteFilter && r.site!==siteFilter) return false;
+      if (hour && Math.floor(Number(time(r.start).slice(0,2))/6)!==Number(hour)) return false;
       if (query && ![r.operator,r.coach,...r.boarding,...r.dropping,...r.amenities].join(' ').toLowerCase().includes(query)) return false;
       return filters.every(k=>({'AC':r.ac,'Non-AC':!r.ac,Sleeper:r.sleeper,Seater:r.seater,Volvo:/volvo/i.test(r.coach),'4★ & up':r.rating>=4,'Live tracking':r.tracking,'2+ sites':true})[k]);
     })).filter(r=>!filters.includes('2+ sites')||r.offers.length>1)
       .sort((a,b)=>a[sort]===b[sort]?a.fare-b.fare:a[sort]<b[sort]?-1:1);
-    const responding = [...responses.values()].filter(x=>x.rows.length);
+    const responding = [...responses.values()].filter(x=>all.some(r=>r.site===x.site));
     const status = pending ? `Checking ${pending} more…` : responding.length === 1
       ? 'Fares from '+responding[0].site+' only'
       : responding.length ? 'Fares from '+responding.length+' sites' : 'No confirmed fares';
@@ -171,6 +164,7 @@ export function renderBuses(root, params) {
     const note = body.querySelector('.bt-note');
     note.innerHTML = !pending && responding.length===1
       ? '<p>No second site confirmed a fare for this date. Check the route links or <button type="button">compare your own quotes</button>.</p>' : '';
+    if (responding.some(x=>x.snapshot)) note.insertAdjacentHTML('beforeend','<p>Published fares from the last two hours. Check the time under each offer and confirm availability before booking.</p>');
     const manual = note.querySelector('button');
     if (manual) manual.onclick = () => {
       const calculator = root.querySelector('.bt-calc');
@@ -207,8 +201,10 @@ export function renderBuses(root, params) {
     };
     const links = sites.map(site=>{
       const data=responses.get(site);
-      if (!data?.url) return data ? `<span>${site} unavailable</span>` : '';
-      return link(data.url,site+' · '+(data.rows.length || (data.unavailable?'Open site':data.dated?'Search date':'Check date')));
+      const logo=`<img src="/images/bus-sites/${site}.png" alt="" width="22" height="22">`;
+      if (!data?.url) return `<span>${logo}${site} · ${data?'Unavailable':'Checking…'}</span>`;
+      const label=all.filter(r=>r.site===site).length || (data.unavailable?'Open site':data.dated?'Search date':'Check date');
+      return `<a href="${esc(data.url)}" target="_blank" rel="noopener noreferrer">${logo}${site} · ${label}</a>`;
     });
     body.querySelector('.bt-sites').innerHTML=links.join('');
     more.hidden=rows.length<=limit;
@@ -240,9 +236,19 @@ export function renderBuses(root, params) {
   });
   more.onclick=()=>{limit+=16;draw();};
   draw();
+  let frame;
   for (const site of sites) {
-    const params=new URLSearchParams({from,to,date,site});
-    fetch('/api/buses?'+params,{signal:AbortSignal.timeout(18000)}).then(r=>r.ok?r.json():Promise.reject())
-      .catch(()=>({site,rows:[]})).then(data=>{responses.set(site,data);draw();});
+    if (responses.has(site)) continue;
+    loadResult(from,to,date,site).then(data=>{
+      if (!body.isConnected) return;
+      responses.set(site,data);
+      if (!frame) frame=requestAnimationFrame(()=>{frame=null;draw();});
+    });
+  }
+  // Start the most useful request on intent, without polling every route.
+  for (const button of body.querySelectorAll('[data-day]')) {
+    const warm=()=>{if(!button.disabled)loadResult(from,to,button.dataset.day,'Paytm');};
+    button.onpointerenter=warm;
+    button.onfocus=warm;
   }
 }

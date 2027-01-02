@@ -175,14 +175,12 @@ export async function publishedSchedule(site,from,to) {
 }
 
 const cache = new Map(), pending = new Map();
-async function listings(site,url,from,to,date) {
-  const routeUrl=url;
-
+async function listings(site,routeUrl,from,to,date) {
   const key=routeKey(site,from,to)+(site==='Paytm'?date:'');
   const hit = cache.get(key);
   if (hit && Date.now()-hit.checked < (hit.rows.length ? 180000 : 30000)) return hit;
   if (pending.has(key)) return pending.get(key);
-  if (pending.size>=12) throw Error('Busy');
+  if (pending.size>=(site==='Paytm'?16:12)) throw Error('Busy');
   const work = (async () => {
     if (site==='Paytm') {
       try {
@@ -193,7 +191,7 @@ async function listings(site,url,from,to,date) {
         // The route page may still have independently dated offers.
       }
     }
-    const res = await fetch(routeUrl,{ signal:AbortSignal.timeout(site==='Paytm'?4000:12500),
+    const res = await fetch(routeUrl,{ signal:AbortSignal.timeout(!date?12500:site==='Paytm'?4000:5500),
       headers:{ Accept:'text/html', 'Accept-Language':'en-IN,en;q=0.9' },redirect:'error' });
     if (!res.ok || !res.headers.get('content-type')?.includes('text/html')) {
       await res.body?.cancel();
@@ -217,7 +215,10 @@ async function listings(site,url,from,to,date) {
       return {checked:Date.now(),rows:[],target:target.href};
     }
     return {checked:Date.now(),rows:readBuses(site,html,from,to)};
-  })().then(result=>{
+  })().catch(err=>{
+    if (site==='Paytm' || !date) throw err;
+    return {checked:Date.now(),rows:[],unavailable:true};
+  }).then(result=>{
     if (cache.size>=48) cache.delete(cache.keys().next().value);
     cache.set(key,result);
     return result;
@@ -240,6 +241,7 @@ router.get('/',rateLimit({windowMs:60000,max:64}),async (req,res)=>{
     const saved=observations.get(routeKey(site,from,to));
     const result=saved && saved.checked>Date.now()-maxAge && saved.rows.some(x=>x.start>indiaTime(Date.now()))
       ? saved : await listings(site,routeUrl,from,to,date);
+    if (result.unavailable) return res.json({site,url,unavailable:true,rows:[]});
     const {rows,checked,target,place,choices,snapshot}=result;
     if (target) {
       const search=new URL(target);
@@ -249,8 +251,11 @@ router.get('/',rateLimit({windowMs:60000,max:64}),async (req,res)=>{
     }
     const now=indiaTime(Date.now());
     const future=rows.filter(r=>r.start>now);
-    res.json({site,url,checked,place,choices,snapshot,dated:site==='Paytm'||!!target,dates:[...new Set(future.map(r=>r.start.slice(0,10)))],
-      rows:future.filter(r=>r.start.startsWith(date)).map(r=>snapshot?{...r,seats:null}:r)});
+    const schedule=req.query.schedule==='1' && scheduleSites.includes(site);
+    const selected=schedule ? future : future.filter(r=>r.start.startsWith(date));
+    res.json({site,url,checked,place,choices,snapshot,schedule,dated:site==='Paytm'||!!target,
+      dates:[...new Set(future.map(r=>r.start.slice(0,10)))],
+      rows:snapshot ? selected.map(r=>({...r,seats:null})) : selected});
   } catch { res.json({site,url,unavailable:true,rows:[]}); }
 });
 export default router;
